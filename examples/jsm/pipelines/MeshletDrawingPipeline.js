@@ -2590,19 +2590,21 @@ class MeshletSkeletonPool {
 
 		if ( frame !== this.frame ) this.beginFrame( frame );
 
-		let offset = this.offsets.get( skeleton );
+		// All players on the same baked sample read the same GPU matrices.
+		const pose = skeleton.palettePose ?? skeleton;
+		let offset = this.offsets.get( pose );
 
 		if ( offset !== undefined ) return offset;
 
-		skeleton.update();
+		if ( pose === skeleton ) skeleton.update();
 
 		// A bone texture can pad the array to the next texture size.
 
-		const matrices = skeleton.boneMatrices;
+		const matrices = pose.boneMatrices;
 		const length = skeleton.bones.length * 16;
 
 		offset = this.write( matrices.length === length ? matrices : matrices.subarray( 0, length ) );
-		this.offsets.set( skeleton, offset );
+		this.offsets.set( pose, offset );
 
 		return offset;
 
@@ -2626,6 +2628,34 @@ class MeshletSkeletonPool {
 		if ( offset !== undefined ) return offset;
 
 		const data = this.getData( skeleton );
+
+		// Baked poses are immutable. Remember the player's previous sample
+		// and reuse its GPU offset even if another player is drawing it now.
+
+		if ( skeleton.palettePose !== undefined ) {
+
+			offset = current;
+
+			if ( data.previousFrame === frame - 1 && data.previous !== null ) {
+
+				offset = this.offsets.get( data.previous );
+
+				if ( offset === undefined ) {
+
+					offset = this.write( data.previous.boneMatrices );
+					this.offsets.set( data.previous, offset );
+
+				}
+
+			}
+
+			data.previous = skeleton.palettePose;
+			data.previousFrame = frame;
+			this.previousOffsets.set( skeleton, offset );
+
+			return offset;
+
+		}
 
 		// Only keep a copy for passes that use motion vectors. Read from the pool so
 		// multiple passes always see the same pose, even if the skeleton changed.
@@ -2773,7 +2803,8 @@ class MeshletSkeletonPool {
 	 */
 	margin( mesh, geometry, frame ) {
 
-		const data = this.getData( mesh.skeleton );
+		const pose = mesh.skeleton.palettePose ?? mesh.skeleton;
+		const data = this.getData( pose );
 
 		// the reach of each geometry is merged once per binding: a mesh bound again is measured again, and the
 		// skeleton keeps the larger reach, which still holds every vertex
@@ -2791,7 +2822,7 @@ class MeshletSkeletonPool {
 
 		if ( data.frame !== frame ) {
 
-			skinSphere( mesh.skeleton.bones, data.reach, data.sphere );
+			skinSphere( pose.bones, data.reach, data.sphere );
 
 			// The bone matrices include the inverse bind of each bone. Measure them
 			// once per pose, ignoring bones that don't contribute to any of its meshes.
@@ -2800,7 +2831,7 @@ class MeshletSkeletonPool {
 
 			for ( let i = 0; i < data.reach.length; i ++ ) {
 
-				if ( data.reach[ i ] >= 0 ) data.scale = Math.max( data.scale, matrixScale( mesh.skeleton.boneMatrices, i * 16 ) );
+				if ( data.reach[ i ] >= 0 ) data.scale = Math.max( data.scale, matrixScale( pose.boneMatrices, i * 16 ) );
 
 			}
 
@@ -2822,7 +2853,7 @@ class MeshletSkeletonPool {
 	 */
 	lodScale( mesh ) {
 
-		const scale = this.getData( mesh.skeleton ).scale * mesh.bindMatrix.getMaxScaleOnAxis();
+		const scale = this.getData( mesh.skeleton.palettePose ?? mesh.skeleton ).scale * mesh.bindMatrix.getMaxScaleOnAxis();
 
 		if ( mesh.bindMode === AttachedBindMode ) return scale;
 
