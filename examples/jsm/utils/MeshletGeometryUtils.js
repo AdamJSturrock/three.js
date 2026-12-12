@@ -260,7 +260,12 @@ export function createMeshlets( geometry, group = null ) {
 	let previousError = 0;
 	let totalChunks = 0;
 
-	for ( let i = 0; i < LOD_TARGETS.length; i ++ ) {
+	// A hierarchy page is already one level. Further independent simplification
+	// would remove shared boundary vertices and open cracks between pages.
+
+	const levels = geometry.isMeshletPageGeometry === true ? 1 : LOD_TARGETS.length;
+
+	for ( let i = 0; i < levels; i ++ ) {
 
 		let error = 0;
 

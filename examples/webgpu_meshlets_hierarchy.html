@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>three.js webgpu - meshlet hierarchy</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+		<meta property="og:title" content="three.js webgpu - meshlet hierarchy">
+		<meta property="og:type" content="website">
+		<meta property="og:url" content="https://threejs.org/examples/webgpu_meshlets_hierarchy.html">
+		<meta property="og:image" content="https://threejs.org/examples/screenshots/webgpu_meshlets_hierarchy.jpg">
+		<link rel="icon" href="../files/favicon.ico">
+		<link type="text/css" rel="stylesheet" href="example.css">
+	</head>
+	<body>
+		<div id="info">
+			<a href="https://threejs.org/" target="_blank" rel="noopener" class="logo-link"></a>
+			<div class="title-wrapper">
+				<a href="https://threejs.org/" target="_blank" rel="noopener">three.js</a><span>Meshlet hierarchy</span>
+			</div>
+			<small id="stats">Preparing terrain…</small>
+		</div>
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.webgpu.js",
+					"three/webgpu": "../build/three.webgpu.js",
+					"three/tsl": "../build/three.tsl.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+		<script type="module">
+
+			import * as THREE from 'three/webgpu';
+			import { MeshletDrawingPipeline } from 'three/addons/pipelines/MeshletDrawingPipeline.js';
+			import { MeshletHierarchy, createMeshletHierarchy } from 'three/addons/utils/MeshletHierarchy.js';
+			import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+			import WebGPU from 'three/addons/capabilities/WebGPU.js';
+
+			if ( WebGPU.isAvailable() === false ) {
+
+				document.body.appendChild( WebGPU.getErrorMessage() );
+				throw new Error( 'No WebGPU support' );
+
+			}
+
+			const renderer = new THREE.WebGPURenderer( { antialias: true } );
+			const pipeline = new MeshletDrawingPipeline();
+			renderer.drawingPipeline = pipeline;
+			renderer.setPixelRatio( window.devicePixelRatio );
+			document.body.appendChild( renderer.domElement );
+			await renderer.init();
+
+			const scene = new THREE.Scene();
+			scene.background = new THREE.Color( 0xffeddb );
+			scene.fog = new THREE.FogExp2( scene.background, 0.005 );
+
+			const camera = new THREE.PerspectiveCamera( 48, 1, 0.1, 600 );
+			camera.position.set( 58, 36, 62 );
+
+			const controls = new OrbitControls( camera, renderer.domElement );
+			controls.target.y = 8;
+			controls.maxPolarAngle = Math.PI * 0.47;
+			controls.update();
+
+			const sun = new THREE.DirectionalLight( 0xffdec0, 4 );
+			sun.position.set( - 2, 1, 0.4 );
+			scene.add( sun, new THREE.HemisphereLight( 0xd8eaff, 0x594443, 1.1 ) );
+
+			const terrain = new THREE.PlaneGeometry( 240, 240, 256, 256 ).rotateX( - Math.PI / 2 );
+			const position = terrain.attributes.position;
+			const colors = new THREE.BufferAttribute( new Float32Array( position.count * 3 ), 3 );
+			const noise = new ImprovedNoise();
+			const stone = new THREE.Color( 0x85614e );
+			const snow = new THREE.Color( 0xfffaf1 );
+			const color = new THREE.Color();
+
+			for ( let i = 0; i < position.count; i ++ ) {
+
+				const x = position.getX( i ), z = position.getZ( i );
+				let y = 0;
+
+				for ( let scale = 64; scale >= 2; scale /= 2 ) {
+
+					y += scale * Math.abs( noise.noise( x / scale, z / scale, 0.7 ) );
+
+				}
+
+				y = 0.6 * y - 7;
+				position.setY( i, y );
+				color.setHex( 0x243f39 ).lerp( stone, THREE.MathUtils.smoothstep( y, 0, 14 ) ).lerp( snow, THREE.MathUtils.smoothstep( y, 17, 21 ) );
+				colors.setXYZ( i, color.r, color.g, color.b );
+
+			}
+
+			terrain.setAttribute( 'color', colors );
+			terrain.computeVertexNormals();
+
+			const { root, pages } = await createMeshletHierarchy( terrain );
+			const surface = new MeshletHierarchy( root, pages[ root.id ], new THREE.MeshStandardMaterial( { vertexColors: true } ) );
+			scene.add( surface );
+
+			const settings = { error: 4, load: true };
+			const gui = new GUI();
+			gui.add( settings, 'error', 0, 24, 0.25 ).name( 'Pixel error' );
+			gui.add( settings, 'load' ).name( 'Load detail' );
+			gui.add( pipeline, 'debug' ).name( 'Show meshlets' );
+
+			const stats = document.getElementById( 'stats' );
+			const format = new Intl.NumberFormat();
+			const size = new THREE.Vector2();
+			let previous = '';
+
+			window.addEventListener( 'resize', resize );
+			resize();
+
+			// Preload the initial cut. Moving the camera or lowering the error
+			// threshold requests any additional detail one page at a time.
+
+			while ( true ) {
+
+				const requests = surface.update( camera, size.y, settings.error );
+				if ( requests.length === 0 ) break;
+				for ( const id of requests ) surface.setPage( id, pages[ id ] );
+
+			}
+
+			await pipeline.prepareAsync( scene, camera );
+
+			function resize() {
+
+				renderer.setSize( window.innerWidth, window.innerHeight );
+				renderer.getDrawingBufferSize( size );
+				camera.aspect = window.innerWidth / window.innerHeight;
+				camera.updateProjectionMatrix();
+
+			}
+
+			renderer.setAnimationLoop( () => {
+
+				const requests = surface.update( camera, size.y, settings.error );
+				renderer.render( scene, camera );
+
+				// Simulate delayed delivery from memory. Until both children
+				// arrive the coarser region stays visible, even when paused.
+
+				if ( settings.load && requests.length ) surface.setPage( requests[ 0 ], pages[ requests[ 0 ] ] );
+
+				let triangles = 0;
+				for ( const child of surface.children ) triangles += child.geometry.index.count / 3;
+				const label = format.format( triangles ) + ' triangles · ' + surface.children.length + ' active pages · ' + requests.length + ' requested';
+				if ( label !== previous ) stats.textContent = previous = label;
+
+			} );
+
+		</script>
+	</body>
+</html>
