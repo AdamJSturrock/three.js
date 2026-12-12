@@ -19,7 +19,8 @@ const _center = /*@__PURE__*/ new Vector3();
  * Optionally reserve an exclusive camera layer for dynamic casters. Put
  * those meshes on that layer alone and enable the layer on the view camera.
  * Call invalidateDynamic() with their old and new bounds to reuse static
- * shadows. This doubles page storage and adds one comparison per fragment.
+ * shadows. This adds one comparison per fragment. Fine dynamic tiles double
+ * page storage. Disable them for a single moving layer at mapSize resolution.
  *
  * @augments ShadowNode
  * @three_import import { VirtualShadowNode } from 'three/addons/tsl/shadows/VirtualShadowNode.js';
@@ -38,8 +39,9 @@ class VirtualShadowNode extends ShadowNode {
 	 * @param {number} [options.grid=16] - Number of virtual pages per side.
 	 * @param {number} [options.windowSize=4] - Number of resident fine pages per side.
 	 * @param {?number} [options.dynamicLayer=null] - Dedicated caster layer, from 1 to 31.
+	 * @param {boolean} [options.dynamicTiles=true] - Give moving casters fine pages in addition to the coarse layer.
 	 */
-	constructor( light, { grid = 16, windowSize = 4, dynamicLayer = null } = {} ) {
+	constructor( light, { grid = 16, windowSize = 4, dynamicLayer = null, dynamicTiles = true } = {} ) {
 
 		super( light );
 
@@ -51,7 +53,7 @@ class VirtualShadowNode extends ShadowNode {
 		}
 
 		// Allow for the coarse layers within WebGPU's minimum 256 array layers.
-		const maxSide = dynamicLayer === null ? 15 : 11;
+		const maxSide = dynamicLayer === null || ! dynamicTiles ? 15 : 11;
 		if ( ! Number.isInteger( grid ) || ! Number.isInteger( windowSize ) || windowSize < 1 || windowSize > maxSide || grid < windowSize || grid > 32768 ) {
 
 			throw new RangeError( `VirtualShadowNode: Expected 1 to ${ maxSide } resident pages per side within a grid of at most 32768.` );
@@ -83,8 +85,8 @@ class VirtualShadowNode extends ShadowNode {
 		this._sceneId = - 1;
 		this._pages = new Int32Array( 1 + windowSize * windowSize ).fill( - 1 );
 		this._dynamicMask = dynamicLayer === null ? 0 : 1 << dynamicLayer;
-		this._dynamicPages = dynamicLayer === null ? null : new Int32Array( this._pages.length ).fill( - 1 );
-		this._depth = this._pages.length * ( dynamicLayer === null ? 1 : 2 );
+		this._dynamicPages = dynamicLayer === null ? null : new Int32Array( dynamicTiles ? this._pages.length : 1 ).fill( - 1 );
+		this._depth = this._pages.length + ( this._dynamicPages === null ? 0 : this._dynamicPages.length );
 
 	}
 
@@ -190,6 +192,13 @@ class VirtualShadowNode extends ShadowNode {
 		if ( this._dynamicPages === null ) return visibility;
 
 		// Combine the two visibility tests, independent of depth direction.
+		if ( this._dynamicPages.length === 1 ) {
+
+			// The dynamic layer covers the whole light view, even within a fine static tile.
+			return visibility.min( super.setupShadowFilter( builder, { ...inputs, depthLayer: int( this._pages.length ) } ) );
+
+		}
+
 		const dynamicLayer = layer.add( int( this._pages.length ) );
 		return visibility.min( super.setupShadowFilter( builder, { ...sample, depthLayer: dynamicLayer } ) );
 
@@ -264,6 +273,8 @@ class VirtualShadowNode extends ShadowNode {
 			rendered ++;
 
 		}
+
+		if ( pages.length === 1 ) return rendered;
 
 		try {
 

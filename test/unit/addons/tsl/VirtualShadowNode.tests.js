@@ -101,6 +101,45 @@ export default QUnit.module( 'Addons', () => {
 
 			} );
 
+			QUnit.test( 'A dense moving crowd can use a single full-view layer', assert => {
+
+				const light = new DirectionalLight();
+				light.position.set( 0, 0, 10 );
+				light.updateMatrixWorld();
+				light.shadow.camera.layers.enable( 1 );
+				const node = new VirtualShadowNode( light, { grid: 8, windowSize: 2, dynamicLayer: 1, dynamicTiles: false } );
+				const draws = [];
+				const renderer = {
+					shadowMap: { type: BasicShadowMap },
+					setRenderTarget( target, layer ) {
+
+						draws.push( layer );
+
+					},
+					render() {}
+				};
+
+				const builder = { renderer, createRenderTarget: ( w, h, options ) => new RenderTarget( w, h, options ) };
+				node.shadowMap = node.setupRenderTarget( light.shadow, builder ).shadowMap;
+				const frame = { renderer, scene: { id: 1 } };
+				node.renderShadow( frame );
+				assert.strictEqual( node.shadowMap.depth, 6 );
+				assert.strictEqual( draws.length, 6 );
+				draws.length = 0;
+
+				node.invalidateDynamic( new Box3( new Vector3( - 2, - 2, 0 ), new Vector3( 2, 2, 1 ) ) );
+				node.renderShadow( frame );
+				assert.deepEqual( draws, [ 5 ], 'Only the moving layer is redrawn.' );
+				assert.strictEqual( node.stats.reused, 5 );
+
+				draws.length = 0;
+				node.focus.x = 3;
+				node.renderShadow( frame );
+				assert.ok( draws.length > 0 && ! draws.includes( 5 ), 'Sliding the static window keeps the moving layer.' );
+				node.dispose();
+
+			} );
+
 			QUnit.test( 'Reuse, replacement and localized invalidation', assert => {
 
 				const light = new DirectionalLight();
