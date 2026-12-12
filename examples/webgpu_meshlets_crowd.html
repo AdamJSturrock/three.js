@@ -41,8 +41,9 @@
 
 			const query = new URLSearchParams( location.search );
 			const count = THREE.MathUtils.clamp( Math.floor( Number( query.get( 'count' ) ) || 64 ), 1, 2048 );
-			const mode = query.get( 'mode' ) || 'Adaptive';
-			const shadows = query.get( 'shadows' ) || 'split';
+			const baseline = query.get( 'baseline' ) === '1';
+			const mode = baseline ? 'Independent' : query.get( 'mode' ) || 'Adaptive';
+			const shadows = baseline ? 'full' : query.get( 'shadows' ) || 'split';
 			const status = document.getElementById( 'status' );
 			if ( query.get( 'hud' ) === '0' ) document.getElementById( 'info' ).style.display = 'none';
 
@@ -57,7 +58,7 @@
 			renderer.toneMapping = THREE.ACESFilmicToneMapping;
 			renderer.shadowMap.enabled = shadows !== 'off';
 			renderer.shadowMap.type = THREE.BasicShadowMap;
-			renderer.drawingPipeline = new MeshletDrawingPipeline( { occlusionCulling: true, lodTransition: 0.45, shadowLodThreshold: 2 } );
+			if ( ! baseline ) renderer.drawingPipeline = new MeshletDrawingPipeline( { occlusionCulling: true, lodTransition: 0.45, shadowLodThreshold: 2 } );
 			document.body.appendChild( renderer.domElement );
 
 			function resize() {
@@ -103,7 +104,7 @@
 
 				await renderer.init();
 				const model = await new GLTFLoader().loadAsync( 'models/gltf/Soldier.glb' );
-				ground = await createGround( scene );
+				ground = await createGround( scene, baseline );
 				createAqueduct();
 				createArmy( model );
 				update( 0 );
@@ -114,7 +115,7 @@
 
 			function createAqueduct() {
 
-				const ruins = new THREE.BundleGroup();
+				const ruins = baseline ? new THREE.Group() : new THREE.BundleGroup();
 				const block = new THREE.BoxGeometry();
 				const stones = [ 0xb69b82, 0x967966, 0xc4ab91, 0x897668 ].map( color => new THREE.MeshStandardMaterial( { color } ) );
 				const shape = new THREE.Shape();
@@ -265,7 +266,7 @@
 				const live = update( Math.min( timer.getDelta(), 0.1 ) );
 				renderer.render( scene, camera );
 
-				window.crowdStats = { frame: ++ frame, count, live, rendered: pages?.stats.rendered, dynamic: pages?.stats.dynamicRendered, ...ground.stats };
+				window.crowdStats = { frame: ++ frame, baseline, count, live, rendered: pages?.stats.rendered, dynamic: pages?.stats.dynamicRendered, ...ground.stats };
 				if ( frame === 1 || frame % 15 === 0 ) status.textContent = count + ' soldiers · ' + live + ' live · ' + ( count - live ) + ' sampled';
 
 			}

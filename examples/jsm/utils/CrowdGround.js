@@ -1,4 +1,5 @@
-import { MathUtils, MeshStandardNodeMaterial, PlaneGeometry, Vector2 } from 'three/webgpu';
+import { DataTexture, LinearFilter, MathUtils, Mesh, MeshStandardNodeMaterial, PlaneGeometry, Vector2 } from 'three/webgpu';
+import { texture } from 'three/tsl';
 import { ImprovedNoise } from '../math/ImprovedNoise.js';
 import { VirtualTexture } from '../textures/VirtualTexture.js';
 import { MeshletHierarchy, createMeshletHierarchy } from './MeshletHierarchy.js';
@@ -37,7 +38,7 @@ function makePage( level, x, y ) {
 
 }
 
-async function createGround( scene ) {
+async function createGround( scene, baseline ) {
 
 	const geometry = new PlaneGeometry( size, size, 128, 128 ).rotateX( - Math.PI / 2 );
 	const position = geometry.attributes.position;
@@ -52,10 +53,45 @@ async function createGround( scene ) {
 	}
 
 	geometry.computeVertexNormals();
-	const { root, pages } = await createMeshletHierarchy( geometry );
-	const texture = new VirtualTexture( pageSize, 6, 65, makePage( 0, 0, 0 ), makePage );
 	const material = new MeshStandardNodeMaterial();
-	material.colorNode = texture.sample();
+
+	if ( baseline ) {
+
+		// Use the same height field and colour function at full resolution.
+		const resolution = 16 * pageSize;
+		const pixels = new Uint8Array( resolution * resolution * 4 );
+
+		for ( let y = 0; y < 16; y ++ ) {
+
+			for ( let x = 0; x < 16; x ++ ) {
+
+				const data = makePage( 4, x, y );
+
+				for ( let row = 0; row < pageSize; row ++ ) {
+
+					const start = ( ( row + 1 ) * ( pageSize + 2 ) + 1 ) * 4;
+					pixels.set( data.subarray( start, start + pageSize * 4 ), ( ( y * pageSize + row ) * resolution + x * pageSize ) * 4 );
+
+				}
+
+			}
+
+		}
+
+		const map = new DataTexture( pixels, resolution, resolution );
+		map.magFilter = map.minFilter = LinearFilter;
+		map.needsUpdate = true;
+		material.colorNode = texture( map );
+		const ground = new Mesh( geometry, material );
+		ground.receiveShadow = true;
+		scene.add( ground );
+		return { update() {}, stats: { terrainPages: 0, textureTiles: 0 } };
+
+	}
+
+	const { root, pages } = await createMeshletHierarchy( geometry );
+	const cache = new VirtualTexture( pageSize, 6, 65, makePage( 0, 0, 0 ), makePage );
+	material.colorNode = cache.sample();
 	const terrain = new MeshletHierarchy( root, pages[ root.id ], material );
 	scene.add( terrain );
 
@@ -74,8 +110,8 @@ async function createGround( scene ) {
 		const v = MathUtils.clamp( 0.5 - camera.position.z / size, 0, 1 );
 		min.set( Math.max( 0, u - 0.2 ), Math.max( 0, v - 0.2 ) );
 		max.set( Math.min( 1, u + 0.2 ), Math.min( 1, v + 0.2 ) );
-		texture.setView( 4, min, max );
-		if ( texture.needsUpdate ) texture.update().then( loaded => {
+		cache.setView( 4, min, max );
+		if ( cache.needsUpdate ) cache.update().then( loaded => {
 
 			if ( loaded ) stats.textureTiles ++;
 
