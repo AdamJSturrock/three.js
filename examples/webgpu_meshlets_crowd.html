@@ -44,6 +44,7 @@
 			const baseline = query.get( 'baseline' ) === '1';
 			const mode = baseline ? 'Independent' : query.get( 'mode' ) || 'Adaptive';
 			const shadows = baseline ? 'full' : query.get( 'shadows' ) || 'split';
+			const single = shadows === 'single';
 			const status = document.getElementById( 'status' );
 			if ( query.get( 'hud' ) === '0' ) document.getElementById( 'info' ).style.display = 'none';
 
@@ -75,7 +76,7 @@
 			const sun = new THREE.DirectionalLight( 0xffcf92, 4.8 );
 			sun.position.set( - 65, 29, 23 );
 			sun.castShadow = renderer.shadowMap.enabled;
-			sun.shadow.mapSize.setScalar( shadows === 'full' ? 2048 : 768 );
+			sun.shadow.mapSize.setScalar( shadows === 'full' ? 2048 : single ? 1536 : 768 );
 			sun.shadow.normalBias = 0.022;
 			Object.assign( sun.shadow.camera, { left: - 60, right: 60, top: 60, bottom: - 60, far: 170 } );
 			sun.shadow.camera.layers.enable( 1 );
@@ -84,7 +85,7 @@
 			scene.backgroundNode = positionWorldDirection.y.max( 0 ).pow( 0.55 ).mix( color( 0xffdfb6 ), color( 0x477fa8 ) );
 			scene.fog = new THREE.FogExp2( 0xffdfb6, 0.026 );
 
-			const pages = shadows === 'split' ? new VirtualShadowNode( sun, { grid: 8, windowSize: 2, dynamicLayer: 1 } ) : null;
+			const pages = shadows === 'split' || single ? new VirtualShadowNode( sun, { grid: single ? 4 : 8, windowSize: 2, dynamicLayer: 1, dynamicTiles: ! single } ) : null;
 			const tracker = pages ? new ShadowCasterTracker( pages ) : null;
 			sun.shadow.shadowNode = pages;
 
