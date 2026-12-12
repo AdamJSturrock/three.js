@@ -700,9 +700,20 @@ function getSkinReach( mesh, geometry ) {
 
 	const skeleton = mesh.skeleton;
 	const boneCount = skeleton.bones.length;
-	const cached = _skinReach.get( geometry );
+	let cache = _skinReach.get( geometry );
 
-	if ( cached !== undefined && isSameBinding( cached, mesh ) ) return cached.reach;
+	if ( cache !== undefined ) {
+
+		// Clones usually share one binding. Keep a weak entry for each mesh we measure
+		// so alternating different bindings never evicts another mesh's reach.
+
+		if ( isSameBinding( cache.last, mesh ) ) return cache.last.reach;
+
+		const cached = cache.bindings.get( mesh );
+
+		if ( cached !== undefined && isSameBinding( cached, mesh ) ) return cached.reach;
+
+	}
 
 	const reach = new Float32Array( boneCount ).fill( - 1 );
 	const { position, skinIndex, skinWeight } = geometry.attributes;
@@ -750,7 +761,15 @@ function getSkinReach( mesh, geometry ) {
 
 	}
 
-	_skinReach.set( geometry, { reach, boneInverses: skeleton.boneInverses.slice(), bindMatrix: mesh.bindMatrix.clone() } );
+	if ( cache === undefined ) {
+
+		cache = { last: null, bindings: new WeakMap() };
+		_skinReach.set( geometry, cache );
+
+	}
+
+	cache.last = { reach, boneInverses: skeleton.boneInverses.slice(), bindMatrix: mesh.bindMatrix.clone() };
+	cache.bindings.set( mesh, cache.last );
 
 	return reach;
 
