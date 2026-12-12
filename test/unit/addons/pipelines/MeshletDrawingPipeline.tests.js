@@ -1,4 +1,5 @@
-import { AttachedBindMode, Bone, CylinderGeometry, DetachedBindMode, Float32BufferAttribute, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PerspectiveCamera, PlaneGeometry, Skeleton, SkinnedMesh, TorusKnotGeometry, Uint16BufferAttribute, Vector3 } from 'three/webgpu';
+import { AnimationClip, NumberKeyframeTrack, AttachedBindMode, Bone, CylinderGeometry, DetachedBindMode, Float32BufferAttribute, Mesh, MeshStandardMaterial, MeshStandardNodeMaterial, PerspectiveCamera, PlaneGeometry, Skeleton, SkinnedMesh, TorusKnotGeometry, Uint16BufferAttribute, Vector3 } from 'three/webgpu';
+import { AnimationPalette } from '../../../../examples/jsm/animation/AnimationPalette.js';
 import { MeshletDrawingPipeline, MeshletSkeletonPool } from '../../../../examples/jsm/pipelines/MeshletDrawingPipeline.js';
 import { createMeshlets, ready as clusterProcessingReady } from '../../../../examples/jsm/utils/MeshletGeometryUtils.js';
 
@@ -458,6 +459,77 @@ export default QUnit.module( 'Addons', () => {
 				pipeline.dispose();
 				geometry.dispose();
 				mesh.material.dispose();
+
+			} );
+
+			QUnit.test( 'baked players share uploads but retain independent motion history', ( assert ) => {
+
+				const { mesh, bones, geometry } = createLimb();
+				bones[ 1 ].name = 'joint';
+				const clip = new AnimationClip( 'stretch', 1, [ new NumberKeyframeTrack( 'joint.position[y]', [ 0, 1 ], [ 1, 5 ] ) ] );
+				const palette = new AnimationPalette( mesh, clip, 4 );
+				const pool = new MeshletSkeletonPool();
+				const a = palette.createInstance();
+				const b = palette.createInstance();
+				const first = a.children[ 0 ];
+				const second = b.children[ 0 ];
+				const translation = ( offset ) => pool.array[ offset * 4 + 16 + 13 ];
+
+				assert.strictEqual( bones[ 1 ].position.y, 1, 'baking leaves the source alone' );
+				assert.strictEqual( first.children.length, 0, 'the animated hierarchy is not cloned per player' );
+
+				palette.setTime( b, - 0.25 );
+				assert.strictEqual( translation( pool.previousOffset( first.skeleton, 1 ) ), 0 );
+				assert.strictEqual( translation( pool.previousOffset( second.skeleton, 1 ) ), 3, 'negative time wraps' );
+
+				palette.setTime( a, 0.5 );
+				palette.setTime( b, 1.5 );
+				const current = pool.offset( first.skeleton, 2 );
+				assert.strictEqual( translation( current ), 2 );
+				assert.strictEqual( pool.offset( second.skeleton, 2 ), current, 'one upload for the same sample' );
+				assert.strictEqual( pool.used, 12, 'one set of three matrices' );
+				assert.strictEqual( translation( pool.previousOffset( first.skeleton, 2 ) ), 0 );
+				assert.strictEqual( translation( pool.previousOffset( second.skeleton, 2 ) ), 3, 'different previous samples survive' );
+
+				a.position.set( 7, - 3, 8 );
+				a.scale.setScalar( 1.5 );
+				a.updateMatrixWorld( true );
+				assert.ok( getOvershoot( first, pool.margin( first, geometry, 2 ) ) <= 1e-4, 'the sampled bounds hold the placed vertices' );
+				assert.strictEqual( pool.previousOffset( first.skeleton, 4 ), pool.offset( first.skeleton, 4 ), 'history expires after skipped frames' );
+
+				first.skeleton.computeBoneTexture();
+				first.skeleton.update();
+				assert.strictEqual( first.skeleton.boneMatrices[ 16 + 13 ], 2, 'default skinning can read the same sample from a padded texture' );
+				first.skeleton.dispose();
+				pool.dispose();
+
+			} );
+
+			QUnit.test( 'palette samples preserve the culling transform on centimetre rigs', ( assert ) => {
+
+				const { mesh, geometry } = createLimb();
+				mesh.scale.setScalar( 0.01 );
+				mesh.updateMatrixWorld( true );
+
+				const palette = new AnimationPalette( mesh, new AnimationClip( 'pose', 1, [] ), 1 );
+				const player = palette.createInstance();
+				const baked = player.children[ 0 ];
+				player.updateMatrixWorld( true );
+				const pool = new MeshletSkeletonPool();
+				pool.offset( mesh.skeleton, 1 );
+				pool.offset( baked.skeleton, 1 );
+
+				assert.ok( baked.matrixWorld.equals( mesh.matrixWorld ), 'geometry retains the scale of the model' );
+				assert.ok( Math.abs( pool.margin( baked, geometry, 1 ) - pool.margin( mesh, geometry, 1 ) ) < 1e-6, 'culling margins match' );
+				assert.ok( Math.abs( pool.lodScale( mesh ) - pool.lodScale( baked ) ) < 1e-6, 'projected error matches' );
+
+				player.position.x = 4;
+				player.updateMatrixWorld( true );
+				const vertex = mesh.getVertexPosition( 0, new Vector3() ).applyMatrix4( mesh.matrixWorld );
+				vertex.x += 4;
+				assert.ok( baked.getVertexPosition( 0, new Vector3() ).applyMatrix4( baked.matrixWorld ).distanceTo( vertex ) < 1e-6, 'placement survives inverse binding' );
+
+				pool.dispose();
 
 			} );
 

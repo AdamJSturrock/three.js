@@ -52,6 +52,7 @@
 			import * as THREE from 'three/webgpu';
 			import { fwidth, min, mix, select, smoothstep, varying, vec3, vertexIndex } from 'three/tsl';
 
+			import { AnimationPalette } from 'three/addons/animation/AnimationPalette.js';
 			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 			import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 			import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
@@ -89,7 +90,7 @@
 			const parameters = {
 				pipeline: 'Meshlet',
 				characters: 256,
-				sharedPoses: false,
+				animation: 'Independent',
 				occlusion: true,
 				meshlets: false,
 				triangles: false,
@@ -126,6 +127,8 @@
 			let crowd = null;
 			let sceneTriangles = 0;
 			const mixers = [];
+			const players = [];
+			const palettes = new Map();
 			const poses = [];
 			const faces = [];
 			const materials = new WeakMap();
@@ -336,6 +339,7 @@
 				}
 
 				mixers.length = 0;
+				players.length = 0;
 				poses.length = 0;
 				faces.length = 0;
 				crowd = new THREE.Group();
@@ -354,14 +358,14 @@
 					// modes so switching the animation workload never changes the layout.
 
 					const slot = i % ( 8 * templates.length );
-					const shared = parameters.sharedPoses;
+					const shared = parameters.animation === 'Shared';
+					const baked = parameters.animation === 'Baked' || parameters.animation === 'Adaptive';
 					const create = ! shared || poses[ slot ] === undefined;
-					const character = create ? SkeletonUtils.clone( template.root ) : poses[ slot ];
+					let character = baked ? null : ( create ? SkeletonUtils.clone( template.root ) : poses[ slot ] );
 
 					// the clone keeps the transform of its file, the group places and turns it
 
 					const group = new THREE.Group();
-					group.add( shared ? sharePose( character ) : character );
 					group.scale.setScalar( template.scale );
 					group.position.set(
 						( i % side - ( side - 1 ) / 2 ) * SPACING + ( random() - 0.5 ) * SPACING * 0.3,
@@ -374,7 +378,17 @@
 					const phase = random();
 					const pace = 0.8 + random() * 0.4;
 
-					if ( create ) {
+					if ( baked ) {
+
+						if ( ! palettes.has( clip ) ) palettes.set( clip, new AnimationPalette( template.root, clip ) );
+
+						const palette = palettes.get( clip );
+						character = palette.createInstance();
+						const time = phase * clip.duration;
+						palette.setTime( character, time );
+						players.push( { palette, character, time, pace, group, template, clip, phase, mixer: null, live: false } );
+
+					} else if ( create ) {
 
 						const mixer = new THREE.AnimationMixer( character );
 
@@ -387,23 +401,14 @@
 
 						}
 
-						if ( template.name === 'Robot' ) {
-
-							// The clips leave the face neutral. Cycle through its expressions after the mixer updates.
-
-							character.traverse( object => {
-
-								if ( object.morphTargetInfluences ) faces.push( { weights: object.morphTargetInfluences, phase: phase * 3 } );
-
-							} );
-
-						}
-
 						mixers.push( mixer );
 						if ( shared ) poses.push( character );
 
 					}
 
+					if ( create && template.name === 'Robot' ) addFace( character, phase );
+
+					group.add( shared ? sharePose( character ) : character );
 					crowd.add( group );
 
 				}
@@ -426,6 +431,75 @@
 
 			}
 
+			function addFace( character, phase ) {
+
+				// The clips leave the face neutral. Cycle through its expressions after the mixer updates.
+
+				character.traverse( object => {
+
+					if ( object.morphTargetInfluences ) faces.push( { weights: object.morphTargetInfluences, phase: phase * 3 } );
+
+				} );
+
+			}
+
+			function setMaterial( object ) {
+
+				if ( ! object.isMesh ) return;
+
+				if ( ! materials.has( object ) ) materials.set( object, object.material );
+
+				object.material = parameters.triangles ? ( parameters.pipeline === 'Default' ? wireframe : triangles ) : materials.get( object );
+
+			}
+
+			function updatePlayers( delta ) {
+
+				// Estimate the height in CSS pixels. Separate thresholds avoid switching back and forth at the boundary.
+
+				const scale = HEIGHT * camera.projectionMatrix.elements[ 5 ] * window.innerHeight / 2;
+
+				for ( const player of players ) {
+
+					const { character, group, template, clip } = player;
+					const live = parameters.animation === 'Adaptive' && camera.position.distanceTo( group.position ) * ( player.live ? 112 : 128 ) < scale;
+
+					if ( live !== player.live ) {
+
+						if ( live && player.mixer === null ) {
+
+							const root = SkeletonUtils.clone( template.root );
+							player.mixer = new THREE.AnimationMixer( root );
+							player.mixer.clipAction( clip ).play();
+							if ( template.name === 'Robot' ) addFace( root, player.phase );
+
+						}
+
+						const active = live ? player.mixer.getRoot() : character;
+						active.traverse( setMaterial );
+						group.clear().add( active );
+						player.live = live;
+
+					}
+
+					// Both representations use the same clock, including the initial phase and individual speed.
+
+					player.time = ( player.time + delta * player.pace ) % clip.duration;
+
+					if ( live ) {
+
+						player.mixer.setTime( player.time );
+
+					} else {
+
+						player.palette.setTime( character, player.time );
+
+					}
+
+				}
+
+			}
+
 			async function prepare() {
 
 				renderer.setAnimationLoop( null );
@@ -441,15 +515,7 @@
 					pipelines[ 'Meshlet' ].debug = pipelines[ 'Visibility Buffer' ].debug = debug;
 					renderer.toneMapping = debug || parameters.triangles ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
 
-					crowd.traverse( object => {
-
-						if ( ! object.isMesh ) return;
-
-						if ( ! materials.has( object ) ) materials.set( object, object.material );
-
-						object.material = parameters.triangles ? ( useMeshlets ? triangles : wireframe ) : materials.get( object );
-
-					} );
+					crowd.traverse( setMaterial );
 
 					await renderer.compileAsync( scene, camera );
 
@@ -524,7 +590,7 @@
 
 				} );
 
-				gui.add( parameters, 'sharedPoses' ).name( 'Share poses' ).onChange( () => {
+				gui.add( parameters, 'animation', [ 'Independent', 'Shared', 'Baked', 'Adaptive' ] ).name( 'Animation' ).onChange( () => {
 
 					createCrowd();
 					prepare();
@@ -587,12 +653,15 @@
 				timer.update( time );
 
 				const delta = timer.getDelta();
+				controls.update( delta );
 
 				if ( parameters.animate ) {
 
 					elapsed += delta;
 
 					for ( const mixer of mixers ) mixer.update( delta );
+
+					updatePlayers( delta );
 
 					if ( parameters.expressions ) {
 
@@ -610,14 +679,20 @@
 
 				}
 
-				controls.update( delta );
-
 				renderer.render( scene, camera );
 
 				if ( time - lastStatsUpdate < 100 ) return;
 				lastStatsUpdate = time;
 
-				let text = `${ renderer.inspector.fps.toFixed() } FPS | ${ mixers.length } poses`;
+				let text = `${ renderer.inspector.fps.toFixed() } FPS | ${ mixers.length + players.length } players`;
+
+				if ( parameters.animation === 'Adaptive' ) {
+
+					let live = 0;
+					for ( const player of players ) if ( player.live ) live ++;
+					text += ` | ${ live } live · ${ players.length - live } sampled`;
+
+				}
 
 				if ( renderer.drawingPipeline === pipelines[ 'Default' ] ) {
 
