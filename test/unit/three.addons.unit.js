@@ -30,3 +30,4 @@ import './addons/tsl/RNoise.tests.js';
 import './addons/postprocessing/GTAOPass.tests.js';
 import './addons/pipelines/MeshletBundle.tests.js';
 import './addons/pipelines/MeshletDrawingPipeline.tests.js';
+import './addons/textures/VirtualTexture.tests.js';
