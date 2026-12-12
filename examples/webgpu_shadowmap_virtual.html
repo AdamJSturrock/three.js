@@ -38,6 +38,7 @@
 
 			import * as THREE from 'three/webgpu';
 			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { ShadowCasterTracker } from 'three/addons/tsl/shadows/ShadowCasterTracker.js';
 			import { VirtualShadowNode } from 'three/addons/tsl/shadows/VirtualShadowNode.js';
 
 			const scene = new THREE.Scene();
@@ -52,6 +53,8 @@
 
 			const camera = new THREE.PerspectiveCamera( 45, 1, 0.1, 300 );
 			camera.position.set( 20, 16, 24 );
+			const dynamicLayer = 1;
+			camera.layers.enable( dynamicLayer );
 
 			const controls = new OrbitControls( camera, renderer.domElement );
 			controls.target.set( 0, 3, 0 );
@@ -69,9 +72,9 @@
 			sun.shadow.mapSize.set( 512, 512 );
 			scene.add( sun, new THREE.HemisphereLight( 0xcbeeff, 0xe3b487, 1.7 ) );
 
-			// 8192 x 8192 virtual texels. Only 16 fine pages and one coarse
-			// fallback are resident. The high detail region follows the view.
-			const pages = new VirtualShadowNode( sun, { grid: 16, windowSize: 4 } );
+			// 8192 x 8192 virtual texels. Each cache has 16 fine pages and
+			// a coarse fallback. The fine region follows the view.
+			const pages = new VirtualShadowNode( sun, { grid: 16, windowSize: 4, dynamicLayer } );
 			sun.shadow.shadowNode = pages;
 
 			const stone = new THREE.MeshStandardMaterial( { color: 0xead1aa } );
@@ -136,9 +139,12 @@
 			add( balloon, new THREE.CylinderGeometry( 1.99, 1.99, 0.6, 24 ), stone, 0, 0, 0, 1, 1, 1 );
 			add( balloon, cube, bark, 0, - 3, 0, 1, 0.8, 1 );
 
+			balloon.traverse( object => object.layers.set( dynamicLayer ) );
+
 			const pause = document.getElementById( 'pause' );
 			const stats = document.getElementById( 'stats' );
-			const bounds = new THREE.Box3();
+			const tracker = new ShadowCasterTracker( pages );
+			tracker.track( balloon, new THREE.Box3().setFromObject( balloon ), false );
 			const timer = new THREE.Timer();
 			let moving = true, time = 0;
 
@@ -167,18 +173,17 @@
 
 				if ( moving ) {
 
-					// Remove the previous shadow as well as drawing the new one.
-					pages.invalidate( bounds );
 					time += timer.getDelta();
 					balloon.position.set( 10 * Math.sin( time * 0.4 ), 7 + Math.sin( time ), 4 );
-					pages.invalidate( bounds.setFromObject( balloon ) );
 
 				}
 
+				tracker.update();
 				pages.focus.copy( controls.target );
 				renderer.render( scene, camera );
 
-				const message = pages.stats.rendered + ' pages rendered · ' + pages.stats.reused + ' reused';
+				const { rendered, reused, dynamicRendered, dynamicReused } = pages.stats;
+				const message = `Static pages • ${ rendered } rendered, ${ reused } reused | Dynamic pages • ${ dynamicRendered } rendered, ${ dynamicReused } reused`;
 				if ( stats.textContent !== message ) stats.textContent = message;
 
 			} );

@@ -1,4 +1,4 @@
-import { Box3, DirectionalLight, PointLight, RenderTarget, Vector3 } from 'three/webgpu';
+import { BasicShadowMap, Box3, DirectionalLight, PointLight, RenderTarget, Vector3 } from 'three/webgpu';
 import { VirtualShadowNode } from '../../../../examples/jsm/tsl/shadows/VirtualShadowNode.js';
 
 export default QUnit.module( 'Addons', () => {
@@ -11,6 +11,93 @@ export default QUnit.module( 'Addons', () => {
 
 				assert.throws( () => new VirtualShadowNode( new PointLight() ), /directional/ );
 				assert.throws( () => new VirtualShadowNode( new DirectionalLight(), { grid: 2, windowSize: 3 } ), /resident/ );
+
+			} );
+
+			QUnit.test( 'Separate dynamic pages, mask isolation and restoration', assert => {
+
+				const light = new DirectionalLight();
+				assert.throws( () => new VirtualShadowNode( light, { dynamicLayer: 0 } ), /layer/ );
+				assert.throws( () => new VirtualShadowNode( light, { dynamicLayer: 32 } ), /layer/ );
+				assert.throws( () => new VirtualShadowNode( light, { dynamicLayer: 1, windowSize: 12 } ), /resident/ );
+
+				light.position.set( 0, 0, 10 );
+				light.updateMatrixWorld();
+				const { camera } = light.shadow;
+				Object.assign( camera, { left: - 4, right: 4, top: 4, bottom: - 4 } );
+				camera.layers.enable( 1 );
+				camera.layers.enable( 3 );
+
+				const node = new VirtualShadowNode( light, { grid: 8, windowSize: 2, dynamicLayer: 1 } );
+				const draws = [];
+				let currentLayer;
+				const renderer = {
+					shadowMap: { type: BasicShadowMap },
+					setRenderTarget( target, layer ) {
+
+						currentLayer = layer;
+
+					},
+					render( scene, camera ) {
+
+						draws.push( [ currentLayer, camera.layers.mask ] );
+
+					}
+				};
+
+				const builder = { renderer, createRenderTarget: ( w, h, options ) => new RenderTarget( w, h, options ) };
+				node.shadowMap = node.setupRenderTarget( light.shadow, builder ).shadowMap;
+				assert.strictEqual( node.shadowMap.depth, 10 );
+				assert.strictEqual( node.shadowMap.depthTexture.image.depth, 10 );
+
+				function draw() {
+
+					draws.length = 0;
+					node.renderShadow( { renderer, scene: { id: 1 } } );
+
+				}
+
+				draw();
+				assert.deepEqual( draws, [[ 0, 9 ], [ 4, 9 ], [ 3, 9 ], [ 2, 9 ], [ 1, 9 ],
+					[ 5, 2 ], [ 9, 2 ], [ 8, 2 ], [ 7, 2 ], [ 6, 2 ]], 'Only the dynamic range sees layer 1.' );
+				assert.strictEqual( camera.layers.mask, 11 );
+
+				draw();
+				assert.strictEqual( draws.length, 0 );
+				assert.strictEqual( node.stats.dynamicReused, 5 );
+
+				node.invalidateDynamic( new Box3( new Vector3( 0.1, 0.1, 0 ), new Vector3( 0.9, 0.9, 1 ) ) );
+				node.invalidateDynamic( new Box3( new Vector3( - 0.9, - 0.9, 0 ), new Vector3( - 0.1, - 0.1, 1 ) ) );
+				draw();
+				assert.deepEqual( draws, [[ 5, 2 ], [ 8, 2 ], [ 7, 2 ]], 'Refresh the dynamic fallback and both positions.' );
+				assert.strictEqual( node.stats.dynamicRendered, 3 );
+				assert.strictEqual( node.stats.rendered, 0 );
+				assert.strictEqual( node.stats.reused, 5 );
+
+				node.focus.x = 1;
+				draw();
+				assert.deepEqual( draws, [[ 4, 9 ], [ 2, 9 ], [ 9, 2 ], [ 7, 2 ]], 'Both windows follow the view.' );
+
+				node.invalidate();
+				draw();
+				assert.strictEqual( draws.length, 10 );
+
+				camera.layers.disable( 1 );
+				draw();
+				assert.strictEqual( draws.length, 10 );
+				assert.strictEqual( draws[ 5 ][ 1 ], 0, 'Clear stale dynamic depth without revealing hidden layers.' );
+
+				camera.layers.enable( 1 );
+				renderer.render = ( scene, camera ) => {
+
+					if ( camera.layers.mask === 2 && camera.view.enabled ) throw new Error( 'Interrupted draw' );
+
+				};
+
+				assert.throws( draw, /Interrupted draw/ );
+				assert.strictEqual( camera.layers.mask, 11 );
+				assert.notOk( camera.view.enabled );
+				node.dispose();
 
 			} );
 

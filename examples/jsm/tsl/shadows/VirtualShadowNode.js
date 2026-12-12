@@ -16,6 +16,11 @@ const _center = /*@__PURE__*/ new Vector3();
  * The light's mapSize sets the resolution of one page. Call invalidate()
  * with both the old and new bounds of any moving or changing caster.
  *
+ * Optionally reserve an exclusive camera layer for dynamic casters. Put
+ * those meshes on that layer alone and enable the layer on the view camera.
+ * Call invalidateDynamic() with their old and new bounds to reuse static
+ * shadows. This doubles page storage and adds one comparison per fragment.
+ *
  * @augments ShadowNode
  * @three_import import { VirtualShadowNode } from 'three/addons/tsl/shadows/VirtualShadowNode.js';
  */
@@ -32,15 +37,24 @@ class VirtualShadowNode extends ShadowNode {
 	 * @param {Object} [options] - Paging options.
 	 * @param {number} [options.grid=16] - Number of virtual pages per side.
 	 * @param {number} [options.windowSize=4] - Number of resident fine pages per side.
+	 * @param {?number} [options.dynamicLayer=null] - Dedicated caster layer, from 1 to 31.
 	 */
-	constructor( light, { grid = 16, windowSize = 4 } = {} ) {
+	constructor( light, { grid = 16, windowSize = 4, dynamicLayer = null } = {} ) {
 
 		super( light );
 
 		if ( light.isDirectionalLight !== true ) throw new TypeError( 'VirtualShadowNode: Expected a directional light.' );
-		if ( ! Number.isInteger( grid ) || ! Number.isInteger( windowSize ) || windowSize < 1 || windowSize > 15 || grid < windowSize || grid > 32768 ) {
+		if ( dynamicLayer !== null && ( ! Number.isInteger( dynamicLayer ) || dynamicLayer < 1 || dynamicLayer > 31 ) ) {
 
-			throw new RangeError( 'VirtualShadowNode: Expected 1 to 15 resident pages per side within a grid of at most 32768.' );
+			throw new RangeError( 'VirtualShadowNode: Expected a dynamic layer from 1 to 31.' );
+
+		}
+
+		// Allow for the coarse layers within WebGPU's minimum 256 array layers.
+		const maxSide = dynamicLayer === null ? 15 : 11;
+		if ( ! Number.isInteger( grid ) || ! Number.isInteger( windowSize ) || windowSize < 1 || windowSize > maxSide || grid < windowSize || grid > 32768 ) {
+
+			throw new RangeError( `VirtualShadowNode: Expected 1 to ${ maxSide } resident pages per side within a grid of at most 32768.` );
 
 		}
 
@@ -53,12 +67,13 @@ class VirtualShadowNode extends ShadowNode {
 
 		/**
 		 * Number of layers rendered or reused on the latest shadow update.
-		 * Includes the coarse layer.
+		 * The first pair counts the main cache, the second the optional dynamic
+		 * cache. Each includes its own coarse layer.
 		 *
-		 * @type {{rendered:number,reused:number}}
+		 * @type {{rendered:number,reused:number,dynamicRendered:number,dynamicReused:number}}
 		 * @readonly
 		 */
-		this.stats = { rendered: 0, reused: 0 };
+		this.stats = { rendered: 0, reused: 0, dynamicRendered: 0, dynamicReused: 0 };
 
 		this._grid = grid;
 		this._windowSize = windowSize;
@@ -67,6 +82,9 @@ class VirtualShadowNode extends ShadowNode {
 		this._layersMask = 0;
 		this._sceneId = - 1;
 		this._pages = new Int32Array( 1 + windowSize * windowSize ).fill( - 1 );
+		this._dynamicMask = dynamicLayer === null ? 0 : 1 << dynamicLayer;
+		this._dynamicPages = dynamicLayer === null ? null : new Int32Array( this._pages.length ).fill( - 1 );
+		this._depth = this._pages.length * ( dynamicLayer === null ? 1 : 2 );
 
 	}
 
@@ -78,7 +96,24 @@ class VirtualShadowNode extends ShadowNode {
 	 */
 	invalidate( bounds ) {
 
-		const pages = this._pages;
+		this._invalidatePages( this._pages, bounds );
+		if ( this._dynamicPages !== null ) this._invalidatePages( this._dynamicPages, bounds );
+
+	}
+
+	/**
+	 * Marks only dynamic pages for a redraw. With no dedicated layer, this
+	 * invalidates the shared cache instead.
+	 *
+	 * @param {Box3} [bounds] - World bounds, including any vertex displacement.
+	 */
+	invalidateDynamic( bounds ) {
+
+		this._invalidatePages( this._dynamicPages || this._pages, bounds );
+
+	}
+
+	_invalidatePages( pages, bounds ) {
 
 		if ( bounds === undefined ) {
 
@@ -123,7 +158,7 @@ class VirtualShadowNode extends ShadowNode {
 		}
 
 		const { width, height } = shadow.mapSize;
-		const depth = this._pages.length;
+		const depth = this._depth;
 		const shadowMap = builder.createRenderTarget( width, height, { count: 0, depth, useArrayDepthTexture: true } );
 		const depthTexture = new DepthTexture( width, height, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, depth );
 		depthTexture.compareFunction = renderer.reversedDepthBuffer ? GreaterEqualCompare : LessEqualCompare;
@@ -149,7 +184,14 @@ class VirtualShadowNode extends ShadowNode {
 		const layer = fine.select( int( slot.y.mul( size ).add( slot.x ).add( 1 ) ), int( 0 ) );
 		const uv = fine.select( coord.sub( tile ), shadowCoord.xy );
 
-		return super.setupShadowFilter( builder, { ...inputs, shadowCoord: vec3( uv, shadowCoord.z ), depthLayer: layer } );
+		const sample = { ...inputs, shadowCoord: vec3( uv, shadowCoord.z ), depthLayer: layer };
+		const visibility = super.setupShadowFilter( builder, sample );
+
+		if ( this._dynamicPages === null ) return visibility;
+
+		// Combine the two visibility tests, independent of depth direction.
+		const dynamicLayer = layer.add( int( this._pages.length ) );
+		return visibility.min( super.setupShadowFilter( builder, { ...sample, depthLayer: dynamicLayer } ) );
 
 	}
 
@@ -170,7 +212,7 @@ class VirtualShadowNode extends ShadowNode {
 			this._matrix.copy( shadow.matrix );
 			this._sceneId = scene.id;
 			this._layersMask = camera.layers.mask;
-			shadowMap.setSize( mapSize.width, mapSize.height, pages.length );
+			shadowMap.setSize( mapSize.width, mapSize.height, this._depth );
 			this.invalidate();
 
 		}
@@ -179,19 +221,47 @@ class VirtualShadowNode extends ShadowNode {
 		const origin = this._origin.value;
 		origin.set( center.x, 1 - center.y ).multiplyScalar( grid ).subScalar( size / 2 ).round().clampScalar( 0, grid - size );
 
-		stats.rendered = 0;
-		stats.reused = 0;
+		// ShadowNode has resolved the effective camera layers. Preserve those
+		// restrictions even if the view excludes one group of casters.
+		const mask = camera.layers.mask;
+
+		try {
+
+			camera.layers.mask = mask & ~ this._dynamicMask;
+			stats.rendered = this._renderPages( renderer, scene, pages, 0 );
+			stats.reused = pages.length - stats.rendered;
+
+			if ( this._dynamicPages !== null ) {
+
+				camera.layers.mask = mask & this._dynamicMask;
+				stats.dynamicRendered = this._renderPages( renderer, scene, this._dynamicPages, pages.length );
+				stats.dynamicReused = pages.length - stats.dynamicRendered;
+
+			}
+
+		} finally {
+
+			camera.layers.mask = mask;
+
+		}
+
+	}
+
+	_renderPages( renderer, scene, pages, offset ) {
+
+		const { shadowMap } = this;
+		const camera = this.shadow.camera;
+		const origin = this._origin.value;
+		const size = this._windowSize;
+		const grid = this._grid;
+		let rendered = 0;
 
 		if ( pages[ 0 ] === - 1 ) {
 
-			renderer.setRenderTarget( shadowMap, 0 );
+			renderer.setRenderTarget( shadowMap, offset );
 			renderer.render( scene, camera );
 			pages[ 0 ] = 0;
-			stats.rendered ++;
-
-		} else {
-
-			stats.reused ++;
+			rendered ++;
 
 		}
 
@@ -204,18 +274,13 @@ class VirtualShadowNode extends ShadowNode {
 					const slot = 1 + ( y % size ) * size + x % size;
 					const page = y * grid + x;
 
-					if ( pages[ slot ] === page ) {
-
-						stats.reused ++;
-						continue;
-
-					}
+					if ( pages[ slot ] === page ) continue;
 
 					camera.setViewOffset( grid, grid, x, y, 1, 1 );
-					renderer.setRenderTarget( shadowMap, slot );
+					renderer.setRenderTarget( shadowMap, offset + slot );
 					renderer.render( scene, camera );
 					pages[ slot ] = page;
-					stats.rendered ++;
+					rendered ++;
 
 				}
 
@@ -226,6 +291,8 @@ class VirtualShadowNode extends ShadowNode {
 			camera.clearViewOffset();
 
 		}
+
+		return rendered;
 
 	}
 
