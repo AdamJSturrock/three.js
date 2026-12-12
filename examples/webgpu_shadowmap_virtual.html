@@ -38,6 +38,7 @@
 
 			import * as THREE from 'three/webgpu';
 			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { ShadowCasterTracker } from 'three/addons/tsl/shadows/ShadowCasterTracker.js';
 			import { VirtualShadowNode } from 'three/addons/tsl/shadows/VirtualShadowNode.js';
 
 			const scene = new THREE.Scene();
@@ -142,7 +143,8 @@
 
 			const pause = document.getElementById( 'pause' );
 			const stats = document.getElementById( 'stats' );
-			const bounds = new THREE.Box3();
+			const tracker = new ShadowCasterTracker( pages );
+			tracker.track( balloon, new THREE.Box3().setFromObject( balloon ), false );
 			const timer = new THREE.Timer();
 			let moving = true, time = 0;
 
@@ -171,14 +173,12 @@
 
 				if ( moving ) {
 
-					// Remove the previous shadow as well as drawing the new one.
-					pages.invalidateDynamic( bounds );
 					time += timer.getDelta();
 					balloon.position.set( 10 * Math.sin( time * 0.4 ), 7 + Math.sin( time ), 4 );
-					pages.invalidateDynamic( bounds.setFromObject( balloon ) );
 
 				}
 
+				tracker.update();
 				pages.focus.copy( controls.target );
 				renderer.render( scene, camera );
 
