@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>three.js webgpu - virtual texture</title>
+		<meta charset="UTF-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+		<meta property="og:title" content="three.js webgpu - virtual texture">
+		<meta property="og:type" content="website">
+		<meta property="og:url" content="https://threejs.org/examples/webgpu_textures_virtual.html">
+		<meta property="og:image" content="https://threejs.org/examples/screenshots/webgpu_textures_virtual.jpg">
+		<link type="text/css" rel="stylesheet" href="example.css">
+	</head>
+	<body>
+
+		<div id="info">
+			<a href="https://threejs.org/" target="_blank" rel="noopener" class="logo-link"></a>
+			<div class="title-wrapper">
+				<a href="https://threejs.org/" target="_blank" rel="noopener">three.js</a><span>Virtual Texture</span>
+			</div>
+			<small>Drag to pan. Scroll to zoom. <span id="stats"></span></small>
+		</div>
+
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.webgpu.js",
+					"three/webgpu": "../build/three.webgpu.js",
+					"three/tsl": "../build/three.tsl.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+
+		<script type="module">
+
+			import * as THREE from 'three/webgpu';
+			import { uniform, uv } from 'three/tsl';
+			import { VirtualTexture } from 'three/addons/textures/VirtualTexture.js';
+
+			// A 32768 × 32768 image. Generate only requested tiles instead of
+			// allocating the 4 GiB full-resolution image. A server-backed source
+			// can return a promise for the same bordered RGBA8 data.
+			const pageSize = 128;
+			const capacity = 49;
+			const cache = new VirtualTexture( pageSize, 8, capacity, makePage( 0, 0, 0 ), makePage );
+			const center = uniform( new THREE.Vector2( .455, .536 ) );
+			const span = uniform( new THREE.Vector2() );
+			const min = new THREE.Vector2();
+			const max = new THREE.Vector2();
+			const stats = document.getElementById( 'stats' );
+			let zoom = 32, loaded = 0;
+
+			const renderer = new THREE.WebGPURenderer();
+			const canvas = renderer.domElement;
+			canvas.style.touchAction = 'none';
+			document.body.appendChild( canvas );
+
+			const material = new THREE.MeshBasicNodeMaterial();
+			material.colorNode = cache.sample( uv().sub( .5 ).mul( span ).add( center ) );
+			const quad = new THREE.QuadMesh( material );
+
+			function updateView() {
+
+				const size = Math.max( window.innerWidth, window.innerHeight );
+				span.value.set( window.innerWidth, window.innerHeight ).divideScalar( size * zoom );
+				min.copy( span.value ).multiplyScalar( .5 );
+				max.set( 1, 1 ).sub( min );
+				center.value.clamp( min, max );
+				max.copy( center.value ).add( min );
+				min.subVectors( center.value, min );
+				cache.setView( THREE.MathUtils.clamp( Math.ceil( Math.log2( size * zoom / pageSize ) ), 0, 8 ), min, max );
+				updateStats();
+
+			}
+
+			function resize() {
+
+				renderer.setSize( window.innerWidth, window.innerHeight );
+				updateView();
+
+			}
+
+			window.addEventListener( 'resize', resize );
+			resize();
+
+			canvas.addEventListener( 'pointerdown', event => canvas.setPointerCapture( event.pointerId ) );
+			canvas.addEventListener( 'pointermove', event => {
+
+				if ( ! canvas.hasPointerCapture( event.pointerId ) ) return;
+				center.value.x -= event.movementX * span.value.x / window.innerWidth;
+				center.value.y -= event.movementY * span.value.y / window.innerHeight;
+				updateView();
+
+			} );
+
+			canvas.addEventListener( 'wheel', event => {
+
+				event.preventDefault();
+				zoom = THREE.MathUtils.clamp( zoom * Math.exp( - .002 * event.deltaY ), 1, 128 );
+				updateView();
+
+			}, { passive: false } );
+
+			function updateStats() {
+
+				stats.textContent = 'Level ' + cache.level + ' · ' + loaded + ' pages streamed · ' + capacity + ' slots';
+
+			}
+
+			// Fill the initial view before displaying it. Further views refine in place.
+			while ( await cache.update() ) loaded ++;
+			updateStats();
+
+			renderer.setAnimationLoop( () => {
+
+				if ( cache.needsUpdate ) {
+
+					cache.update().then( changed => {
+
+						if ( changed ) loaded ++;
+						updateStats();
+
+					} );
+
+				}
+
+				quad.render( renderer );
+
+			} );
+
+			// Sample a continuous Mandelbrot palette in global texel coordinates,
+			// including one neighbouring texel beyond each edge for bilinear filtering.
+			function makePage( level, x, y ) {
+
+				const imageSize = pageSize * 2 ** level;
+				const data = new Uint8Array( ( pageSize + 2 ) ** 2 * 4 );
+				let i = 0;
+
+				for ( let row = - 1; row <= pageSize; row ++ ) {
+
+					const cy = 3.2 * ( y * pageSize + row + .5 ) / imageSize - 1.6;
+
+					for ( let col = - 1; col <= pageSize; col ++ ) {
+
+						const cx = 3.2 * ( x * pageSize + col + .5 ) / imageSize - 2.2;
+						let u = 0, v = 0, n = 0;
+
+						while ( u * u + v * v < 64 && n < 128 ) {
+
+							const next = u * u - v * v + cx;
+							v = 2 * u * v + cy;
+							u = next;
+							n ++;
+
+						}
+
+						if ( n < 128 ) {
+
+							const t = .35 * ( n - Math.log2( Math.log2( u * u + v * v ) ) );
+							data[ i ] = 100 + 98 * Math.cos( t + 2.1 );
+							data[ i + 1 ] = 100 + 98 * Math.cos( t + 4.2 );
+							data[ i + 2 ] = 110 + 104 * Math.cos( t );
+
+						}
+
+						data[ i + 3 ] = 255;
+						i += 4;
+
+					}
+
+				}
+
+				return data;
+
+			}
+
+		</script>
+	</body>
+</html>
