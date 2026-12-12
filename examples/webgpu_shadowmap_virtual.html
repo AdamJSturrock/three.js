@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>three.js webgpu - virtual shadow map</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+		<meta property="og:title" content="three.js webgpu - virtual shadow map">
+		<meta property="og:type" content="website">
+		<meta property="og:url" content="https://threejs.org/examples/webgpu_shadowmap_virtual.html">
+		<meta property="og:image" content="https://threejs.org/examples/screenshots/webgpu_shadowmap_virtual.jpg">
+		<link type="text/css" rel="stylesheet" href="example.css">
+	</head>
+	<body>
+
+		<div id="info">
+			<a href="https://threejs.org/" target="_blank" rel="noopener" class="logo-link"></a>
+			<div class="title-wrapper">
+				<a href="https://threejs.org/" target="_blank" rel="noopener">three.js</a><span>Virtual Shadow Map</span>
+			</div>
+			<small>
+				Pan to request fine shadow pages. Click <a href="#" id="pause">pause</a> to see cache reuse.
+				<br><span id="stats"></span>
+			</small>
+		</div>
+
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.webgpu.js",
+					"three/webgpu": "../build/three.webgpu.js",
+					"three/tsl": "../build/three.tsl.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+
+		<script type="module">
+
+			import * as THREE from 'three/webgpu';
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { VirtualShadowNode } from 'three/addons/tsl/shadows/VirtualShadowNode.js';
+
+			const scene = new THREE.Scene();
+			scene.background = new THREE.Color( 0xb1dbe0 );
+			scene.fog = new THREE.FogExp2( 0xb1dbe0, 0.012 );
+
+			const renderer = new THREE.WebGPURenderer( { antialias: true } );
+			renderer.setPixelRatio( window.devicePixelRatio );
+			renderer.shadowMap.enabled = true;
+			renderer.shadowMap.type = THREE.BasicShadowMap;
+			document.body.appendChild( renderer.domElement );
+
+			const camera = new THREE.PerspectiveCamera( 45, 1, 0.1, 300 );
+			camera.position.set( 20, 16, 24 );
+
+			const controls = new OrbitControls( camera, renderer.domElement );
+			controls.target.set( 0, 3, 0 );
+			controls.maxPolarAngle = Math.PI * 0.48;
+			controls.maxDistance = 85;
+			controls.minDistance = 5;
+			controls.screenSpacePanning = false;
+			controls.update();
+
+			const sun = new THREE.DirectionalLight( 0xffe5b5, 3.2 );
+			sun.position.set( - 65, 95, 50 );
+			sun.castShadow = true;
+			Object.assign( sun.shadow.camera, { left: - 96, right: 96, bottom: - 96, top: 96, far: 280 } );
+			sun.shadow.normalBias = 0.03;
+			sun.shadow.mapSize.set( 512, 512 );
+			scene.add( sun, new THREE.HemisphereLight( 0xcbeeff, 0xe3b487, 1.7 ) );
+
+			// 8192 x 8192 virtual texels. Only 16 fine pages and one coarse
+			// fallback are resident. The high detail region follows the view.
+			const pages = new VirtualShadowNode( sun, { grid: 16, windowSize: 4 } );
+			sun.shadow.shadowNode = pages;
+
+			const stone = new THREE.MeshStandardMaterial( { color: 0xead1aa } );
+			const clay = new THREE.MeshStandardMaterial( { color: 0xc7633c } );
+			const grass = new THREE.MeshStandardMaterial( { color: 0xb5bb78 } );
+			const foliage = new THREE.MeshStandardMaterial( { color: 0x317469, flatShading: true } );
+			const bark = new THREE.MeshStandardMaterial( { color: 0x633f33 } );
+			const cube = new THREE.BoxGeometry();
+			const crown = new THREE.ConeGeometry( 1, 1, 8 );
+
+			function add( parent, geometry, material, x, y, z, w, h, d ) {
+
+				const mesh = new THREE.Mesh( geometry, material );
+				mesh.position.set( x, y, z );
+				mesh.scale.set( w, h, d );
+				mesh.castShadow = mesh.receiveShadow = true;
+				parent.add( mesh );
+				return mesh;
+
+			}
+
+			add( scene, cube, grass, 0, - 0.5, 0, 300, 1, 300 ).castShadow = false;
+
+			// Stone aqueduct
+			const shape = new THREE.Shape();
+			shape.moveTo( - 4, 0 );
+			shape.lineTo( - 3, 0 );
+			shape.lineTo( - 3, 4 );
+			shape.absarc( 0, 4, 3, Math.PI, 0, true );
+			shape.lineTo( 3, 0 );
+			shape.lineTo( 4, 0 );
+			shape.lineTo( 4, 8 );
+			shape.lineTo( - 4, 8 );
+
+			const arch = new THREE.ExtrudeGeometry( shape, { depth: 2, bevelEnabled: false } );
+
+			for ( let x = - 80; x <= 80; x += 8 ) {
+
+				add( scene, arch, stone, x, 0, - 7, 1, 1, 1 );
+				add( scene, cube, clay, x, 8.2, - 6, 8, 0.4, 2.4 );
+				add( scene, cube, stone, x + 4, 4, - 6, 2.3, 0.5, 2.4 );
+
+			}
+
+			const random = THREE.MathUtils.seededRandom;
+			random( 123 );
+
+			for ( let i = 0; i < 450; i ++ ) {
+
+				const x = ( random() - 0.5 ) * 140;
+				const z = ( random() - 0.5 ) * 140;
+				if ( Math.abs( z + 6 ) < 3 || Math.abs( x ) < 10 && Math.abs( z ) < 9 ) continue;
+				const height = 2 + random() * 4;
+				add( scene, cube, bark, x, 0.7, z, 0.4, 1.4, 0.4 );
+				add( scene, crown, foliage, x, 1 + height / 2, z, 1.4, height, 1.4 );
+
+			}
+
+			const balloon = new THREE.Group();
+			scene.add( balloon );
+			add( balloon, new THREE.SphereGeometry( 1, 24, 16 ), clay, 0, 0, 0, 2, 2.4, 2 );
+			add( balloon, new THREE.CylinderGeometry( 1.99, 1.99, 0.6, 24 ), stone, 0, 0, 0, 1, 1, 1 );
+			add( balloon, cube, bark, 0, - 3, 0, 1, 0.8, 1 );
+
+			const pause = document.getElementById( 'pause' );
+			const stats = document.getElementById( 'stats' );
+			const bounds = new THREE.Box3();
+			const timer = new THREE.Timer();
+			let moving = true, time = 0;
+
+			pause.onclick = event => {
+
+				event.preventDefault();
+				moving = ! moving;
+				pause.textContent = moving ? 'pause' : 'resume';
+
+			};
+
+			function resize() {
+
+				camera.aspect = window.innerWidth / window.innerHeight;
+				camera.updateProjectionMatrix();
+				renderer.setSize( window.innerWidth, window.innerHeight );
+
+			}
+
+			resize();
+			window.addEventListener( 'resize', resize );
+
+			renderer.setAnimationLoop( timestamp => {
+
+				timer.update( timestamp );
+
+				if ( moving ) {
+
+					// Remove the previous shadow as well as drawing the new one.
+					pages.invalidate( bounds );
+					time += timer.getDelta();
+					balloon.position.set( 10 * Math.sin( time * 0.4 ), 7 + Math.sin( time ), 4 );
+					pages.invalidate( bounds.setFromObject( balloon ) );
+
+				}
+
+				pages.focus.copy( controls.target );
+				renderer.render( scene, camera );
+
+				const message = pages.stats.rendered + ' pages rendered · ' + pages.stats.reused + ' reused';
+				if ( stats.textContent !== message ) stats.textContent = message;
+
+			} );
+
+		</script>
+
+	</body>
+</html>
