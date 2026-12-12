@@ -17,27 +17,27 @@ export default QUnit.module( 'Addons', () => {
 			tracker.track( caster, bounds, false );
 			tracker.update();
 			tracker.update();
-			assert.deepEqual( updates.splice( 0 ), [ [ - 1, 1 ] ], 'A rigid caster at rest updates only once.' );
+			assert.deepEqual( updates.splice( 0 ), [[ - 1, 1 ]], 'A rigid caster at rest updates only once.' );
 
 			parent.position.x = 8;
 			parent.scale.x = 2;
 			tracker.update();
-			assert.deepEqual( updates.splice( 0 ), [ [ - 1, 1 ], [ 6, 10 ] ], 'Parent motion clears the old location and marks the new one.' );
+			assert.deepEqual( updates.splice( 0 ), [[ - 1, 1 ], [ 6, 10 ]], 'Parent motion clears the old location and marks the new one.' );
 
 			parent.visible = false;
 			tracker.update();
 			tracker.update();
-			assert.deepEqual( updates.splice( 0 ), [ [ 6, 10 ] ], 'Hiding the group clears the shadow once.' );
+			assert.deepEqual( updates.splice( 0 ), [[ 6, 10 ]], 'Hiding the group clears the shadow once.' );
 
 			tracker.track( caster, bounds );
 			parent.visible = true;
 			tracker.update();
 			tracker.update();
-			assert.deepEqual( updates.splice( 0 ), [ [ 6, 10 ], [ 6, 10 ] ], 'Animation in place changes the shadow.' );
+			assert.deepEqual( updates.splice( 0 ), [[ 6, 10 ], [ 6, 10 ]], 'Animation in place changes the shadow.' );
 
 			tracker.untrack( caster );
 			tracker.update();
-			assert.deepEqual( updates, [ [ 6, 10 ] ], 'Removing the caster clears its last shadow.' );
+			assert.deepEqual( updates, [[ 6, 10 ]], 'Removing the caster clears its last shadow.' );
 
 		} );
 
