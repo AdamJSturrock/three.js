@@ -4,6 +4,8 @@
 
 [Offscreen WebGPU results](offscreen.md) cover the same grids plus 32 box shapes and a second camera. They separate time spent in the draw call from completed frames per second. The tests below used `requestAnimationFrame`.
 
+[City stress tests](city/README.md) measure up to 102,400 static objects, with separate cases for CPU throttling, a minimap, moving crowds and shadows.
+
 ## What changed on screen?
 
 The two revisions produced identical screenshots at each position. Moving 256 spheres changed the image. Both versions picked up the move after setting `group.needsUpdate = true` and kept the new image on the next frame.
