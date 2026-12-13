@@ -30,19 +30,57 @@
 	camera.position.z = side * 1.25;
 	scene.add( group );
 
-	const geometry = new THREE.SphereGeometry( 0.41, 12, 8 );
+	const { offscreen, views, blocks, batch } = window.options ?? { views: 1, batch: 1 };
+	const geometries = blocks ? Array.from( { length: 32 }, ( _, i ) =>
+		new THREE.BoxGeometry( 0.38 + 0.07 * ( i % 8 ), 0.4 + 0.12 * Math.floor( i / 8 ), 0.5 + i * 0.08 )
+	) : [ new THREE.SphereGeometry( 0.41, 12, 8 ) ];
 	const material = new THREE.MeshNormalMaterial();
 
 	for ( let i = 0; i < side * side; i ++ ) {
 
-		const mesh = new THREE.Mesh( geometry, material );
+		const mesh = new THREE.Mesh( geometries[ i % geometries.length ], material );
 		mesh.position.set( i % side - ( side - 1 ) / 2, Math.floor( i / side ) - ( side - 1 ) / 2, 0 );
 		group.add( mesh );
 
 	}
 
-	await pipeline.prepareAsync( scene, camera );
-	await renderer.compileAsync( scene, camera );
+	const cameras = [ camera ];
+	if ( views === 2 ) {
+
+		const other = camera.clone();
+		other.position.x = 1;
+		cameras.push( other );
+
+	}
+
+	const targets = cameras.map( () => offscreen ? new THREE.RenderTarget( 800, 800 ) : null );
+
+	for ( let i = 0; i < views; i ++ ) {
+
+		renderer.setRenderTarget( targets[ i ] );
+		await pipeline.prepareAsync( scene, cameras[ i ] );
+		await renderer.compileAsync( scene, cameras[ i ] );
+
+	}
+
+	function draw() {
+
+		for ( let i = 0; i < views; i ++ ) {
+
+			if ( offscreen ) renderer.setRenderTarget( targets[ i ] );
+			renderer.render( scene, cameras[ i ] );
+
+		}
+
+	}
+
+	window.hashTargets = async () => Promise.all( targets.map( async target => {
+
+		const pixels = await renderer.readRenderTargetPixelsAsync( target, 0, 0, 800, 800 );
+		const digest = await crypto.subtle.digest( 'SHA-256', pixels );
+		return Array.from( new Uint8Array( digest ), n => n.toString( 16 ).padStart( 2, '0' ) ).join( '' );
+
+	} ) );
 
 	const device = renderer.backend.device;
 	if ( ! renderer.backend.isWebGPUBackend || device.adapterInfo?.isFallbackAdapter ) throw Error( 'Hardware WebGPU required' );
@@ -58,7 +96,7 @@
 		}
 
 		window.lookups = window.slots = 0;
-		renderer.render( scene, camera );
+		draw();
 		await device.queue.onSubmittedWorkDone();
 		return { lookups: window.lookups, slots: window.slots, clusters: pipeline.info.clusters };
 
@@ -81,9 +119,10 @@
 
 			for ( let i = 0; i < warmup; i ++ ) {
 
-				await new Promise( requestAnimationFrame );
+				if ( ! offscreen ) await new Promise( requestAnimationFrame );
 				if ( mode === 'recapture' ) group.needsUpdate = true;
-				renderer.render( scene, camera );
+				draw();
+				if ( offscreen && ( i + 1 ) % batch === 0 ) await device.queue.onSubmittedWorkDone();
 
 			}
 
@@ -92,12 +131,13 @@
 
 			for ( let i = 0; i < frames; i ++ ) {
 
-				await new Promise( requestAnimationFrame );
+				if ( ! offscreen ) await new Promise( requestAnimationFrame );
 				if ( mode === 'recapture' ) group.needsUpdate = true;
 
 				const t = performance.now();
-				renderer.render( scene, camera );
+				draw();
 				samples.push( performance.now() - t );
+				if ( offscreen && ( i + 1 ) % batch === 0 ) await device.queue.onSubmittedWorkDone();
 
 			}
 

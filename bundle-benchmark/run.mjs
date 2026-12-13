@@ -12,6 +12,11 @@ const patch = 'ba1924747bcbd4dd16c5f3790dbcc215acf46ef0';
 const pipeline = '/examples/jsm/pipelines/MeshletDrawingPipeline.js';
 const side = process.argv.includes( '--large' ) ? 128 : 64;
 const count = side * side;
+const offscreen = process.argv.includes( '--offscreen' );
+const views = process.argv.includes( '--two-views' ) ? 2 : 1;
+const blocks = process.argv.includes( '--blocks' );
+assert.ok( offscreen || ( views === 1 && ! blocks ), 'Use --offscreen with --two-views or --blocks' );
+const batch = offscreen ? 8 : 1;
 const scene = readFileSync( new URL( './scene.html', import.meta.url ), 'utf8' ).replace( 'const side = 64;', 'const side = ' + side + ';' );
 
 function source( revision, path ) {
@@ -59,7 +64,7 @@ const args = [ '--enable-unsafe-webgpu' ];
 if ( process.platform === 'darwin' ) args.push( '--use-angle=metal' );
 
 const browser = await puppeteer.launch( { channel: 'chrome', headless: true, args } );
-const warmup = 45, frames = 120;
+const warmup = offscreen ? 48 : 45, frames = 120;
 
 async function run( revision, instrumented ) {
 
@@ -78,6 +83,7 @@ async function run( revision, instrumented ) {
 	try {
 
 		await page.setViewport( { width: 800, height: 800, deviceScaleFactor: 1 } );
+		await page.evaluateOnNewDocument( options => { window.options = options; }, { offscreen, views, blocks, batch } );
 		await page.goto( 'http://127.0.0.1:' + server.address().port );
 		await page.waitForFunction( () => !! window.measure, { timeout: 60000 } );
 
@@ -90,7 +96,8 @@ async function run( revision, instrumented ) {
 
 		}
 
-		const hash = async () => createHash( 'sha256' ).update( await page.screenshot() ).digest( 'hex' );
+		const hash = async () => offscreen ? page.evaluate( () => window.hashTargets() ) :
+			createHash( 'sha256' ).update( await page.screenshot() ).digest( 'hex' );
 		const before = await page.evaluate( async () => {
 
 			for ( let i = 0; i < 12; i ++ ) await window.check( false );
@@ -101,13 +108,22 @@ async function run( revision, instrumented ) {
 		const moved = await page.evaluate( () => window.check( true ) );
 		const second = await hash();
 		const reused = await page.evaluate( () => window.check( false ) );
-		assert.equal( await hash(), second );
-		assert.notEqual( first, second );
+		assert.deepEqual( await hash(), second );
+		if ( offscreen ) {
+
+			assert.equal( new Set( first ).size, views );
+			for ( let i = 0; i < views; i ++ ) assert.notEqual( first[ i ], second[ i ] );
+
+		} else {
+
+			assert.notEqual( first, second );
+
+		}
 		assert.deepEqual( errors, [] );
 
-		const expected = revision === base ? [ 2 * count, count ] : [ 0, 0 ];
+		const expected = revision === base ? [ 2 * count * views, count * views ] : [ 0, 0 ];
 		assert.deepEqual( [ before.lookups, before.slots ], expected );
-		assert.deepEqual( [ moved.lookups, moved.slots ], [ 2 * count, count ] );
+		assert.deepEqual( [ moved.lookups, moved.slots ], [ 2 * count * views, count * views ] );
 		assert.deepEqual( reused, before );
 
 		return { revision, before, moved, reused, first, second };
@@ -126,9 +142,9 @@ try {
 	await once( server, 'listening' );
 
 	const checks = [ await run( base, true ), await run( patch, true ) ];
-	for ( const key of [ 'first', 'second' ] ) assert.equal( checks[ 0 ][ key ], checks[ 1 ][ key ] );
+	for ( const key of [ 'first', 'second' ] ) assert.deepEqual( checks[ 0 ][ key ], checks[ 1 ][ key ] );
 
-	console.log( JSON.stringify( { browser: await browser.version(), node: process.version, count, warmup, frames, checks } ) );
+	console.log( JSON.stringify( { browser: await browser.version(), node: process.version, count, warmup, frames, offscreen, views, blocks, batch, checks } ) );
 
 	// Four pairs in alternating order. Each page starts from the same scene.
 	for ( const revision of [ base, patch, patch, base, base, patch, patch, base ] ) {
