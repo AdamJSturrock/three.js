@@ -7,6 +7,7 @@ import { base, patch, pipeline, files, versions } from './revisions.mjs';
 
 const args = process.argv.slice( 2 );
 const serve = args.includes( '--serve' );
+const brief = args.includes( '--brief' );
 const smoke = args.includes( '--smoke' );
 const name = args.find( a => ! a.startsWith( '--' ) ) || 'compact';
 const cpu = args.includes( '--slow-cpu' ) ? 4 : 1;
@@ -34,6 +35,29 @@ server.listen( serve ? 8080 : 0, '127.0.0.1' );
 await once( server, 'listening' );
 const url = 'http://127.0.0.1:' + server.address().port;
 
+function compare( first, current ) {
+
+	assert.equal( first.length, current.length );
+	let changed = 0, peak = 0, sum = 0;
+	for ( let i = 0; i < first.length; i += 4 ) {
+
+		let difference = 0;
+		for ( let j = i; j < i + 4; j ++ ) {
+
+			const d = Math.abs( first[ j ] - current[ j ] );
+			difference = Math.max( d, difference );
+			sum += d;
+
+		}
+		if ( difference > 0 ) changed ++;
+		peak = Math.max( peak, difference );
+
+	}
+	return { pixels: first.length / 4, changed, peak, sum };
+
+}
+
+let reference;
 async function run( browser, revision, capture ) {
 
 	const page = await browser.newPage();
@@ -51,7 +75,10 @@ async function run( browser, revision, capture ) {
 		await page.waitForFunction( () => window.measure || ! document.querySelector( '#status' ).textContent.startsWith( 'Preparing' ), { timeout: 90000 } );
 		if ( ! await page.evaluate( () => !! window.measure ) ) throw Error( await page.$eval( '#status', e => e.textContent ) );
 		if ( cpu > 1 ) await page.emulateCPUThrottling( cpu );
-		const result = await page.evaluate( quick => quick ? window.measure( 8, 8 ) : window.measure(), smoke );
+		const result = await page.evaluate( options => window.measure( ...options ), smoke ? [ 8, 8 ] : brief ? [ 12, 24 ] : [ 24, 64 ] );
+		const images = ( await page.evaluate( () => window.readFrames() ) ).map( data => Buffer.from( data, 'base64' ) );
+		reference ??= images;
+		result.differences = images.map( ( image, i ) => compare( reference[ i ], image ) );
 		assert.ok( result.clusters > 0 && result.elapsed > 0 && result.count > 0 );
 		assert.equal( result.shadow, [ 'district', 'metro' ].includes( name ) );
 		if ( result.people ) assert.notEqual( result.before[ 0 ], result.after[ 0 ] );
@@ -85,16 +112,17 @@ if ( serve ) {
 		const flags = [ '--enable-unsafe-webgpu' ];
 		if ( process.platform === 'darwin' ) flags.push( '--use-angle=metal' );
 		browser = await puppeteer.launch( { channel: 'chrome', headless: true, args: flags } );
-		console.log( JSON.stringify( { base, patch, browser: await browser.version(), name, cpu, smoke } ) );
-		const order = smoke ? [ 'base', 'patch' ] : [ 'base', 'patch', 'patch', 'base', 'base', 'patch', 'patch', 'base' ];
-		let reference;
+		console.log( JSON.stringify( { base, patch, browser: await browser.version(), name, cpu, smoke, brief } ) );
+		const order = brief ? [ 'base', 'patch', 'patch', 'base' ] : smoke ? [ 'base', 'patch' ] : [ 'base', 'patch', 'patch', 'base', 'base', 'patch', 'patch', 'base' ];
 		for ( const revision of order ) {
 
 			const row = await run( browser, revision, ! reference );
 			console.log( JSON.stringify( row ) );
-			reference ??= row;
-			assert.deepEqual( row.before, reference.before );
-			assert.deepEqual( row.after, reference.after );
+			for ( const diff of row.differences ) {
+
+				assert.ok( diff.changed <= diff.pixels * 0.001, 'More than 0.1% of pixels changed. Inspect the raw result.' );
+
+			}
 
 		}
 

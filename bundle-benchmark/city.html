@@ -120,11 +120,23 @@ async function pixels( target ) {
 
 }
 
+const captures = [];
+window.readFrames = () => Promise.all( captures.map( bytes => new Promise( ( resolve, reject ) => {
+
+	const reader = new FileReader();
+	reader.onload = () => resolve( reader.result.split( ',' )[ 1 ] );
+	reader.onerror = reject;
+	reader.readAsDataURL( new Blob( [ bytes ] ) );
+
+} ) ) );
+
 async function hashes() {
 
-	return Promise.all( targets.map( async target => {
+	const data = await Promise.all( targets.map( pixels ) );
+	captures.push( ...data );
+	return Promise.all( data.map( async bytes => {
 
-		const digest = await crypto.subtle.digest( 'SHA-256', await pixels( target ) );
+		const digest = await crypto.subtle.digest( 'SHA-256', bytes );
 		return Array.from( new Uint8Array( digest ), n => n.toString( 16 ).padStart( 2, '0' ) ).join( '' );
 
 	} ) );
@@ -134,6 +146,7 @@ async function hashes() {
 async function measure( warmup = 24, frames = 64 ) {
 
 	const samples = [];
+	captures.length = 0;
 	for ( let i = 0; i < warmup; i ++ ) {
 
 		draw( i );
