@@ -10,7 +10,9 @@ import puppeteer from 'puppeteer-core';
 const base = '6574ba78797f754e9527e05b3dbe8e20a6e63edd';
 const patch = 'ba1924747bcbd4dd16c5f3790dbcc215acf46ef0';
 const pipeline = '/examples/jsm/pipelines/MeshletDrawingPipeline.js';
-const scene = readFileSync( new URL( './scene.html', import.meta.url ) );
+const side = process.argv.includes( '--large' ) ? 128 : 64;
+const count = side * side;
+const scene = readFileSync( new URL( './scene.html', import.meta.url ), 'utf8' ).replace( 'const side = 64;', 'const side = ' + side + ';' );
 
 function source( revision, path ) {
 
@@ -77,7 +79,7 @@ async function run( revision, instrumented ) {
 
 		await page.setViewport( { width: 800, height: 800, deviceScaleFactor: 1 } );
 		await page.goto( 'http://127.0.0.1:' + server.address().port );
-		await page.waitForFunction( () => !! window.measure );
+		await page.waitForFunction( () => !! window.measure, { timeout: 60000 } );
 
 		if ( ! instrumented ) {
 
@@ -103,9 +105,9 @@ async function run( revision, instrumented ) {
 		assert.notEqual( first, second );
 		assert.deepEqual( errors, [] );
 
-		const expected = revision === base ? [ 8192, 4096 ] : [ 0, 0 ];
+		const expected = revision === base ? [ 2 * count, count ] : [ 0, 0 ];
 		assert.deepEqual( [ before.lookups, before.slots ], expected );
-		assert.deepEqual( [ moved.lookups, moved.slots ], [ 8192, 4096 ] );
+		assert.deepEqual( [ moved.lookups, moved.slots ], [ 2 * count, count ] );
 		assert.deepEqual( reused, before );
 
 		return { revision, before, moved, reused, first, second };
@@ -126,7 +128,7 @@ try {
 	const checks = [ await run( base, true ), await run( patch, true ) ];
 	for ( const key of [ 'first', 'second' ] ) assert.equal( checks[ 0 ][ key ], checks[ 1 ][ key ] );
 
-	console.log( JSON.stringify( { browser: await browser.version(), node: process.version, warmup, frames, checks } ) );
+	console.log( JSON.stringify( { browser: await browser.version(), node: process.version, count, warmup, frames, checks } ) );
 
 	// Four pairs in alternating order. Each page starts from the same scene.
 	for ( const revision of [ base, patch, patch, base, base, patch, patch, base ] ) {
