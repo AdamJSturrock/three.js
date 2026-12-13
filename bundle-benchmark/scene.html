@@ -106,7 +106,7 @@
 
 		const results = [];
 
-		for ( const mode of [ 'static', 'recapture', 'unbundled' ] ) {
+		for ( const mode of window.options?.only ?? [ 'static', 'recapture', 'unbundled' ] ) {
 
 			if ( mode === 'unbundled' ) {
 

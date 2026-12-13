@@ -40,7 +40,8 @@ const args = [ '--enable-unsafe-webgpu' ];
 if ( process.platform === 'darwin' ) args.push( '--use-angle=metal' );
 
 const browser = await puppeteer.launch( { channel: 'chrome', headless: true, args } );
-const warmup = offscreen ? 48 : 45, frames = 120;
+const flag = ( name, fallback ) => Number( process.argv.find( a => a.startsWith( `--${ name }=` ) )?.split( '=' )[ 1 ] ?? fallback );
+const warmup = flag( 'warmup', offscreen ? 48 : 45 ), frames = flag( 'frames', 120 );
 
 async function run( revision, instrumented ) {
 

@@ -1,0 +1,30 @@
+unbundled: 600 frames per page, offscreen frames/s base 979 vs patch 974
+┌─────────┬─────────────────────────────────────────────────────┬─────────┬──────────┬──────────┐
+│ (index) │ function                                            │ base ms │ patch ms │ delta ms │
+├─────────┼─────────────────────────────────────────────────────┼─────────┼──────────┼──────────┤
+│ 0       │ 'write @ MeshletDrawingPipeline.js:3346'            │ '63.0'  │ '0.0'    │ '-63.0'  │
+│ 1       │ 'write @ MeshletDrawingPipeline.js:3350'            │ '0.0'   │ '62.5'   │ '62.5'   │
+│ 2       │ 'pushRenderItem @ MeshletDrawingPipeline.js:4572'   │ '0.0'   │ '60.5'   │ '60.5'   │
+│ 3       │ 'pushRenderItem @ MeshletDrawingPipeline.js:4568'   │ '60.1'  │ '0.0'    │ '-60.1'  │
+│ 4       │ 'isCulled @ MeshletDrawingPipeline.js:4543'         │ '40.9'  │ '0.0'    │ '-40.9'  │
+│ 5       │ 'isCulled @ MeshletDrawingPipeline.js:4547'         │ '0.0'   │ '37.9'   │ '37.9'   │
+│ 6       │ '_getEntry @ MeshletDrawingPipeline.js:6124'        │ '32.0'  │ '0.0'    │ '-32.0'  │
+│ 7       │ '_getEntry @ MeshletDrawingPipeline.js:6142'        │ '0.0'   │ '28.0'   │ '28.0'   │
+│ 8       │ '_updateGeometry @ MeshletDrawingPipeline.js:6392'  │ '22.8'  │ '0.0'    │ '-22.8'  │
+│ 9       │ '_updateGeometry @ MeshletDrawingPipeline.js:6414'  │ '0.0'   │ '21.6'   │ '21.6'   │
+│ 10      │ 'project @ MeshletDrawingPipeline.js:4353'          │ '0.0'   │ '19.3'   │ '19.3'   │
+│ 11      │ 'project @ MeshletDrawingPipeline.js:4349'          │ '19.2'  │ '0.0'    │ '-19.2'  │
+│ 12      │ '_drawBatches @ MeshletDrawingPipeline.js:5170'     │ '0.0'   │ '9.5'    │ '9.5'    │
+│ 13      │ '_drawBatches @ MeshletDrawingPipeline.js:5164'     │ '8.8'   │ '0.0'    │ '-8.8'   │
+│ 14      │ 'writeGeometries @ MeshletDrawingPipeline.js:3286'  │ '0.0'   │ '8.4'    │ '8.4'    │
+│ 15      │ 'writeGeometries @ MeshletDrawingPipeline.js:3282'  │ '7.0'   │ '0.0'    │ '-7.0'   │
+│ 16      │ 'project @ three.webgpu.js:22343'                   │ '138.3' │ '143.2'  │ '4.9'    │
+│ 17      │ 'finishRenderList @ MeshletDrawingPipeline.js:5035' │ '0.0'   │ '4.6'    │ '4.6'    │
+│ 18      │ 'finishRenderList @ MeshletDrawingPipeline.js:5029' │ '4.3'   │ '0.0'    │ '-4.3'   │
+│ 19      │ '_addGeometries @ MeshletDrawingPipeline.js:6286'   │ '3.7'   │ '0.0'    │ '-3.7'   │
+│ 20      │ '_addGeometries @ MeshletDrawingPipeline.js:6306'   │ '0.0'   │ '3.4'    │ '3.4'    │
+│ 21      │ 'isSupportedObject @ MeshletDrawingPipeline.js:644' │ '65.9'  │ '69.0'   │ '3.1'    │
+│ 22      │ 'multiplyMatrices @ three.core.js:10648'            │ '49.7'  │ '52.4'   │ '2.7'    │
+│ 23      │ 'finish @ MeshletDrawingPipeline.js:2167'           │ '0.2'   │ '0.5'    │ '0.3'    │
+│ 24      │ '(anonymous) @ MeshletDrawingPipeline.js:5703'      │ '0.0'   │ '0.2'    │ '0.2'    │
+└─────────┴─────────────────────────────────────────────────────┴─────────┴──────────┴──────────┘
