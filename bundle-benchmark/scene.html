@@ -25,8 +25,8 @@
 
 	const scene = new THREE.Scene();
 	const group = new THREE.BundleGroup();
-	const camera = new THREE.PerspectiveCamera( 45, 1, 0.1, 300 );
 	const side = 64;
+	const camera = new THREE.PerspectiveCamera( 45, 1, 0.1, side === 64 ? 150 : 300 );
 	camera.position.z = side * 1.25;
 	scene.add( group );
 
