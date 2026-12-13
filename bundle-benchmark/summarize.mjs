@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const input = process.argv[ 2 ] ?? new URL( './repeat.jsonl', import.meta.url );
+const input = process.argv[ 2 ] ?? new URL( './quiet.jsonl', import.meta.url );
 const [ metadata, ...runs ] = readFileSync( input, 'utf8' ).trim().split( /\r?\n/ ).map( line => JSON.parse( line ) );
 const [ base, patch ] = metadata.checks.map( check => check.revision );
 assert.deepEqual( runs.map( run => run.revision ), [ base, patch, patch, base, base, patch, patch, base ] );
