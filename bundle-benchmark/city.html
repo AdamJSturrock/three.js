@@ -1,0 +1,193 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Static bundle city test</title>
+<link rel="icon" href="data:,">
+<style>
+body { margin: auto; max-width: 960px; background: #15212b; color: #f4ece0; font: 16px system-ui; padding: 16px }
+canvas { width: 100%; height: auto } button { padding: 12px; font: inherit } pre { white-space: pre-wrap }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./build/three.webgpu.js", "three/webgpu": "./build/three.webgpu.js", "three/tsl": "./build/three.tsl.js" } }
+</script>
+<h2>Static bundle city test</h2>
+<pre id="status">Preparing WebGPU…</pre>
+<button disabled>Run comparison scene</button>
+<script>
+const statusLine = document.getElementById( 'status' );
+window.addEventListener( 'error', event => statusLine.textContent = event.message );
+window.addEventListener( 'unhandledrejection', event => statusLine.textContent = String( event.reason ) );
+</script>
+<script type="module">
+import * as THREE from 'three/webgpu';
+import { MeshletDrawingPipeline } from './examples/jsm/pipelines/MeshletDrawingPipeline.js';
+import { buildCity } from './buildings.js';
+import { buildCrowd } from './crowd.js';
+
+const cases = {
+	skyline: { side: 320 },
+	district: { side: 160, map: true, shadows: true, people: 2048 },
+	metro: { side: 320, map: true, shadows: true, people: 2048 },
+	compact: { side: 96, small: true },
+	ordinary: { side: 96, small: true, plain: true },
+	cpu: { side: 160, small: true, map: true },
+	town: { small: true, fixture: true },
+	city: { small: true, fixture: true }
+};
+const name = new URLSearchParams( location.search ).get( 'case' ) || 'compact';
+const options = cases[ name ];
+const { side, small, map, shadows, people, plain, fixture } = options;
+const renderer = new THREE.WebGPURenderer();
+const pipeline = new MeshletDrawingPipeline( { occlusionCulling: false } );
+renderer.drawingPipeline = pipeline;
+renderer.shadowMap.enabled = !! shadows;
+renderer.shadowMap.type = THREE.BasicShadowMap;
+const width = small ? 480 : 960, height = width * 9 / 16;
+renderer.setSize( width, height, false );
+await renderer.init();
+const device = renderer.backend.device;
+if ( ! renderer.backend.isWebGPUBackend || device.adapterInfo?.isFallbackAdapter ) throw Error( 'Hardware WebGPU required' );
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color( 0xaccddc );
+const group = plain ? new THREE.Group() : new THREE.BundleGroup();
+scene.add( group );
+let radius = side / 2 + 12;
+if ( fixture ) {
+
+	const { buildLots } = await import( './lots.js' );
+	radius = await buildLots( THREE, group, name );
+
+} else {
+
+	buildCity( THREE, group, side );
+	if ( group.children.length !== side * side ) throw Error( 'Unexpected city size' );
+
+}
+const update = people ? buildCrowd( THREE, scene, people ) : null;
+const floor = new THREE.Mesh( new THREE.PlaneGeometry( radius * 2.1, radius * 2.1 ), new THREE.MeshStandardMaterial( { color: 0x9b9587 } ) );
+floor.rotation.x = - Math.PI / 2;
+floor.position.y = - 0.04;
+floor.receiveShadow = true;
+scene.add( floor, new THREE.HemisphereLight( 0xddeeff, 0x948071, 1.5 ) );
+const sun = new THREE.DirectionalLight( 0xffe7cc, 2.5 );
+sun.position.set( radius, 2 * radius, 0.6 * radius );
+sun.castShadow = !! shadows;
+sun.shadow.mapSize.set( 1024, 1024 );
+const extent = radius * 1.45;
+Object.assign( sun.shadow.camera, { left: - extent, right: extent, top: extent, bottom: - extent, far: radius * 6 } );
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.normalBias = 0.08;
+scene.add( sun );
+
+const camera = new THREE.PerspectiveCamera( 44, width / height, 0.2, radius * 12 );
+camera.position.set( 0.66 * radius, 1.14 * radius, 1.27 * radius );
+camera.lookAt( 0, 0, 0 );
+const cameras = [ camera ];
+if ( map ) {
+
+	const overhead = new THREE.OrthographicCamera( -radius, radius, radius, -radius, 0.1, radius * 6 );
+	overhead.position.set( 0, radius * 2, 0 );
+	overhead.up.set( 0, 0, -1 );
+	overhead.lookAt( 0, 0, 0 );
+	cameras.push( overhead );
+
+}
+const targets = cameras.map( ( _, i ) => new THREE.RenderTarget( i ? 256 : width, i ? 256 : height ) );
+for ( const [ i, view ] of cameras.entries() ) {
+
+	renderer.setRenderTarget( targets[ i ] );
+	await pipeline.prepareAsync( scene, view );
+	await renderer.compileAsync( scene, view );
+
+}
+
+function draw( tick ) {
+
+	if ( update ) update( tick / 30 );
+	for ( let i = 0; i < cameras.length; i ++ ) {
+
+		renderer.setRenderTarget( targets[ i ] );
+		renderer.render( scene, cameras[ i ] );
+
+	}
+
+}
+
+async function pixels( target ) {
+
+	return renderer.readRenderTargetPixelsAsync( target, 0, 0, target.width, target.height );
+
+}
+
+async function hashes() {
+
+	return Promise.all( targets.map( async target => {
+
+		const digest = await crypto.subtle.digest( 'SHA-256', await pixels( target ) );
+		return Array.from( new Uint8Array( digest ), n => n.toString( 16 ).padStart( 2, '0' ) ).join( '' );
+
+	} ) );
+
+}
+
+async function measure( warmup = 24, frames = 64 ) {
+
+	const samples = [];
+	for ( let i = 0; i < warmup; i ++ ) {
+
+		draw( i );
+		if ( i % 4 === 3 ) await device.queue.onSubmittedWorkDone();
+
+	}
+	await device.queue.onSubmittedWorkDone();
+	const before = await hashes();
+	const start = performance.now();
+	for ( let i = 0; i < frames; i ++ ) {
+
+		const t = performance.now();
+		draw( warmup + i );
+		samples.push( performance.now() - t );
+		if ( i % 4 === 3 ) await device.queue.onSubmittedWorkDone();
+
+	}
+	await device.queue.onSubmittedWorkDone();
+	const elapsed = performance.now() - start;
+	const after = await hashes();
+	return { name, count: group.children.length, views: cameras.length, people: people || 0, shadow: !! sun.shadow.map,
+		vendor: device.adapterInfo.vendor, clusters: pipeline.info.clusters, warmup, frames, elapsed, fps: 1000 * frames / elapsed,
+		ms: samples.reduce( ( sum, x ) => sum + x, 0 ) / frames, samples, before, after };
+
+}
+
+window.preview = async () => {
+
+	const canvas = document.createElement( 'canvas' );
+	canvas.width = width;
+	canvas.height = height;
+	const context = canvas.getContext( '2d' );
+	const rgba = new Uint8ClampedArray( await pixels( targets[ 0 ] ) );
+	const lut = Uint8ClampedArray.from( { length: 256 }, ( _, i ) => 255 * new THREE.Color( i / 255, 0, 0 ).convertLinearToSRGB().r );
+	for ( let i = 0; i < rgba.length; i += 4 ) {
+
+		for ( let j = i; j < i + 3; j ++ ) rgba[ j ] = lut[ rgba[ j ] ];
+
+	}
+	context.putImageData( new ImageData( rgba, width, height ), 0, 0 );
+	document.body.appendChild( canvas );
+	return canvas.toDataURL();
+
+};
+const button = document.querySelector( 'button' );
+statusLine.textContent = location.pathname + ' · ' + name + ' · ' + group.children.length + ' meshes';
+button.disabled = false;
+button.onclick = async () => {
+
+	button.disabled = true;
+	const result = await measure();
+	statusLine.textContent += '\n' + result.ms.toFixed( 3 ) + ' ms per draw · ' + result.fps.toFixed( 1 ) + ' offscreen frames/s';
+	await window.preview();
+
+};
+window.measure = measure;
+</script>

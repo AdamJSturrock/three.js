@@ -1,15 +1,13 @@
 // Run from the evidence branch with a local Chrome installation and puppeteer-core.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import puppeteer from 'puppeteer-core';
 
-const base = '6574ba78797f754e9527e05b3dbe8e20a6e63edd';
-const patch = 'ba1924747bcbd4dd16c5f3790dbcc215acf46ef0';
-const pipeline = '/examples/jsm/pipelines/MeshletDrawingPipeline.js';
+import { base, patch, pipeline, files, versions } from './revisions.mjs';
+
 const side = process.argv.includes( '--large' ) ? 128 : 64;
 const count = side * side;
 const offscreen = process.argv.includes( '--offscreen' );
@@ -18,28 +16,6 @@ const blocks = process.argv.includes( '--blocks' );
 assert.ok( offscreen || ( views === 1 && ! blocks ), 'Use --offscreen with --two-views or --blocks' );
 const batch = offscreen ? 8 : 1;
 const scene = readFileSync( new URL( './scene.html', import.meta.url ), 'utf8' ).replace( 'const side = 64;', 'const side = ' + side + ';' );
-
-function source( revision, path ) {
-
-	return execFileSync( 'git', [ 'show', revision + ':' + path.slice( 1 ) ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 } );
-
-}
-
-const files = new Map();
-
-for ( const path of [
-	'/build/three.core.js', '/build/three.webgpu.js', '/build/three.nodes.js', '/build/three.tsl.js',
-	'/examples/jsm/utils/MeshletGeometryUtils.js', '/examples/jsm/libs/meshopt_clusterizer.module.js',
-	'/examples/jsm/libs/meshopt_simplifier.module.js'
-] ) {
-
-	const contents = source( base, path );
-	assert.ok( contents === source( patch, path ), 'Shared dependency changed: ' + path );
-	files.set( path, contents );
-
-}
-
-const versions = new Map( [ base, patch ].map( sha => [ sha, source( sha, pipeline ) ] ) );
 
 function countWork( code ) {
 
