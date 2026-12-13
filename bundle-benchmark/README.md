@@ -2,6 +2,8 @@
 
 [Three.js #35948](https://github.com/mrdoob/three.js/pull/35948) lets a static bundle reuse the geometry slots assigned on its last capture. The renderer skips a walk over the objects in an unchanged bundle. With 4,096 meshes the work counts fell consistently. The timing differences varied between trials.
 
+[Offscreen WebGPU results](offscreen.md) cover the same grids plus 32 box shapes and a second camera. They separate time spent in the draw call from completed frames per second. The tests below used `requestAnimationFrame`.
+
 ## What changed on screen?
 
 The two revisions produced identical screenshots at each position. Moving 256 spheres changed the image. Both versions picked up the move after setting `group.needsUpdate = true` and kept the new image on the next frame.

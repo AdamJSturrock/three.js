@@ -27,7 +27,7 @@ for ( const mode of [ 'static', 'recapture', 'unbundled' ] ) {
 			revision: revision.slice( 0, 10 ),
 			'run means (ms)': means.map( value => value.toFixed( 3 ) ).join( ', ' ),
 			'mean (ms)': mean( means ).toFixed( 3 ),
-			'mean FPS': mean( items.map( item => item.fps ) ).toFixed( 2 )
+			[ metadata.offscreen ? 'frames/s offscreen' : 'mean FPS' ]: mean( items.map( item => item.fps ) ).toFixed( 2 )
 		} );
 
 	}
