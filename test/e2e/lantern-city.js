@@ -95,6 +95,8 @@ async function run( page ) {
 		if ( previous ) assert( changed > 0.01, 'Image unchanged after cut to ' + view );
 		previous = thumbnail;
 
+		if ( view !== 'flight' ) await checkShadows( page, view );
+
 	}
 
 	if ( mode === 'hybrid' ) {
@@ -105,6 +107,43 @@ async function run( page ) {
 		assert( trace.maxActive > 0 && trace.maxActive <= 256 && trace.finalActive === 0, 'Unexpected allocation on return to altitude' );
 
 	}
+
+}
+
+// Compare the exact same instant. At altitude no point light is promoted,
+// so the skyline comparison also catches missing city-wide shadow coverage.
+async function checkShadows( page, view ) {
+
+	async function capture( enabled ) {
+
+		await page.evaluate( async ( enabled ) => {
+
+			const { renderer, render, moonlight, localShadows, stats } = window.cityTest;
+			const button = document.getElementById( 'shadows' );
+			if ( button.getAttribute( 'aria-pressed' ) !== String( enabled ) ) button.click();
+			render( 0.75, 0 );
+			await renderer.backend.device.queue.onSubmittedWorkDone();
+			if ( ! moonlight.shadow.map || moonlight.shadow.autoUpdate !== enabled ) throw new Error( 'Moon shadow state mismatch' );
+			const active = localShadows.filter( light => light.shadow.map && light.shadow.autoUpdate && light.intensity > 0 );
+			if ( active.length !== stats.shadows || ( ! enabled && stats.shadows ) ) throw new Error( 'Local shadow state mismatch' );
+
+		}, enabled );
+		return ( await Image.read( await page.screenshot() ) ).data;
+
+	}
+
+	const off = await capture( false );
+	const on = await capture( true );
+	let darkened = 0;
+	for ( let i = 0; i < on.length; i += 4 ) {
+
+		if ( off[ i + 1 ] - on[ i + 1 ] > 8 ) darkened ++;
+
+	}
+
+	const fraction = darkened * 4 / on.length;
+	console.log( JSON.stringify( { view, shadowCoverage: fraction } ) );
+	assert( fraction > 0.01, 'Shadow toggle barely changes ' + view );
 
 }
 
@@ -131,7 +170,7 @@ async function checkTransitions() {
 		if ( Math.abs( sum - stats.exactWeight ) > 0.001 ) throw new Error( 'Light weight mismatch' );
 		if ( partial ) fades ++;
 		maxActive = Math.max( maxActive, stats.exact );
-		if ( stats.shadows === 1 && shadow.intensity > 0 && shadow.shadow.map && shadow.shadow.autoUpdate ) shadowFrames ++;
+		if ( stats.shadows >= 1 && shadow.intensity > 0 && shadow.shadow.map && shadow.shadow.autoUpdate ) shadowFrames ++;
 
 	}
 

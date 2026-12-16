@@ -218,6 +218,7 @@ export function createLanternCity( scene, surface, addLight ) {
 
 		const mesh = new InstancedMesh( geometry, material, list.length / 9 );
 		mesh.name = name;
+		mesh.castShadow = mesh.receiveShadow = material === lit;
 
 		for ( let i = 0; i < mesh.count; i ++ ) {
 

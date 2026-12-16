@@ -106,7 +106,7 @@ function createLanternAvenue( scene, surface, addLight ) {
 
 	}
 
-	const road = surface( 0x6b717e, 0.31, 0.09 );
+	const road = surface( 0x6b717e, 0.39, 0.06 );
 	paving( road );
 	const ground = new Mesh( new PlaneGeometry( 1120, 840 ), road );
 	ground.rotation.x = - pi / 2;

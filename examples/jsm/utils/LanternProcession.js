@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { smoothstep, uv } from 'three/tsl';
 import { AnimationPalette } from '../animation/AnimationPalette.js';
 import { GLTFLoader } from '../loaders/GLTFLoader.js';
 import { MeshoptSimplifier } from '../libs/meshopt_simplifier.module.js';
@@ -53,9 +54,10 @@ function bakePart( mesh ) {
  * @param {Scene} scene - Destination scene.
  * @param {Function} lightSurface - Applies the scene's local lighting.
  * @param {Function} addLight - Registers an emitter and returns its updater.
+ * @param {UniformNode} contacts - Foot contact shadow strength.
  * @return {Promise<Function>} Updates the procession at an absolute time in seconds.
  */
-export async function createLanternProcession( scene, lightSurface, addLight ) {
+export async function createLanternProcession( scene, lightSurface, addLight, contacts ) {
 
 	const { scene: model, animations } = await new GLTFLoader().loadAsync( 'models/gltf/Soldier.glb' );
 	await MeshoptSimplifier.ready;
@@ -85,6 +87,8 @@ export async function createLanternProcession( scene, lightSurface, addLight ) {
 	const parts = person.children.map( bakePart );
 	const soldiers = [];
 	const hands = [];
+	const steps = [];
+	const feet = [ 'mixamorigLeftFoot', 'mixamorigRightFoot' ].map( name => body.skeleton.bones.findIndex( bone => bone.name === name ) );
 	const handIndex = body.skeleton.bones.findIndex( bone => bone.name === 'mixamorigLeftHand' );
 
 	for ( let i = 0; i < poses; i ++ ) {
@@ -95,10 +99,16 @@ export async function createLanternProcession( scene, lightSurface, addLight ) {
 		geometry.computeVertexNormals();
 		soldiers.push( batch( geometry, armor, rows * files / poses ) );
 		const hand = new THREE.Vector3().setFromMatrixPosition( body.skeleton.bones[ handIndex ].matrixWorld );
+		steps.push( feet.map( index => new THREE.Vector3().setFromMatrixPosition( body.skeleton.bones[ index ].matrixWorld ) ) );
 		hands.push( hand.multiply( new THREE.Vector3( - 1, 1, - 1 ) ) );
 
 	}
 
+	// The moon covers the whole city. Preserve the small occlusion directly
+	// under each boot even when the foot is smaller than a shadow texel.
+	const shade = new THREE.MeshBasicNodeMaterial( { color: 0x030414, transparent: true, depthWrite: false } );
+	shade.opacityNode = smoothstep( 0, 0.5, uv().sub( 0.5 ).length() ).oneMinus().mul( 0.75 ).mul( contacts );
+	const footprints = batch( new THREE.PlaneGeometry( 0.78, 1.06 ).rotateX( - Math.PI / 2 ), shade, rows * files * 2, false );
 	const wood = lightSurface( new THREE.MeshStandardNodeMaterial( { color: 0x603320 } ) );
 	const brass = lightSurface( new THREE.MeshStandardNodeMaterial( { color: 0xdd943b, metalness: 0.42, roughness: 0.31 } ) );
 	const poles = batch( new THREE.CylinderGeometry( 0.032, 0.023, 1.72, 7 ).translate( 0, 0.29, 0 ), wood, rows * 2 );
@@ -137,7 +147,7 @@ export async function createLanternProcession( scene, lightSurface, addLight ) {
 
 	const matrix = new THREE.Matrix4();
 	const written = new Uint16Array( poses );
-	const props = [ poles, cups, flames, masts, flags ];
+	const props = [ footprints, poles, cups, flames, masts, flags ];
 
 	function update( seconds ) {
 
@@ -156,6 +166,15 @@ export async function createLanternProcession( scene, lightSurface, addLight ) {
 				const depth = z + 0.12 * Math.sin( id * 3.8 );
 				matrix.makeTranslation( x, 0, depth );
 				soldiers[ pose ].setMatrixAt( written[ pose ] ++, matrix );
+
+				for ( let k = 0; k < 2; k ++ ) {
+
+					const foot = steps[ pose ][ k ];
+					const size = Math.max( 0.2, 1.2 - foot.y * 1.35 );
+					matrix.makeScale( size, 1, size ).setPosition( x - foot.x, 0.009, depth - foot.z + 0.065 );
+					footprints.setMatrixAt( id * 2 + k, matrix );
+
+				}
 
 				const torch = file === 0 || file === files - 1;
 				if ( ! torch && ( row % 3 !== 0 || file !== 3 + row % 2 ) ) continue;

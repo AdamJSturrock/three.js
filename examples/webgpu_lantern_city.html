@@ -83,6 +83,9 @@
 			const exact = [];
 			const focus = new THREE.Vector3();
 			const shadow = new THREE.PointLight( 0xffffff, 0, radius );
+			const localShadows = [ shadow, shadow.clone() ];
+			const moonlight = new THREE.DirectionalLight( 0xa4c6ff, 1.9 );
+			const contacts = uniform( 1 );
 			let grid, budget, bins, march, windows, view, start = 0, paused = false;
 			let next = 0, dynamicCount = 0, showBulbs = true, lod = hybrid;
 			const markers = new THREE.Group();
@@ -182,9 +185,17 @@
 				const sky = mix( color( 0x54456c ), color( 0x07112b ), smoothstep( - 0.05, 0.38, direction.y ) );
 				scene.backgroundNode = sky.add( vec3( 0.48, 0.77, 1 ).mul( moon.pow( 84 ).mul( 0.6 ).add( smoothstep( 0.9992, 0.9993, moon ).mul( 7 ) ) ) );
 				scene.fog = new THREE.FogExp2( 0x283255, 0.0031 );
-				const key = new THREE.DirectionalLight( 0xa4bbff, 1.1 );
-				key.position.set( 60, 90, - 80 );
-				scene.add( key, new THREE.HemisphereLight( 0x9cbcff, 0x654367, 0.45 ) );
+				// Keep the moon's shadow projection fixed across cuts and camera pans.
+				// Its width spans the entire district, including the outermost steeples.
+				moonlight.position.set( 125, 285, - 420 );
+				moonlight.castShadow = true;
+				moonlight.shadow.mapSize.set( 4096, 3072 );
+				Object.assign( moonlight.shadow.camera, { left: - 310, right: 310, bottom: - 194, top: 194, near: 200, far: 810 } );
+				moonlight.shadow.camera.updateProjectionMatrix();
+				moonlight.shadow.normalBias = 0.045;
+				moonlight.shadow.bias = - 0.000075;
+				moonlight.shadow.radius = 1.25;
+				scene.add( moonlight, new THREE.HemisphereLight( 0x9cbcff, 0x654367, 0.36 ) );
 
 			}
 
@@ -204,17 +215,23 @@
 					min: new THREE.Vector3( - 266, - 4, - 176 ), max: new THREE.Vector3( 266, 36, 176 )
 				} );
 
+				renderer.shadowMap.enabled = true;
+				renderer.shadowMap.type = THREE.PCFShadowMap;
 				if ( hybrid ) {
 
 					renderer.lighting = new ClusteredLighting( 256, 32, 24, 128 );
-					renderer.shadowMap.enabled = true;
-					renderer.shadowMap.type = THREE.BasicShadowMap;
-					shadow.castShadow = true;
-					shadow.shadow.mapSize.setScalar( 256 );
-					shadow.shadow.camera.near = 0.15;
-					shadow.shadow.normalBias = 0.035;
-					shadow.shadow.bias = - 0.001;
-					scene.add( shadow );
+
+					for ( const light of localShadows ) {
+
+						light.castShadow = true;
+						light.shadow.mapSize.setScalar( 256 );
+						light.shadow.camera.near = 0.14;
+						light.shadow.normalBias = 0.018;
+						light.shadow.bias = - 0.00045;
+						light.shadow.radius = 1.8;
+						scene.add( light );
+
+					}
 
 					for ( let i = 0; i < 256; i ++ ) {
 
@@ -231,7 +248,7 @@
 
 			async function build() {
 
-				march = await createLanternProcession( scene, lightSurface, addLight );
+				march = await createLanternProcession( scene, lightSurface, addLight, contacts );
 				dynamicCount = next;
 				createLanternAvenue( scene, surface, addLight );
 				const entries = [];
@@ -241,7 +258,7 @@
 
 				for ( let i = 0; i < needed; i ++ ) addLight( ...entries[ Math.floor( i * entries.length / needed ) ] );
 
-				if ( hybrid ) budget = new LightBudget( { positions: points, dynamicCount } );
+				if ( hybrid ) budget = new LightBudget( { positions: points, dynamicCount, maxShadows: localShadows.length } );
 				bulbs( source( instanceIndex ), dynamicCount, 0.085, 1.35 );
 				if ( bins ) bulbs( firefly( instanceIndex ), count - base, 0.055, 9 );
 				scene.add( markers );
@@ -268,7 +285,7 @@
 				for ( const { index, weight, shadow: casts } of active ) {
 
 					const j = index * 4;
-					const light = casts ? shadow : exact[ used ++ ];
+					const light = casts ? localShadows[ stats.shadows ] : exact[ used ++ ];
 					if ( casts ) stats.shadows ++;
 					light.position.fromArray( points, j );
 					light.color.fromArray( colors, j );
@@ -285,9 +302,15 @@
 
 				}
 
-				if ( ! stats.shadows ) shadow.intensity = 0;
+				for ( let i = 0; i < localShadows.length; i ++ ) {
+
+					const light = localShadows[ i ];
+					if ( i >= stats.shadows ) light.intensity = 0;
+					light.shadow.autoUpdate = light.intensity > 0 && light.shadow.intensity > 0;
+
+				}
+
 				if ( ! shadow.shadow.intensity || ! power.value ) stats.shadows = 0;
-				shadow.shadow.autoUpdate = stats.shadows > 0;
 				promoted.value.needsUpdate = true;
 				stats.exact = active.length;
 				stats.gridWeight = count - stats.exactWeight;
@@ -332,7 +355,7 @@
 				bins?.update( renderer );
 				grid.update( renderer );
 				pipeline.render();
-				if ( hud ) label.textContent = count.toLocaleString( 'en-US' ) + ' sources · ' + stats.exact + ' individual · ' + stats.shadows + ' shadowed';
+				if ( hud ) label.textContent = count.toLocaleString( 'en-US' ) + ' sources · ' + stats.exact + ' individual · ' + ( moonlight.shadow.intensity ? 'Moon shadow + ' + stats.shadows + ( stats.shadows === 1 ? ' local shadow' : ' local shadows' ) : 'Shadows off' );
 
 			}
 
@@ -391,16 +414,17 @@
 
 					if ( ! hybrid ) return reload( 'hybrid' );
 					lod = ! lod;
-					button( 'shadows' ).disabled = ! lod;
 					button( 'hybrid' ).setAttribute( 'aria-pressed', lod );
 
 				};
 
-				button( 'shadows' ).disabled = ! hybrid;
-				button( 'shadows' ).setAttribute( 'aria-pressed', hybrid );
+				button( 'shadows' ).setAttribute( 'aria-pressed', true );
 				button( 'shadows' ).onclick = () => {
 
-					shadow.shadow.intensity = 1 - shadow.shadow.intensity;
+					contacts.value = 1 - contacts.value;
+					moonlight.shadow.intensity = contacts.value;
+					moonlight.shadow.autoUpdate = contacts.value === 1;
+					for ( const light of localShadows ) light.shadow.intensity = contacts.value;
 					button( 'shadows' ).setAttribute( 'aria-pressed', !! shadow.shadow.intensity );
 
 				};
@@ -431,7 +455,7 @@
 
 				if ( query.has( 'benchmark' ) ) {
 
-					window.cityTest = { renderer, camera, render, setView, stats, shadow, scene, weights };
+					window.cityTest = { renderer, camera, render, setView, stats, shadow, scene, weights, moonlight, localShadows };
 
 				} else {
 
