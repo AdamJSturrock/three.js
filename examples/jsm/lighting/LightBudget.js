@@ -35,8 +35,9 @@ class LightBudget {
 	 * @param {number} [options.maxShadows=1] - Maximum concurrent shadow casters.
 	 * @param {number} [options.distance=52] - Acquisition radius in world units.
 	 * @param {number} [options.shadowDistance=15] - Shadow acquisition radius.
+	 * @param {Function} [options.shadowPriority] - Positive relative priority by emitter index and squared distance. Zero excludes a source.
 	 */
-	constructor( { positions, dynamicCount = 0, maxLights = 256, maxShadows = 1, distance = 52, shadowDistance = 15 } ) {
+	constructor( { positions, dynamicCount = 0, maxLights = 256, maxShadows = 1, distance = 52, shadowDistance = 15, shadowPriority = null } ) {
 
 		const count = positions.length / 4;
 		if ( ! Number.isInteger( count ) || ! Number.isInteger( dynamicCount ) || dynamicCount < 0 || dynamicCount > count ) {
@@ -57,6 +58,7 @@ class LightBudget {
 		this._capacity = Math.min( maxLights, count );
 		this._maxShadows = maxShadows;
 		this._radiusSq = distance * distance;
+		this._shadowPriority = shadowPriority;
 		this._shadowRadiusSq = shadowDistance * shadowDistance;
 		this._camera = new Vector3();
 		this._first = true;
@@ -199,7 +201,20 @@ class LightBudget {
 			const dx = this._positions[ j ] - shadowFocus.x;
 			const dy = this._positions[ j + 1 ] - shadowFocus.y;
 			const dz = this._positions[ j + 2 ] - shadowFocus.z;
-			this._scores[ index ] = ( dx * dx + dy * dy + dz * dz ) * ( owner?.shadow ? RETENTION : 1 );
+			const d2 = dx * dx + dy * dy + dz * dz;
+			const retained = owner?.shadow ? RETENTION : 1;
+			if ( this._shadowPriority ) {
+
+				// Keep the geometric radius independent of power. Map valid
+				// priorities inside the threshold used by the existing sort.
+				const priority = d2 * retained < this._shadowRadiusSq ? this._shadowPriority( index, d2 ) : 0;
+				this._scores[ index ] = priority > 0 ? this._shadowRadiusSq / ( 1 + priority / retained ) : Infinity;
+
+			} else {
+
+				this._scores[ index ] = d2 * retained;
+
+			}
 
 		}
 

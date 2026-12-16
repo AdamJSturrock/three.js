@@ -55,7 +55,7 @@ function bakePart( mesh ) {
  * @param {Function} lightSurface - Applies the scene's local lighting.
  * @param {Function} addLight - Registers an emitter and returns its updater.
  * @param {UniformNode} contacts - Foot contact shadow strength.
- * @return {Promise<Function>} Updates the procession at an absolute time in seconds.
+ * @return {Promise<Object>} Update function and packed XZ positions.
  */
 export async function createLanternProcession( scene, lightSurface, addLight, contacts ) {
 
@@ -113,6 +113,9 @@ export async function createLanternProcession( scene, lightSurface, addLight, co
 	const brass = lightSurface( new THREE.MeshStandardNodeMaterial( { color: 0xdd943b, metalness: 0.42, roughness: 0.31 } ) );
 	const poles = batch( new THREE.CylinderGeometry( 0.032, 0.023, 1.72, 7 ).translate( 0, 0.29, 0 ), wood, rows * 2 );
 	const cups = batch( new THREE.CylinderGeometry( 0.14, 0.063, 0.21, 8 ).translate( 0, 1.08, 0 ), brass, rows * 2 );
+	// A small cup directly under its own point source projects a huge disc.
+	// Keep the visible, shaded fitting and let the actual carrier cast.
+	cups.castShadow = poles.castShadow = false;
 	const fire = new THREE.MeshBasicNodeMaterial( { color: new THREE.Color( 7, 1.36, 0.08 ) } );
 	const flames = batch( new THREE.ConeGeometry( 0.11, 0.43, 7 ).translate( 0, 0.215, 0 ), fire, rows * 2, false );
 	const lights = [];
@@ -147,9 +150,13 @@ export async function createLanternProcession( scene, lightSurface, addLight, co
 
 	const matrix = new THREE.Matrix4();
 	const written = new Uint16Array( poses );
+	const roots = new Float32Array( rows * files * 2 );
 	const props = [ footprints, poles, cups, flames, masts, flags ];
 
-	function update( seconds ) {
+	function update( seconds, strength = 1 ) {
+
+		flames.visible = strength > 0;
+		fire.color.setRGB( 7, 1.36, 0.08 ).multiplyScalar( strength );
 
 		const tick = Math.round( seconds * poses / clip.duration );
 		written.fill( 0 );
@@ -164,6 +171,8 @@ export async function createLanternProcession( scene, lightSurface, addLight, co
 				const pose = THREE.MathUtils.euclideanModulo( tick + id * 7, poses );
 				const x = ( file - 3.5 ) * 1.5;
 				const depth = z + 0.12 * Math.sin( id * 3.8 );
+				roots[ id * 2 ] = x;
+				roots[ id * 2 + 1 ] = depth;
 				matrix.makeTranslation( x, 0, depth );
 				soldiers[ pose ].setMatrixAt( written[ pose ] ++, matrix );
 
@@ -193,7 +202,7 @@ export async function createLanternProcession( scene, lightSurface, addLight, co
 					matrix.elements[ 6 ] = - 0.4 + 0.23 * pulse;
 					matrix.setPosition( hx, height, hz );
 					flames.setMatrixAt( i, matrix );
-					lights[ i ]( hx, height + 0.10, hz - 0.04, 17 + 2.3 * pulse );
+					lights[ i ]( hx, height + 0.10, hz - 0.04, ( 17 + 2.3 * pulse ) * strength );
 
 				} else {
 
@@ -213,6 +222,6 @@ export async function createLanternProcession( scene, lightSurface, addLight, co
 	}
 
 	update( 0 );
-	return update;
+	return { update, roots };
 
 }

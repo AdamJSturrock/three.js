@@ -69,6 +69,7 @@ function paving( material ) {
  * @param {Scene} scene - Destination scene.
  * @param {Function} surface - Lit material factory accepting color, roughness and metalness.
  * @param {Function} addLight - Receives (x, y, z, color, intensity) for each emitter.
+ * @return {DataTexture} Paving normals for wet reflections.
  */
 function createLanternAvenue( scene, surface, addLight ) {
 
@@ -83,6 +84,7 @@ function createLanternAvenue( scene, surface, addLight ) {
 	const trim = surface( 0xc6afa0 );
 	const slate = surface( 0x263041, 0.4 );
 	const brass = surface( 0xe3a74c, 0.31, 0.58 );
+	const lampBase = surface( 0xe3a74c, 0.31, 0.58 );
 	const iron = surface( 0x26242b, 0.43, 0.5 );
 	const silk = surface( 0x991524 );
 	const pine = surface( 0x113532 );
@@ -136,7 +138,7 @@ function createLanternAvenue( scene, surface, addLight ) {
 			place( round, iron, lampX, 4.92, z, 0.032, 0.58, 0.032 );
 			place( point, iron, lampX, 4.72, z, 0.46, 0.35, 0.46 );
 			place( round, gold, lampX, 4.13, z, 0.28, 0.83, 0.28 );
-			place( round, brass, lampX, 3.7, z, 0.38, 0.09, 0.38 );
+			place( round, lampBase, lampX, 3.7, z, 0.38, 0.09, 0.38 );
 			addLight( lampX, 4.1, z, 0xffab51, 14 );
 			addLight( lampX, 2.1, z, 0xff8229, 5 );
 
@@ -328,10 +330,12 @@ function createLanternAvenue( scene, surface, addLight ) {
 		const mesh = new InstancedMesh( geometry, material, matrices.length );
 		for ( let i = 0; i < matrices.length; i ++ ) mesh.setMatrixAt( i, matrices[ i ] );
 		mesh.receiveShadow = ! material.isMeshBasicMaterial;
-		mesh.castShadow = mesh.receiveShadow;
+		mesh.castShadow = mesh.receiveShadow && material !== lampBase;
 		scene.add( mesh );
 
 	}
+
+	return road.normalMap;
 
 }
 

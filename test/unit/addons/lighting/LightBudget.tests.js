@@ -76,6 +76,26 @@ export default QUnit.module( 'Addons', () => {
 
 			} );
 
+			QUnit.test( 'Prefer contributing lights and cross-fade when power changes', assert => {
+
+				const positions = new Float32Array( [ 1, 0, 0, 0, 3, 0, 0, 0, 6, 0, 0, 0 ] );
+				const powers = [ 1, 25, 10000 ];
+				const shadowPriority = ( index, d2 ) => powers[ index ] / ( 1 + d2 );
+				const pool = new LightBudget( { positions, maxShadows: 1, shadowDistance: 5, shadowPriority } );
+				const camera = new Vector3();
+				const entries = pool.update( camera, 0 );
+				assert.strictEqual( entries.find( e => e.shadow ).index, 1, 'A brighter source wins within range' );
+				powers[ 1 ] = 0;
+				pool.update( camera, 0.075 );
+				assert.strictEqual( entries.find( e => e.shadow ).weight, 0.5 );
+				for ( let i = 0; i < 5; i ++ ) pool.update( camera, 0.075 );
+				assert.strictEqual( entries.find( e => e.shadow ).index, 0 );
+				powers[ 0 ] = 0;
+				pool.update( camera, 0.2 );
+				assert.notOk( entries.some( e => e.shadow ), 'Exclude unlit and out-of-range lights' );
+
+			} );
+
 			QUnit.test( 'Support empty and disabled budgets and reject invalid bounds', assert => {
 
 				const positions = new Float32Array( 4 );

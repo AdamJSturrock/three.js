@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { parseArgs } from 'node:util';
 import puppeteer from 'puppeteer';
+import { Scene, Vector3 } from 'three/webgpu';
+import { createLanternShadows } from '../../examples/jsm/utils/LanternShadows.js';
 import { Image } from './image.js';
 import { createServer } from '../../utils/server.js';
 
@@ -24,6 +26,7 @@ const { width, height, mode, lights, output } = values;
 assert( [ 100000, 1000000 ].includes( lights ), 'Expected --lights=100000 or 1000000' );
 assert( [ 'grid', 'hybrid' ].includes( mode ), 'Expected --mode=grid or hybrid' );
 
+checkOpposedLights();
 const server = createServer();
 let browser;
 
@@ -96,6 +99,7 @@ async function run( page ) {
 		previous = thumbnail;
 
 		if ( view !== 'flight' ) await checkShadows( page, view );
+		if ( view === 'street' ) await checkPaving( page );
 
 	}
 
@@ -105,6 +109,64 @@ async function run( page ) {
 		console.log( JSON.stringify( trace ) );
 		assert( trace.fades > 0 && trace.shadowFrames > 0, 'Expected fades and a shadow during the descent' );
 		assert( trace.maxActive > 0 && trace.maxActive <= 256 && trace.finalActive === 0, 'Unexpected allocation on return to altitude' );
+
+	}
+
+}
+
+function checkOpposedLights() {
+
+	const scene = new Scene();
+	const camera = new Vector3( 0, 2, 4 );
+	const positions = new Float32Array( [ - 2, 3, 0, 0, 2, 3, 0, 0 ] );
+	const colors = new Float32Array( [ 1, 1, 1, 10, 1, 1, 1, 10 ] );
+	const project = createLanternShadows( scene, 1, positions, colors, 2, 5.5, i => colors[ i * 4 + 3 ] );
+	const mapped = [ { index: 0, weight: 0.5, shadow: true } ];
+	assert.equal( project( camera, [ 0, 0 ], [], true ), 2, 'Opposed shadows should both survive' );
+	assert.equal( project( camera, [ 0, 0 ], mapped, true ), 2, 'Keep the residual shadow during promotion' );
+	mapped[ 0 ].weight = 1;
+	assert.equal( project( camera, [ 0, 0 ], mapped, true ), 1, 'Avoid a duplicate shadow after promotion' );
+	colors[ 7 ] = 0;
+	assert.equal( project( camera, [ 0, 0 ], mapped, true ), 0, 'Dark lights cannot cast shadows' );
+	colors[ 7 ] = 10;
+	assert.equal( project( camera, [ 0, 0 ], [], false ), 0 );
+	assert.equal( project( camera.setY( 70 ), [ 0, 0 ], [], true ), 0 );
+
+}
+
+async function checkPaving( page ) {
+
+	// Freeze time and the exact-light assignments. Toggle one pass at a time.
+	async function capture( id, enabled ) {
+
+		await page.evaluate( async ( id, enabled ) => {
+
+			const { render, renderer, stats } = window.cityTest;
+			const button = document.getElementById( id );
+			if ( button.getAttribute( 'aria-pressed' ) !== String( enabled ) ) button.click();
+			render( 0.75, 0 );
+			await renderer.backend.device.queue.onSubmittedWorkDone();
+			if ( id === 'directional' && Boolean( stats.projections ) !== enabled ) throw new Error( 'Projection state mismatch' );
+
+		}, id, enabled );
+		return ( await Image.read( await page.screenshot() ) ).data;
+
+	}
+
+	for ( const id of [ 'directional', 'reflections' ] ) {
+
+		const off = await capture( id, false );
+		const on = await capture( id, true );
+		const sign = id === 'directional' ? - 1 : 1;
+		let changed = 0;
+		for ( let i = 0; i < on.length; i += 4 ) {
+
+			if ( ( on[ i ] - off[ i ] ) * sign > 4 ) changed ++;
+
+		}
+
+		console.log( JSON.stringify( { id, changed } ) );
+		assert( changed > 0, 'Missing street contribution from ' + id );
 
 	}
 
