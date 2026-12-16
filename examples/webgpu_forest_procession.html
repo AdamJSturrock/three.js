@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>three.js webgpu - forest procession</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<link rel="icon" href="data:,">
+		<link type="text/css" rel="stylesheet" href="example.css">
+		<style>
+			#views { position: fixed; bottom: 22px; width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; z-index: 1 }
+			#views button { background: #0b1422bb; border: 1px solid #bedcfc55; color: #fff; padding: 10px 15px; border-radius: 20px; cursor: pointer }
+			#views button[aria-pressed=true] { background: #ffe6be; color: #301e0f }
+			#info small { width: calc(100vw - 86px) }
+		</style>
+	</head>
+	<body>
+		<div id="info">
+			<a href="https://threejs.org/" class="logo-link" aria-label="three.js"></a>
+			<div class="title-wrapper"><a href="https://threejs.org/">three.js</a><span>Forest procession</span></div>
+			<small><span id="status">Preparing the valley…</span> · <a href="https://www.mixamo.com/" target="_blank" rel="noopener">Mixamo model</a></small>
+		</div>
+		<nav id="views" aria-label="Camera">
+			<button data-view="valley">Valley</button>
+			<button data-view="road">Road</button>
+			<button data-view="gate">Gate</button>
+			<button data-view="flight">Flight</button>
+			<button id="light">Direct light</button>
+			<button id="bounce">Indirect light</button>
+			<button id="embers">Embers</button>
+		</nav>
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.webgpu.js",
+					"three/webgpu": "../build/three.webgpu.js",
+					"three/tsl": "../build/three.tsl.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+		<script type="module">
+
+			import * as THREE from 'three/webgpu';
+			import { abs, bumpMap, color, float, hash, instanceIndex, materialColor, min, max, mix, mrt, mx_noise_float, normalWorld, output, pass, positionLocal, positionWorld, positionWorldDirection, sin, smoothstep, uniform, uv, vec3, velocity } from 'three/tsl';
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { AnimationPalette } from 'three/addons/animation/AnimationPalette.js';
+			import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+			import { MeshletDrawingPipeline } from 'three/addons/pipelines/MeshletDrawingPipeline.js';
+			import { VirtualShadowNode } from 'three/addons/tsl/shadows/VirtualShadowNode.js';
+			import { createGround } from 'three/addons/utils/CrowdGround.js';
+			import { createProceduralForest } from 'three/addons/objects/ProceduralForest.js';
+			import { GPUParticleSystem } from 'three/addons/objects/GPUParticleSystem.js';
+			import { ManyLights } from 'three/addons/lighting/ManyLights.js';
+			import { DynamicBounceGrid } from 'three/addons/lighting/DynamicBounceGrid.js';
+			import { taau } from 'three/addons/tsl/display/TAAUNode.js';
+			import { ao } from 'three/addons/tsl/display/GTAONode.js';
+			import { sharpen } from 'three/addons/tsl/display/SharpenNode.js';
+			import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+
+			const query = new URLSearchParams( location.search );
+			const count = THREE.MathUtils.clamp( Math.floor( Number( query.get( 'count' ) ) || 144 ), 1, 288 );
+			const rows = Math.ceil( count / 6 );
+			const route = 64;
+			const lights = THREE.MathUtils.clamp( Math.floor( Number( query.get( 'lights' ) ) || 1024 ), 1, 16384 );
+			const temporal = query.get( 'taau' ) === '1';
+			const hud = query.get( 'hud' ) !== '0';
+			const status = document.getElementById( 'status' );
+			const buttons = document.querySelectorAll( '[data-view]' );
+			if ( ! hud ) {
+
+				document.getElementById( 'info' ).style.display = 'none';
+				document.getElementById( 'views' ).style.display = 'none';
+
+			}
+
+			const scene = new THREE.Scene();
+			const camera = new THREE.PerspectiveCamera( 52, 1, 0.15, 360 );
+			camera.layers.enable( 1 );
+			const renderer = new THREE.WebGPURenderer();
+			renderer.setPixelRatio( Math.min( devicePixelRatio, 1.5 ) );
+			renderer.toneMapping = THREE.ACESFilmicToneMapping;
+			renderer.shadowMap.enabled = true;
+			renderer.shadowMap.type = THREE.BasicShadowMap;
+			renderer.drawingPipeline = new MeshletDrawingPipeline( { occlusionCulling: true, lodTransition: 0.4, shadowLodThreshold: 2 } );
+			document.body.appendChild( renderer.domElement );
+
+			const clock = uniform( 0 );
+			const controls = new OrbitControls( camera, renderer.domElement );
+			controls.maxPolarAngle = Math.PI * 0.495;
+			controls.maxDistance = 100;
+			const sky = new THREE.HemisphereLight( 0xb2daff, 0x6c7791, 0.45 );
+			const moon = new THREE.DirectionalLight( 0x92caff, 2.1 );
+			moon.position.set( - 32, 42, 65 );
+			moon.castShadow = true;
+			moon.shadow.mapSize.setScalar( 1024 );
+			moon.shadow.normalBias = 0.025;
+			Object.assign( moon.shadow.camera, { left: - 55, right: 55, top: 55, bottom: - 55, far: 175 } );
+			moon.shadow.camera.layers.enable( 1 );
+			moon.shadow.camera.updateProjectionMatrix();
+			const pages = new VirtualShadowNode( moon, { grid: 8, windowSize: 2, dynamicLayer: 1, dynamicTiles: false } );
+			moon.shadow.shadowNode = pages;
+			scene.add( moon, sky );
+			const direction = positionWorldDirection;
+			const alignment = direction.dot( vec3( 0.165, 0.354, 0.94 ).normalize() ).max( 0 );
+			const dusk = mix( color( 0x56799d ), color( 0x070d28 ), smoothstep( 0, 0.42, direction.y ) );
+			scene.backgroundNode = dusk.add( vec3( 0.47, 0.75, 1.0 ).mul( alignment.pow( 42 ).mul( 0.34 ).add( smoothstep( 0.9982, 0.9984, alignment ).mul( 6 ) ) ) );
+			scene.fog = new THREE.FogExp2( 0x30466c, 0.023 );
+
+			// Two moving lines of lanterns, with small, cool lights drifting among the pines.
+			const pairs = Math.min( rows, 16 );
+			const lanterns = Math.min( pairs * 2, lights );
+			const strength = uniform( query.get( 'direct' ) === '0' ? 0 : 1 );
+
+			function lantern( id, time ) {
+
+				const i = float( id );
+				return vec3( i.mod( 2 ).mul( 7 ).sub( 3.5 ), sin( time.mul( 4 ).add( i ) ).mul( 0.09 ).add( 2.15 ),
+					i.mul( 0.5 ).floor().mul( rows ).div( pairs ).floor().mul( route / rows ).add( route ).sub( time.mul( 1.65 ).mod( route ) ).mod( route ).sub( 26 ) );
+
+			}
+
+			function emitter( i ) {
+
+				const near = i.lessThan( lanterns );
+				const x = hash( i ).sub( 0.5 ).mul( 32 );
+				const y = hash( i.add( 71 ) ).mul( 4 ).add( 0.4 );
+				const z = hash( i.add( 137 ) ).sub( 0.5 ).mul( 76 );
+				const wave = sin( z.add( clock.mul( 1.9 ) ).add( x ) );
+				const mote = vec3( x.add( wave ), y.add( wave.mul( 0.35 ) ), z );
+				const amber = vec3( 15, 3.75, 0.53 ).mul( wave.mul( 0.1 ).add( 1 ) );
+				const cyan = vec3( 0.008, 0.115, 0.15 ).mul( wave.add( 1 ).mul( 0.5 ) ).mul( Math.min( 1, 2200 / lights ) );
+				return { position: near.select( lantern( i, clock ), mote ), intensity: near.select( amber, cyan ) };
+
+			}
+
+			const grid = new ManyLights( {
+				count: lights, min: new THREE.Vector3( - 20, - 1, - 42 ), max: new THREE.Vector3( 20, 11, 42 ), spacing: 1.25, radius: 5, maxIntensity: 18, emitter
+			} );
+
+			const bounce = new DynamicBounceGrid( new THREE.Box3( new THREE.Vector3( - 18, - 2, - 34 ), new THREE.Vector3( 18, 12, 36 ) ), 2 );
+			const sources = Array.from( { length: lanterns }, () => ( {
+				position: new THREE.Vector3(), color: new THREE.Color( 1, 0.26, 0.04 ), intensity: 15, distance: 8
+			} ) );
+			const players = [];
+			const timer = new THREE.Timer();
+			let ground, forest, sparks, palette, pipeline, resolve, view, flightStart, frame = 0;
+
+			function lightSurface( material ) {
+
+				material.emissiveNode = grid.irradiance( positionWorld, normalWorld ).mul( materialColor.rgb ).mul( strength ).div( Math.PI );
+				return material;
+
+			}
+
+			function createLights() {
+
+				const lamp = emitter( instanceIndex );
+				const bulb = new THREE.MeshBasicNodeMaterial();
+				const close = instanceIndex.lessThan( lanterns );
+				bulb.positionNode = positionLocal.mul( close.select( vec3( 0.085, 0.17, 0.085 ), vec3( 0.018 ) ) ).add( lamp.position );
+				bulb.colorNode = lamp.intensity.mul( close.select( float( 1.2 ), float( 27 ) ) );
+				const glows = new THREE.Mesh( new THREE.IcosahedronGeometry( 1 ), bulb );
+				glows.count = lights;
+				glows.frustumCulled = false;
+				scene.add( glows );
+
+				const pole = new THREE.MeshBasicNodeMaterial( { color: 0x2e1b12 } );
+				pole.positionNode = positionLocal.add( lantern( instanceIndex, clock ) ).sub( vec3( 0, 0.835, 0 ) );
+				const poles = new THREE.Mesh( new THREE.CylinderGeometry( 0.043, 0.028, 1.66, 6 ), pole );
+				poles.count = lanterns;
+				poles.frustumCulled = false;
+				scene.add( poles );
+
+				sparks = new GPUParticleSystem( {
+					capacity: 4096, rate: 720, lifetime: 2.6, size: 0.035, color: 0xff8f30,
+					emitter: ( id, time ) => lantern( id.mod( lanterns ), time )
+				} );
+				scene.add( sparks.object );
+
+			}
+
+			function createGate() {
+
+				const block = new THREE.BoxGeometry();
+				const stone = lightSurface( new THREE.MeshStandardNodeMaterial( { color: 0x73777f, roughness: 0.76 } ) );
+				const grain = mx_noise_float( positionWorld.mul( 3 ) ).mul( 0.5 ).add( mx_noise_float( positionWorld.mul( 32 ) ).mul( 0.26 ) );
+				const face = uv().sub( 0.5 ).abs();
+				const border = max( face.x, face.y );
+				const bevel = smoothstep( 0.452, 0.503, border.add( grain.mul( 0.034 ) ) );
+				stone.colorNode = materialColor.rgb.mul( grain.add( 1 ) ).mul( bevel.mul( - 0.55 ).add( 1 ) );
+				stone.normalNode = bumpMap( grain.mul( 0.039 ).sub( bevel.mul( 0.021 ) ) );
+				const trim = lightSurface( new THREE.MeshStandardNodeMaterial( { color: 0xc19760, metalness: 0.36, roughness: 0.41 } ) );
+				const tile = lightSurface( new THREE.MeshStandardNodeMaterial( { color: 0x434755, roughness: 0.24 } ) );
+				const wet = mx_noise_float( positionWorld.mul( 1.6 ) ).add( grain.mul( 0.56 ) );
+				tile.colorNode = materialColor.rgb.mul( wet.add( 1.2 ).max( 0.1 ) ).mul( bevel.mul( - 0.8 ).add( 1 ) );
+				tile.normalNode = bumpMap( wet.mul( 0.015 ).sub( bevel.mul( 0.013 ) ) );
+				tile.roughnessNode = wet.mul( 0.35 ).add( 0.3 ).clamp( 0.08, 0.94 );
+				const fire = new THREE.MeshBasicNodeMaterial();
+				fire.colorNode = vec3( 8, 2.2, 0.23 );
+				const arches = new THREE.BundleGroup();
+				const arch = new THREE.TorusGeometry( 4.6, 0.52, 8, 48, Math.PI );
+				const crown = new THREE.TorusGeometry( 0.74, 0.075, 8, 36 );
+				const jewel = new THREE.OctahedronGeometry( 1 );
+				const cloth = lightSurface( new THREE.MeshStandardNodeMaterial( { color: 0xab1732, side: THREE.DoubleSide } ) );
+				const banner = new THREE.PlaneGeometry( 1.18, 4.3, 16, 18 );
+				const fabric = banner.attributes.position;
+				for ( let i = 0; i < fabric.count; i ++ ) {
+
+					const x = fabric.getX( i );
+					const t = 0.5 - fabric.getY( i ) / 4.3;
+					fabric.setY( i, fabric.getY( i ) + t ** 5 * Math.abs( x ) );
+					fabric.setZ( i, 0.10 * Math.sin( x * 14 + t * 2 ) - t * t * 0.36 );
+
+				}
+
+				banner.computeVertexNormals();
+				const crest = abs( face.x.add( face.y.mul( 2.6 ) ).sub( 0.28 ) );
+				const hem = abs( face.x.sub( 0.443 ) );
+				cloth.colorNode = mix( color( 0x8d0b24 ), color( 0xffce79 ), smoothstep( 0.011, 0.021, min( hem, crest ) ).oneMinus() );
+				const rim = new THREE.TorusGeometry( 4.6, 0.064, 6, 48, Math.PI );
+				const roof = new THREE.ConeGeometry( 1.86, 4.5, 4 ).rotateY( Math.PI / 4 );
+
+				function add( geometry, material, x, y, z, w = 1, h = 1, d = 1 ) {
+
+					const mesh = new THREE.Mesh( geometry, material );
+					mesh.scale.set( w, h, d );
+					mesh.position.set( x, y, z );
+					mesh.castShadow = mesh.receiveShadow = true;
+					arches.add( mesh );
+					return mesh;
+
+				}
+
+				const random = THREE.MathUtils.seededRandom;
+				random( 713 );
+				for ( let i = 0; i < 74; i ++ ) {
+
+					for ( let j = - 3; j <= 3; j ++ ) {
+
+						add( block, tile, j * 1.19 + ( i % 2 ) * 0.24, - 0.09 + random() * 0.01, i - 32, 1.176, 0.22, 0.986 );
+
+					}
+
+				}
+
+				for ( const z of [ 0, 16, 32 ] ) {
+
+					add( arch, stone, 0, 4, z, 1, 1, 2 );
+					add( rim, trim, 0, 4, z - 1.04 );
+					add( rim, trim, 0, 4, z - 0.9, 0.946, 0.946, 1 );
+					add( rim, trim, 0, 4, z - 0.9, 1.053, 1.053, 1 );
+
+					for ( let i = 0; i <= 24; i ++ ) {
+
+						const a = Math.PI * i / 24;
+						add( block, stone, 4.65 * Math.cos( a ), 4 + 4.65 * Math.sin( a ), z, 1.21, 0.569, 1.8 ).rotation.z = a;
+						if ( i % 3 === 0 ) add( jewel, trim, 4.65 * Math.cos( a ), 4 + 4.65 * Math.sin( a ), z - 1.08, 0.29, 0.16, 0.16 ).rotation.z = a;
+
+					}
+
+					add( crown, trim, 0, 8.96, z - 1.08 );
+					add( jewel, fire, 0, 8.96, z - 1.12, 0.22, 0.6, 0.19 );
+					for ( const sign of [ - 1, 1 ] ) {
+
+						const x = sign * 5.55;
+						const height = z === 0 ? 11 : 8;
+						for ( let i = 0; i < height * 2; i ++ ) {
+
+							add( block, stone, x, i / 2 + 0.25, z, 2.47, 0.501, 2.45 + random() * 0.07 );
+
+						}
+
+						add( block, trim, x, 4, z, 2.75, 0.25, 2.72 );
+						add( block, trim, x, height, z, 2.78, 0.22, 2.78 );
+						add( roof, stone, x, height + 2.33, z );
+						for ( const side of [ - 1, 1 ] ) {
+
+							const edge = x + side * 1.06;
+							add( block, stone, edge, height / 2, z - 1.27, 0.34, height, 0.53 );
+							add( block, trim, edge, 0.79, z - 1.27, 0.55, 1.58, 0.76 );
+							add( block, trim, edge, 4.1, z - 1.27, 0.59, 0.45, 0.8 );
+							add( block, fire, x + side * 0.38, height - 1.3, z - 1.28, 0.118, 1.7, 0.08 );
+
+						}
+
+						add( block, trim, x, 6.5, z - 1.48, 1.83, 0.11, 0.18 );
+						add( banner, cloth, x, 4.33, z - 1.55 );
+						add( block, stone, x, 0.32, z, 2.8, 0.64, 3.33 );
+						add( block, trim, x, 0.68, z, 2.85, 0.12, 3.37 );
+						bounce.addBox( new THREE.Box3( new THREE.Vector3( x - 1.23, 0, z - 1.23 ), new THREE.Vector3( x + 1.23, height, z + 1.23 ) ), stone.color );
+
+					}
+
+				}
+
+				scene.add( arches );
+				bounce.addBox( new THREE.Box3( new THREE.Vector3( - 18, - 2, - 34 ), new THREE.Vector3( 18, 0, 36 ) ), tile.color );
+				bounce.prepare();
+				scene.add( bounce );
+
+			}
+
+			function setView( name ) {
+
+				const poses = {
+					valley: [ 21, 23, - 28, 0, 3, 2 ],
+					road: [ 0, 1.58, - 13, 0, 3.6, 4 ],
+					gate: [ - 3.9, 3.45, - 19.5, 0, 6.32, 1 ]
+				};
+
+				view = name === 'flight' || Object.hasOwn( poses, name ) ? name : 'gate';
+				const pose = poses[ view ] || poses.valley;
+				camera.position.fromArray( pose );
+				controls.target.fromArray( pose, 3 );
+				flightStart = clock.value;
+				controls.enabled = view !== 'flight';
+				controls.update();
+				resolve?.resetHistory();
+				for ( const button of buttons ) button.setAttribute( 'aria-pressed', button.dataset.view === view );
+
+			}
+
+			function resize() {
+
+				camera.aspect = innerWidth / innerHeight;
+				camera.updateProjectionMatrix();
+				renderer.setSize( innerWidth, innerHeight );
+
+			}
+
+			async function init() {
+
+				await renderer.init();
+				if ( ! renderer.backend.isWebGPUBackend ) throw new Error( 'This scene requires WebGPU.' );
+				resize();
+				window.addEventListener( 'resize', resize );
+				const { scene: model, animations } = await new GLTFLoader().loadAsync( 'models/gltf/Soldier.glb' );
+				model.traverse( mesh => {
+
+					if ( ! mesh.isMesh ) return;
+					mesh.castShadow = mesh.receiveShadow = true;
+					const material = new THREE.MeshStandardNodeMaterial();
+					material.map = mesh.material.map;
+					material.color.copy( mesh.material.color );
+					mesh.material = lightSurface( material );
+					mesh.layers.set( 1 );
+
+				} );
+
+				palette = new AnimationPalette( model, THREE.AnimationClip.findByName( animations, 'Walk' ), 48 );
+				for ( let i = 0; i < count; i ++ ) {
+
+					const person = palette.createInstance();
+					person.layers.set( 1 );
+					person.position.x = ( i % 6 - 2.5 ) * 1.18;
+					person.position.y = 0.035;
+					scene.add( person );
+					players.push( person );
+
+				}
+
+				ground = await createGround( scene, false );
+				createGate();
+				createLights();
+				forest = createProceduralForest( {
+					side: 80, spacing: 2.2, height: 11, density: 0.78,
+					densityNode: xz => smoothstep( 6, 10, abs( xz.x ) ).mul( smoothstep( 47, 52, max( abs( xz.x ), abs( xz.y ) ) ).oneMinus() )
+				} );
+				scene.add( forest.object );
+				function toggle( id, enabled, change ) {
+
+					const button = document.getElementById( id );
+					const update = () => {
+
+						button.setAttribute( 'aria-pressed', enabled );
+						change( enabled );
+						resolve?.resetHistory();
+
+					};
+
+					button.addEventListener( 'click', () => {
+
+						enabled = ! enabled;
+						update();
+
+					} );
+					update();
+
+				}
+
+				toggle( 'light', strength.value > 0, on => strength.value = on ? 1 : 0 );
+				toggle( 'bounce', query.get( 'gi' ) !== '0', on => bounce.intensity = on ? 2 : 0 );
+				toggle( 'embers', true, on => sparks.object.visible = on );
+
+				pipeline = new THREE.RenderPipeline( renderer );
+				const world = pass( scene, camera );
+				if ( temporal ) {
+
+					world.setResolutionScale( 2 / 3 );
+					world.setMRT( mrt( { output, velocity } ) );
+					resolve = taau( world.getTextureNode( 'output' ), world.getTextureNode( 'depth' ), world.getTextureNode( 'velocity' ), camera );
+
+
+				}
+
+				const beauty = temporal ? sharpen( resolve.getTextureNode(), 0.3 ).getTextureNode() : world.getTextureNode( 'output' );
+				const contact = ao( world.getTextureNode( 'depth' ), null, camera );
+				contact.resolutionScale = 0.5;
+				contact.radius.value = 0.85;
+				const occlusion = contact.getTextureNode().r.mul( 0.8 ).add( 0.2 );
+				pipeline.outputNode = beauty.mul( occlusion ).add( bloom( beauty, 0.3, 0.32, 1.1 ) );
+				setView( query.get( 'view' ) );
+				for ( const button of buttons ) button.addEventListener( 'click', () => setView( button.dataset.view ) );
+				window.setProcessionView = setView;
+				timer.connect( document );
+				renderer.setAnimationLoop( animate );
+
+			}
+
+			let lastBounce = - 1;
+			function animate( stamp ) {
+
+				timer.update( stamp );
+				const delta = Math.min( timer.getDelta(), 0.1 );
+				const time = clock.value += delta;
+				if ( view === 'flight' ) {
+
+					const t = ( time - flightStart ) * 0.275;
+					const high = Math.cos( t ) * 0.5 + 0.5;
+					camera.position.set( high ** 3 * 21 + Math.sin( t ) * 1.2, 1.75 + high * 25, - 10 - high * 21 );
+					camera.lookAt( 0, 3.5 + high * 1.7, 4 - high * 2 );
+
+				}
+
+				for ( let i = 0; i < count; i ++ ) {
+
+					const person = players[ i ];
+					const row = Math.floor( i / 6 );
+					person.position.z = THREE.MathUtils.euclideanModulo( row * route / rows - time * 1.65, route ) - 26;
+					palette.setTime( person, time + i * 0.279 );
+
+				}
+
+				pages.focus.copy( camera.position );
+				pages.focus.y = 0;
+				pages.invalidateDynamic();
+				camera.updateMatrixWorld();
+				ground.update( camera, innerHeight );
+				forest.update( renderer, camera, time );
+				if ( frame === 0 || strength.value > 0 ) grid.update( renderer );
+				sparks.update( renderer, delta );
+				if ( bounce.intensity > 0 && time - lastBounce > 1 / 20 ) {
+
+					for ( let i = 0; i < lanterns; i ++ ) {
+
+						const z = THREE.MathUtils.euclideanModulo( Math.floor( Math.floor( i / 2 ) * rows / pairs ) * route / rows - time * 1.65, route ) - 26;
+						sources[ i ].position.set( ( i % 2 ) * 7 - 3.5, 2.15 + Math.sin( 4 * time + i ) * 0.09, z );
+
+					}
+
+					bounce.update( sources );
+					lastBounce = time;
+
+				}
+
+				pipeline.render();
+				window.processionStats = { frame: ++ frame, count, lights, temporal, ...ground.stats, ...pages.stats };
+				if ( hud && frame === 1 ) status.textContent = count + ' walkers · ' + lights.toLocaleString() + ' lights · ' + ( temporal ? 'Temporal 67%' : 'Native' );
+
+			}
+
+			init().catch( error => {
+
+				document.getElementById( 'info' ).style.display = 'grid';
+				status.textContent = error.message;
+				console.error( error );
+
+			} );
+
+		</script>
+	</body>
+</html>
