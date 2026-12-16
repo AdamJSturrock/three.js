@@ -28,6 +28,7 @@ export default QUnit.module( 'Addons', () => {
 
 			}
 
+			assert.throws( () => new ManyLights( { ...options, count: 0xffffff, max: new Vector3( 2, 2, 253 ), radius: 128 } ), RangeError );
 			assert.throws( () => new ManyLights( { ...options, spacing: 0 } ), RangeError );
 			assert.throws( () => new ManyLights( { ...options, radius: 0.1 } ), RangeError );
 			assert.throws( () => new ManyLights( { ...options, maxIntensity: Infinity } ), RangeError );

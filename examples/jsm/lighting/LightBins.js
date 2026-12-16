@@ -28,6 +28,7 @@ class LightBins {
 	 * @param {number} [options.spacing=2.4] - Cell side length in world units.
 	 * @param {number} [options.maxIntensity=32] - Per-source, per-channel ceiling.
 	 * Set close to the brightest input to keep dim lights above the quantization step.
+	 * Near that step, position moments can round to zero and bias a bin toward its corner.
 	 */
 	constructor( { min, max, spacing = 2.4, count, emitter, maxIntensity = 32 } ) {
 

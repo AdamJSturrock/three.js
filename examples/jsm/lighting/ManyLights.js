@@ -65,9 +65,10 @@ class ManyLights {
 
 		// Stay within the WebGPU baseline 3D texture and storage binding limits.
 		// The three color volumes are stacked in Z to cost a single texture slot.
+		// Reserve one padded row of 64-thread workgroups to prevent uint index wrap.
 
 		if ( ! extent.toArray().every( value => Number.isFinite( value ) && value > 0 ) ||
-			Math.max( nx, ny, nz * 3 ) > 2048 || probes * 48 > 128 * 1024 * 1024 || count > 0x1000000 || count * slices > 0xffffffff || diameter > 0x7fffffff ) {
+			Math.max( nx, ny, nz * 3 ) > 2048 || probes * 48 > 128 * 1024 * 1024 || count > 0x1000000 || count * slices > 0xffffffff - 65535 * 64 || diameter > 0x7fffffff ) {
 
 			throw new RangeError( 'ManyLights volume or dispatch is too large or has invalid bounds.' );
 

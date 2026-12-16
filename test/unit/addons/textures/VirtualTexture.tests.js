@@ -110,6 +110,24 @@ export default QUnit.module( 'Addons', () => {
 
 		} );
 
+		QUnit.test( 'panning keeps failed requests behind other visible pages', async ( assert ) => {
+
+			const cache = new VirtualTexture( 2, 2, 4, page( 1 ), async ( level, x ) => {
+
+				if ( x === 0 ) throw new Error( 'offline' );
+				return page( 2 );
+
+			} );
+
+			cache.setView( 2, min, { x: .5, y: .25 } );
+			await assert.rejects( cache.update(), /offline/ );
+			cache.setView( 2, min, { x: .75, y: .25 } );
+			assert.ok( await cache.update() );
+			assert.deepEqual( entry( cache, 1, 0 ), [ 1, 2 ], 'the waiting neighbour loads before the failed page retries' );
+			cache.dispose();
+
+		} );
+
 		QUnit.test( 'cancels obsolete requests when panning or disposing', async ( assert ) => {
 
 			let signal;

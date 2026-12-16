@@ -34,6 +34,15 @@ try {
 			const query = new URLSearchParams( { benchmark: 1, hud: 0, time: 0, mode, lights: count } );
 			await page.goto( `http://127.0.0.1:${server.address().port}/examples/webgpu_lights_many.html?${query}` );
 			await page.waitForFunction( () => window.lightingTest, { timeout: 30000 } );
+			if ( mode === 'cluster' && await page.$eval( '#cluster', button => button.disabled ) ) {
+
+				console.log( 'Skipping clustered comparison at ' + count + ' lights (adapter texture size limit).' );
+				assert.deepEqual( errors, [] );
+				await page.close();
+				continue;
+
+			}
+
 			const result = await page.evaluate( measure );
 			console.log( JSON.stringify( { mode, count, ...result } ) );
 			assert( result.vendor && ! result.isFallbackAdapter, 'Hardware WebGPU required' );
@@ -85,6 +94,7 @@ try {
 
 					}
 
+					assert( signal > 0 && difference / signal < 0.10, 'Merged ground lighting differs by more than 10% in this fixture' );
 					console.log( JSON.stringify( {
 						mode, count, reference: 'volume', groundMAE8bit: difference / ( lit.length / 4 * 3 ),
 						groundRelativeL1: difference / signal

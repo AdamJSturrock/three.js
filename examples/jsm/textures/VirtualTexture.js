@@ -119,7 +119,13 @@ class VirtualTexture {
 		this._right = right;
 		this._bottom = bottom;
 		this._top = top;
-		this._wanted.clear();
+
+		// Preserve retry order for pages that remain visible during a pan.
+		for ( const [ id, page ] of this._wanted ) {
+
+			if ( page.level !== level || page.x < left || page.x >= right || page.y < bottom || page.y >= top ) this._wanted.delete( id );
+
+		}
 
 		if ( level > 0 ) {
 
@@ -136,7 +142,7 @@ class VirtualTexture {
 						this._resident.delete( id );
 						this._resident.set( id, page );
 
-					} else {
+					} else if ( ! this._wanted.has( id ) ) {
 
 						this._wanted.set( id, { level, x, y, layer: - 1 } );
 
