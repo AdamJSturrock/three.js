@@ -190,14 +190,14 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	function background( render ) {
+	function background( render, dt, gain ) {
 
 		align();
 		const visible = body.mesh.visible;
 		body.mesh.visible = false;
 		try {
 
-			render( orbitCamera, body );
+			render( orbitCamera, body, dt, gain );
 
 		} finally {
 
@@ -390,6 +390,7 @@ function createFlightHelp( after, onOpen ) {
 				<tr><th>Free look / switch camera</th><td>C / V</td></tr>
 				<tr><th>Look back in space · Chase</th><td>R</td></tr>
 				<tr><th>Hologram / scan planets</th><td>N / P</td></tr>
+				<tr><th>Near-infrared vision</th><td>I</td></tr>
 				<tr><th>Low orbit / tilt engines</th><td>O / T</td></tr>
 				<tr><th>Dive or surface</th><td>B</td></tr>
 				<tr><th>Land / board or exit ship</th><td>L / E</td></tr>
@@ -446,7 +447,6 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const craft = { position, velocity, speed: 0, dt: 0, cockpit: false, walking: false };
 	const diveFrom = new THREE.Vector3();
 	let waterCourse = null, submergence = 0, depth = 0, aboveBed = 0;
-	let approachAssist = false;
 	let cruising = false, cruise = false, freeLook = false, held = false;
 	let lookYaw = 0, lookPitch = 0, zoom = 1, hover = 0, throttle = 0;
 	const facing = new THREE.Quaternion(), look = new THREE.Quaternion(), delta = new THREE.Quaternion();
@@ -571,6 +571,12 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
+	function flightFov() {
+
+		return cockpit ? 72 : 65;
+
+	}
+
 	function drawRig( dt, detached, aspect ) {
 
 		const { scene, camera, ship, cabin, jets } = rig;
@@ -586,7 +592,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		}
 
 		camera.aspect = aspect;
-		camera.fov = cockpit ? 72 : 65;
+		camera.fov = flightFov();
 		camera.updateProjectionMatrix();
 		camera.quaternion.copy( facing ).multiply( look );
 		if ( cockpit ) camera.position.setScalar( 0 );
@@ -708,7 +714,6 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		world.ship.group.position.copy( position );
 		pitch = - Math.PI / 2;
 		const manualEntry = returning && distance < 3 * body.worldSize;
-		approachAssist = manualEntry;
 		if ( manualEntry ) {
 
 			orientation.setFromQuaternion( facing.premultiply( world.inverseNorth.clone().invert() ) );
@@ -1025,15 +1030,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		yaw += input.yaw;
 		pitch = clamp( pitch + input.pitch, - Math.PI / 2, Math.PI / 2 );
-		// A swept entry can start obliquely. Steer into the approach
-		// until the pilot turns, then relinquish the guidance.
-		if ( input.pitch || input.yaw || input.strafe || input.lift || input.forward < 0 ) approachAssist = false;
-		if ( approachAssist && input.forward > 0 && height > 150 ) {
-
-			pitch = damp( pitch, - Math.PI / 2, 7, dt );
-
-		}
-
+		// A manual approach keeps its incoming bearing, even if holding
+		// forward takes us through the boundary of the surface frame.
 		if ( ! walk && cruise && ! input.pitch && height > 150 ) {
 
 			// Only the cruise autopilot steers into the climb. Manual lift
@@ -1229,9 +1227,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		const { x, z } = camera.position;
 		camera.position.y = Math.max( bed( x, z ) + 1.4, camera.position.y );
-		const outside = ( 1 - smoothstep( height, 16000, Math.min( 0.49 * world.radius, 150000 ) ) ) * smoothstep( time, 0, 0.65 );
-		camera.fov = lerp( 41, cockpit ? 72 : 65, outside );
-		if ( ! reduce.matches ) camera.fov += heat * 5 + submergence * 9 * smoothstep( speed, 10, 275 ) + Math.min( 8, speed / 1700 ) * outside;
+		// The same lens follows the pilot through the atmosphere and into space.
+		camera.fov = flightFov();
+		if ( ! reduce.matches ) camera.fov += submergence * 9 * smoothstep( speed, 10, 275 );
 
 	}
 
@@ -1354,7 +1352,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const plane = new THREE.Vector3(), tangent = new THREE.Vector3(), zenith = new THREE.Vector3();
 	const frame = new THREE.Matrix4();
 	const orbitStart = new THREE.Quaternion();
-	let circular = null, requested = false;
+	let circular = null, requested = false, instantOrbit = false;
 
 	function leaveOrbit() {
 
@@ -1365,15 +1363,17 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	function lowOrbit() {
+	function lowOrbit( immediate = false ) {
 
 		if ( ! cruising ) return;
 		if ( requested ) leaveOrbit();
-		else requestOrbit();
+		else requestOrbit( immediate );
 
 	}
 
-	function requestOrbit() {
+	function requestOrbit( immediate = false ) {
+
+		instantOrbit = immediate;
 
 		requested = true;
 		orbitButton.textContent = 'Release orbit';
@@ -1385,7 +1385,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	}
 
 	leaveOrbit();
-	orbitButton.onclick = lowOrbit;
+	orbitButton.onclick = () => lowOrbit();
 
 	function captureOrbit( body ) {
 
@@ -1396,7 +1396,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		const speed = Math.sqrt( 3.98600435507e14 * body.planet.mass / ( radius + height ) );
 		const end = body.worldSize * ( 1 + height / radius );
 		const start = radial.length();
-		const duration = reduce.matches ? 0 : clamp( 1 + Math.abs( Math.log( start / end ) ) * 1.6, 1.6, 8 );
+		const duration = instantOrbit || reduce.matches ? 0 : clamp( 1 + Math.abs( Math.log( start / end ) ) * 1.6, 1.6, 8 );
 		zenith.copy( radial ).normalize();
 		tangent.set( 0, 0, - 1 ).applyQuaternion( facing ).projectOnPlane( zenith );
 		if ( tangent.lengthSq() < 0.001 ) tangent.set( 0, 1, 0 ).applyQuaternion( facing ).projectOnPlane( zenith );
@@ -1634,16 +1634,13 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		}
 
+		// Compensate the sky for the brighter ground exposure. Keep the
+		// two depth ranges independent within the same colour buffer.
+		const clear = renderer.autoClear;
 		renderer.toneMappingExposure = lerp( 1, exposure, smoothstep( height, 60000, 165000 ) );
-		const eye = world.camera.position;
-		const blend = Math.hypot( eye.x, eye.y + world.radius, eye.z ) - world.radius > 60000;
-		if ( blend ) {
-
-			world.background( renderOrbit );
-			renderer.autoClear = false;
-			renderer.clearDepth();
-
-		}
+		world.background( renderOrbit, dt, exposure / renderer.toneMappingExposure );
+		renderer.autoClear = false;
+		renderer.clearDepth();
 
 		const detached = height >= 4000;
 		const landed = mode === 'landed' || mode === 'walk';
@@ -1653,7 +1650,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		craft.cockpit = cockpit;
 		craft.walking = mode === 'walk';
 		world.draw( renderer, time, height, dt, thrust, heat, landed, extend, vectorThrust(), detached, craft, submergence );
-		if ( blend ) renderer.autoClear = true;
+		renderer.autoClear = clear;
 		drawRig( dt, detached, world.camera.aspect );
 		effects( dt );
 		display();
@@ -1668,7 +1665,15 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => facing.clone(), get orbiting() {
+	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => facing.clone(), get cockpit() {
+
+		return cockpit && rig ? rig.cabin : null;
+
+	}, get fieldOfView() {
+
+		return flightFov();
+
+	}, get orbiting() {
 
 		return requested;
 

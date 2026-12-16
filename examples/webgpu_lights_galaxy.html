@@ -117,8 +117,8 @@
 				body.wide .gs-panel { max-height:calc(100vh - 220px); max-height:calc(100dvh - 220px) }
 			}
 			.gs-panel label { display:flex; justify-content:space-between; align-items:center }
-			.gs-panel label[for=gs-detailedDust] { cursor:pointer; margin-bottom:10px }
-			#gs-detailedDust { width:16px; height:16px; margin:2px 0; accent-color:#b8f5e8; cursor:pointer }
+			.gs-panel label[for=gs-detailedDust], .gs-panel label[for=gs-infrared] { cursor:pointer; margin-bottom:10px }
+			#gs-infrared, #gs-detailedDust { width:16px; height:16px; margin:2px 0; accent-color:#b8f5e8; cursor:pointer }
 			.gs-panel output { font-variant-numeric:tabular-nums; color:#b8f5e8 }
 			.gs-panel input[type=range] { display:block; width:100%; margin:0 0 6px; height:26px; cursor:pointer; accent-color:#b8f5e8 }
 			.gs-row { display:flex; gap:6px }
@@ -270,8 +270,8 @@
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
 			#flight-actions button[aria-pressed=true] { background:#b8f5e8; color:#041d22 }
-			#nozzles, #flight-chart, #flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
-			#flight-chart[aria-pressed=true] { color:#062228; background:#b8f5e8 }
+			#nozzles, #flight-chart, #flight-vision, #flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
+			#flight-vision[aria-pressed=true], #flight-chart[aria-pressed=true] { color:#062228; background:#b8f5e8 }
 			#flight-hud[data-mode=ascent] #flight-chart { display:none }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
 			#flight-hud.cockpit #pilot-hint { display:none }
@@ -463,6 +463,7 @@
 			<div id="flight-map" hidden><span id="flight-bearing">↑</span> Outpost <span id="flight-distance"></span></div>
 			<select id="flight-route" aria-label="Warp to another planet"></select>
 			<button id="flight-chart" title="Navigation chart (N)" aria-keyshortcuts="N">Nav chart</button>
+			<button id="flight-vision" title="See stars through galactic dust in near-infrared (I)" aria-keyshortcuts="I" aria-pressed="false">Infrared</button>
 			<button id="nozzles" aria-keyshortcuts="T" title="Cycle engines between automatic, down and aft (T)" hidden>Engines · Auto</button>
 			<div id="flight-lift"><button id="rise" aria-label="Climb">↑</button><button id="dive" aria-label="Descend">↓</button></div>
 			<div id="flight-deck">
@@ -688,9 +689,10 @@
 				<input id="gs-coreLight" type="range" min="0.4" max="1.6" step="0.01">
 				<label for="gs-clumps">Star clusters<output for="gs-clumps" id="gs-clumps-value"></output></label>
 				<input id="gs-clumps" type="range" min="0" max="1" step="0.01">
-				<label for="gs-dustAmount">Dust brightness<output for="gs-dustAmount" id="gs-dustAmount-value"></output></label>
+				<label for="gs-dustAmount">Dust density<output for="gs-dustAmount" id="gs-dustAmount-value"></output></label>
 				<input id="gs-dustAmount" type="range" min="0" max="1.6" step="0.01">
 				<label for="gs-detailedDust">Detailed dust<input type="checkbox" id="gs-detailedDust"></label>
+				<label for="gs-infrared">Near-infrared vision<input type="checkbox" id="gs-infrared"></label>
 				<div id="gs-structure">
 					<label for="gs-arms"><span id="gs-arm-label">Spiral arms</span><output for="gs-arms" id="gs-arms-value"></output></label>
 					<input type="range" id="gs-arms" min="1" max="8" step="1" value="4">
@@ -771,7 +773,7 @@
 			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import {
-				atan, wgslFn, If, Loop, atomicLoad, atomicMin, atomicStore, attributeArray, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
+				atan, wgslFn, If, Loop, atomicLoad, atomicMin, atomicStore, attributeArray, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
 				instancedArray, mix, normalView as normalCamera, positionViewDirection, pass, positionGeometry, positionLocal, positionWorld, screenUV, sin, smoothstep,
 				texture, texture3D, textureStore, ivec3, storage, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4
 			} from 'three/tsl';
@@ -2180,7 +2182,8 @@
 			const gain = 1000000 / count;
 			const homeFade = uniform( 1 );
 			const scene = new THREE.Scene();
-			const camera = new THREE.PerspectiveCamera( 41, 1, deep ? 0.0001 : 0.02, 500000000000 );
+			const surveyFov = 41;
+			const camera = new THREE.PerspectiveCamera( surveyFov, 1, deep ? 0.0001 : 0.02, 500000000000 );
 			const north = new THREE.Vector3( 0.24, 1, 0 ).normalize();
 			const surveyView = new THREE.Vector3( 0.09, 0.64, 0.77 ).normalize();
 			const surveyRight = new THREE.Vector3().crossVectors( north, surveyView ).normalize();
@@ -2395,7 +2398,7 @@
 				// Taper the disc continuously at its rim. A hard clamp here
 				// leaves bright horizontal sheets when viewed edge-on.
 				const taper = radius.div( 108 ).pow2().oneMinus().max( 0 ).sqrt();
-				const layer = h.div( h.pow2().add( irregular.select( 36, 4 ) ).sqrt() ).mul( taper );
+				const layer = h.div( h.pow2().add( irregular.select( 36, bulgeWeight( radius ).mul( 92 ).add( 4 ) ) ).sqrt() ).mul( taper );
 				const y = spherical.select( vertical.mul( shell ), layer ).mul( 14 );
 				moved.element( instanceIndex ).assign( vec4( cos( angle ).mul( radius ), y, sin( angle ).mul( radius ), radius ) );
 
@@ -2418,6 +2421,21 @@
 
 			};
 
+			// Give a spiral's central population room above the thin dust disc.
+			// Keep bins in the original bounded coordinates and apply the same
+			// vertical scale to drawing, picking and reconstructed visits.
+			function bulgeWeight( radius ) {
+
+				return shapeType.equal( 0 ).select( smoothstep( 0, 24, radius ).oneMinus(), float( 0 ) );
+
+			}
+
+			function stellarDepth( radius ) {
+
+				return mix( depthRatio, depthRatio.max( 0.77 ), bulgeWeight( radius ) );
+
+			}
+
 			const star = i => ( { position: positions.element( i ).xyz, intensity: radiance( i ) } );
 
 			// Auto LOD keeps the lighting volume in the rotating disc's coordinates.
@@ -2426,7 +2444,7 @@
 
 				const p = positions.element( i );
 				const angle = turnAt( p.w );
-				const position = vec3( cos( angle ).mul( p.x ).add( sin( angle ).mul( p.z ) ), p.y.mul( depthRatio ),
+				const position = vec3( cos( angle ).mul( p.x ).add( sin( angle ).mul( p.z ) ), p.y.mul( stellarDepth( p.w ) ),
 					cos( angle ).mul( p.z ).sub( sin( angle ).mul( p.x ) ) );
 				return { position, intensity: radiance( i ) };
 
@@ -2511,6 +2529,42 @@
 			triangle.setAttribute( 'uv', new THREE.Float32BufferAttribute( [ - 1.732051, - 1, 1.732051, - 1, 0, 2 ], 2 ) );
 
 
+			const noiseMap = clouds();
+			const infrared = uniform( 0 );
+			const extinction = uniform( 1 );
+			// Integrate along the finite eye-to-emitter segment in a flattened
+			// disc. The rational CDF approximates a Gaussian column. Measure
+			// from the emitter to avoid subtracting two distant eye positions.
+			const dustColumn = wgslFn( `
+				fn dustColumn(source: vec3f, eye: vec3f, ratio: f32) -> vec3f {
+					let height = max(0.001, 4.1 * ratio);
+					let metric = vec3f(1.0 / 62.0, 1.0 / height, 1.0 / 62.0);
+					let p = source * metric;
+					let path = (eye - source) * metric;
+					let span = max(length(path), 1e-6);
+					let ray = path / span;
+					let a = dot(p, ray);
+					let b = a + span;
+					let closest = p - ray * a;
+					let segment = max(0.0, b * inverseSqrt(1.0 + b*b) - a * inverseSqrt(1.0 + a*a));
+					let column = exp(-dot(closest, closest)) * segment * length(ray / metric);
+					let samplePoint = p + ray * clamp(0.5 - a, 0.0, span * 0.5);
+					return vec3f(samplePoint.xz * 62.0, column);
+				}
+			` );
+
+			function transmission( source ) {
+
+				const column = dustColumn( source, cameraPosition, depthRatio );
+				const uv = aroundY( vec3( column.x, 0, column.y ), turnAt( column.xy.length() ).negate() ).xz;
+				const knots = texture( noiseMap, uv.mul( vec2( 0.017, handedness.mul( 0.017 ) ) ) ).level( 0 ).r;
+				const depth = column.z.mul( knots.pow2().mul( 0.125 ).add( 0.022 ) ).mul( extinction );
+				// Relative band response for a visible / near-IR comparison.
+				const bands = mix( vec3( 0.74, 1, 1.39 ), vec3( 0.08, 0.13, 0.2 ), infrared );
+				return bands.mul( depth.negate() ).exp();
+
+			}
+
 			function lights( amount, center, rgb, radius, rays = false, geometry = triangle ) {
 
 				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
@@ -2520,7 +2574,7 @@
 				const offset = cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz;
 				mat.positionNode = center.add( offset.mul( pixel.mul( area.sqrt() ).mul( rays ? 9 : 2.8 ) ) );
 				const boost = geometry === triangle ? float( 1 ) : smoothstep( 2, 7, size ).mul( 1.6 / Math.sqrt( gain ) ).add( 1 );
-				const energy = varying( rgb.mul( size.pow2().div( area ) ).mul( boost ) );
+				const energy = varying( rgb.mul( size.pow2().div( area ) ).mul( boost ).mul( transmission( center ) ) );
 				const d = uv().dot( uv() );
 				let profile = d.mul( rays ? - 81 : - 7.84 ).exp();
 
@@ -2671,7 +2725,7 @@
 			const cell = source.position.sub( vec3( min ) ).div( binSize ).floor();
 			const key = uint( cell.z.mul( 8 ).add( cell.y ).mul( 56 ).add( cell.x ) );
 			const group = bins.emitter( key );
-			const shaped = p => vec3( p.x, p.y.mul( depthRatio ), p.z );
+			const shaped = p => vec3( p.x, p.y.mul( stellarDepth( p.xz.length() ) ), p.z );
 			const current = mix( shaped( source.position ), shaped( group.position ), collapse );
 			const sparkle = colorData.element( id ).w;
 			const points = lights( count, current, source.intensity.mul( opacity ).mul( 0.6 ), sparkle.mul( 0.103 ).add( 0.043 ) );
@@ -2720,7 +2774,6 @@
 
 			}
 
-			const noiseMap = clouds();
 			const volume = new THREE.PlaneGeometry( 222, 222, 132, 132 ).rotateX( - half / 2 );
 			const pos = volume.attributes.position;
 
@@ -2751,7 +2804,8 @@
 			const st = varying( vec2( rest.x, rest.z.mul( handedness ) ).mul( 0.017 ).add( rest.y.mul( 0.029 ) ) );
 			const cloud = texture( noiseMap, st ).r.mul( 0.68 ).add( texture( noiseMap, st.mul( 3.8 ) ).r.mul( 0.26 ) );
 			const density = cloud.pow( 3.3 ).mul( varying( level.abs().mul( - 0.26 ).add( 1 ) ) ).mul( dustPower ).mul( dustAmount );
-			const samplePosition = mix( vec3( positionWorld.x, positionWorld.y.div( depthRatio ), positionWorld.z ), varying( rest ), restFrame );
+			const binHeight = varying( rest.y.mul( depthRatio ).div( stellarDepth( rest.xz.length() ) ) );
+			const samplePosition = mix( vec3( positionWorld.x, binHeight, positionWorld.z ), vec3( varying( rest.x ), binHeight, varying( rest.z ) ), restFrame );
 			const diffuse = volume => volume.irradiance( samplePosition, vec3( 0 ) );
 			// Filter at probe resolution, independent of viewport size and the number of
 			// dust layers. Four half-texel offsets give a separable tent in the disc.
@@ -2778,19 +2832,20 @@
 			const localUV = relative.add( vec3( localHalf ) ).div( localSpacing ).add( 0.5 ).div( vec3( localSize ) );
 			// Replace, never add. Keep the global field at the galaxy's padded edge.
 			const near = localWeight( samplePosition );
-			const mergedGas = mix( dustLight, texture3D( local, localUV, 0 ).rgb, near ).mul( tint ).mul( epochLight );
+			const gasTransmission = varying( transmission( gas.positionNode ) );
+			const scattering = mix( vec3( 1 ), vec3( 0.34, 0.22, 0.16 ), infrared );
+			const mergedGas = mix( dustLight, texture3D( local, localUV, 0 ).rgb, near ).mul( tint ).mul( epochLight )
+				.mul( gasTransmission ).mul( scattering );
 			gas.colorNode = mergedGas;
 			scene.add( dust );
 
-			// The five slices share the existing filtered light volume. Scatter
-			// light into the frame and absorb background starlight in one pass.
+			// The five slices share the same filtered volume as the base
+			// shader. Dense clumps reduce their own scattered light.
 			function createDetailedDust() {
 
 				const material = new THREE.MeshBasicNodeMaterial( {
 					transparent: true, side: THREE.DoubleSide, depthWrite: false,
-					blending: THREE.CustomBlending,
-					blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-					blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor
+					blending: THREE.AdditiveBlending
 				} );
 				material.forceSinglePass = true;
 				material.positionNode = gas.positionNode;
@@ -2805,7 +2860,6 @@
 				const p = varying( plane );
 				const radius = varying( r );
 				const altitude = varying( rest.y );
-				const layer = varying( level.abs().mul( - 0.26 ).add( 1 ) );
 				const disc = smoothstep( 4, 17, radius ).mul( smoothstep( 83, 108, radius ).oneMinus() );
 				const arms = shapeType.equal( 0 ).select( disc, float( 0 ) );
 
@@ -2838,13 +2892,26 @@
 				const scatter = lace.mul( soot.mul( 0.9 ).min( 0.94 ).oneMinus() );
 
 				material.colorNode = mergedGas.mul( albedo ).mul( scatter );
-				material.opacityNode = soot.mul( 0.84 ).mul( layer ).mul( homeFade ).mul( epochLight )
-					.mul( dustPower.sqrt() ).mul( dustAmount ).min( 0.55 );
 				return material;
 
 			}
 
-			// Keep the default shader and its texture fetch count unchanged.
+			const vision = el( 'flight-vision' );
+			const infraredOption = el( 'gs-infrared' );
+			function setInfrared( enabled ) {
+
+				infrared.value = Number( enabled );
+				if ( enabled ) query.set( 'infrared', '1' );
+				else query.delete( 'infrared' );
+				infraredOption.checked = enabled;
+				vision.setAttribute( 'aria-pressed', enabled );
+
+			}
+
+			vision.onclick = () => setInfrared( ! infrared.value );
+			infraredOption.onchange = () => setInfrared( infraredOption.checked );
+			setInfrared( query.has( 'infrared' ) && query.get( 'infrared' ) !== '0' );
+
 			const dustDetail = el( 'gs-detailedDust' );
 			const dustKey = 'asteria.detailedDust.v1';
 			let detailedGas;
@@ -2894,6 +2961,7 @@
 			el( 'gs-reset' ).addEventListener( 'click', () => {
 
 				dustDetail.checked = false;
+				setInfrared( false );
 				saveDustDetail();
 
 			} );
@@ -2938,7 +3006,7 @@
 				const amber = vec3( 1.52, 0.48, 0.105 ).mul( rim ).mul( nuclearGlow )
 					.mul( radial.oneMinus() ).mul( filaments.mul( 1.6 ).add( 0.35 ) );
 				nuclearMat.colorNode = vec3( 0.013, 0.009, 0.012 ).add( amber );
-				nuclearMat.opacityNode = mask.mul( smoke.mul( 0.62 ).add( rim.mul( 0.17 ) ) ).mul( nuclearVeil );
+				nuclearMat.opacityNode = mask.mul( smoke.mul( 0.62 ).add( rim.mul( 0.17 ) ) ).mul( nuclearVeil ).mul( infrared.mul( - 0.87 ).add( 1 ) );
 
 			}
 
@@ -5218,9 +5286,11 @@
 				const wave = Math.sin( orbits[ focus + 3 ] );
 				const h = ( irregular ? orbits[ focus + 2 ] * 1.8 + 4 * wave : orbits[ focus + 2 ] ) + 0.42 * wave;
 				const taper = Math.sqrt( Math.max( 0, 1 - ( r / 108 ) ** 2 ) );
+				const bulge = shapeType.value === 0 ? 1 - THREE.MathUtils.smoothstep( r, 0, 24 ) : 0;
+				const vertical = THREE.MathUtils.lerp( depthRatio.value, Math.max( 0.77, depthRatio.value ), bulge );
 				const height = shapeType.value === 1 ? ( orbitRandom( index + 101 ) * 2 - 1 ) * orbitRandom( index + 57 ) ** 0.82 :
-					h / Math.sqrt( h * h + ( irregular ? 36 : 4 ) ) * taper;
-				const point = new THREE.Vector3( r * Math.cos( a ), height * 14 * depthRatio.value, r * Math.sin( a ) );
+					h / Math.sqrt( h * h + ( irregular ? 36 : 4 + 92 * bulge ) ) * taper;
+				const point = new THREE.Vector3( r * Math.cos( a ), height * 14 * vertical, r * Math.sin( a ) );
 				if ( ! child && ! leaf ) return point;
 
 				// Rebuild old visit links from their stable IDs, including when
@@ -6328,7 +6398,8 @@
 			// Use that same buffer for the background, then apply the display
 			// transform once. A direct pipeline pass bypasses the shared buffer.
 			const flightSky = new THREE.QuadMesh( new THREE.MeshBasicNodeMaterial() );
-			flightSky.material.fragmentNode = pipeline.outputNode;
+			const skyGain = uniform( 1 );
+			flightSky.material.fragmentNode = vec4( pipeline.outputNode.rgb.mul( skyGain ), 1 );
 			const expedition = createFlight( renderer, soundtrack, renderFlightSky, ( x, y ) => {
 
 				surveyAt( x, y, ++ surveyRequest );
@@ -6423,7 +6494,7 @@
 
 			const chartButton = el( 'flight-chart' );
 			const hologram = createHologram( chartButton, plotCourse );
-			let routes, galaxyChart, filamentChart;
+			let routes, galaxyChart, filamentChart, starChart;
 			let pendingCourse = null;
 
 			function nearbyChart() {
@@ -6458,6 +6529,65 @@
 
 			}
 
+			// Scan actual catalogue addresses. Within a system start with its
+			// resolved stellar cell, then expand the search for sparse galaxies.
+			function stellarChart() {
+
+				const source = planetary?.source;
+				const eye = source ? planetary.anchored ? planetary.origin : planetary.center.value : camera.position;
+				const nearby = [];
+				function candidate( id, child, leaf ) {
+
+					if ( source && id === source.id && child === ( source.child || 0 ) && leaf === ( source.leaf || 0 ) ) return;
+					const offset = orbitPoint( id, seconds, child, leaf ).sub( eye );
+					const d = offset.length();
+					if ( ! d || nearby.length === 20 && d >= nearby[ 19 ].d ) return;
+					nearby.push( { id, child, leaf, offset, d } );
+					nearby.sort( ( a, b ) => a.d - b.d );
+					if ( nearby.length > 20 ) nearby.pop();
+
+				}
+
+				if ( source ) {
+
+					for ( let i = 0; i < Math.min( 2048, Math.floor( visibleLeaves.value ) ); i ++ ) candidate( source.id, source.child || 0, i );
+					if ( nearby.length < 20 ) {
+
+						for ( let i = 0; i < Math.floor( visibleMembers.value ); i ++ ) {
+
+							if ( i !== ( source.child || 0 ) ) candidate( source.id, i, 0 );
+
+						}
+
+					}
+
+				}
+
+				if ( nearby.length < 20 ) {
+
+					for ( let i = 0; i < 4096; i ++ ) {
+
+						const id = i * 618033 % count;
+						if ( id !== source?.id ) candidate( id, 0, 0 );
+
+					}
+
+				}
+
+				const radius = nearby.at( - 1 )?.d;
+				const items = nearby.map( ( { id, child, leaf, offset, d } ) => {
+
+					const host = starObject( currentGalaxy, id, child, leaf );
+					const { x, y, z } = offset.divideScalar( Math.sqrt( d * radius ) );
+					return { id: host.key, name: host.name, x, y, z, color: host.color, address: { id, child, leaf, host },
+						detail: host.type + ' · ' + formatDistance( d * 1000 / scaleFactor.value ) };
+
+				} );
+				return { mode: 'stars', title: planetary?.star.name ?? galaxyProfile( currentGalaxy ).name, items,
+					eye: eye.clone(), radius, time: seconds, scanned: performance.now() };
+
+			}
+
 			function webChart() {
 
 				const lines = [], items = [];
@@ -6482,18 +6612,36 @@
 
 			function updateChart() {
 
-				if ( chartButton.getAttribute( 'aria-pressed' ) !== 'true' ) return;
-				if ( routes?.map !== map || routes?.galaxy !== currentGalaxy || routes?.epoch !== expansion.value ) {
+				if ( document.body.classList.contains( 'clean' ) ) {
 
-					routes = { map, galaxy: currentGalaxy, epoch: expansion.value };
-					galaxyChart = filamentChart = null;
+					hologram.update( null );
+					return;
+
+				}
+
+				if ( routes?.map !== map || routes?.galaxy !== currentGalaxy || routes?.epoch !== expansion.value || routes?.source !== planetary?.source ) {
+
+					routes = { map, galaxy: currentGalaxy, epoch: expansion.value, source: planetary?.source };
+					starChart = galaxyChart = filamentChart = null;
 
 				}
 
 				const systemAvailable = !! planetary;
 				const scope = hologram.scope;
 				let data;
-				if ( scope === 'web' || scope !== 'galaxies' && scope !== 'system' && ( inAtlas || camera.position.length() > webScale() * 0.1 ) ) {
+				if ( scope === 'stars' || scope === 'auto' && ! planetary && ! inAtlas && camera.position.length() < 110 ) {
+
+					// Refresh the local sample as the pilot crosses the galaxy.
+					if ( ! starChart || ( ! planetary && performance.now() - starChart.scanned > 240 &&
+						( camera.position.distanceTo( starChart.eye ) > starChart.radius * 0.15 || Math.abs( seconds - starChart.time ) > 1 ) ) ) {
+
+						starChart = stellarChart();
+
+					}
+
+					data = starChart;
+
+				} else if ( scope === 'web' || scope === 'auto' && ( inAtlas || camera.position.length() > webScale() * 0.1 ) ) {
 
 					data = filamentChart ??= webChart();
 
@@ -6507,22 +6655,31 @@
 
 						const { planet, mesh } = body;
 						const radius = 0.14 + 0.84 * ( id + 1 ) / planetary.bodies.length;
-						const { x, z } = mesh.position;
-						const scale = radius / Math.hypot( x, z );
-						return { id, name: planet.name, x: x * scale, y: 0, z: z * scale, color: planet.color,
+						const { x, y, z } = mesh.position;
+						const scale = radius / mesh.position.length();
+						return { id, name: planet.name, x: x * scale, y: y * scale, z: z * scale, color: planet.color,
+							size: planet.radius, rings: planet.rings,
 							detail: planet.kind + ' · ' + precision.format( planet.orbit ) + ' AU', selected: id === planetary.selected };
 
 					} );
-					data = { mode: 'system', title: planetary.star.name, items, lines: [] };
+					data = { mode: 'system', title: planetary.star.name, items, color: planetary.star.color };
 
 				}
 
 				data.systemAvailable = systemAvailable;
-				hologram.update( data );
+				hologram.update( data, expedition.cockpit?.projection );
 
 			}
 
 			function plotCourse( scope, id ) {
+
+				if ( scope === 'stars' ) {
+
+					const target = starChart?.items.find( item => item.id === id );
+					if ( target ) visitWorld( target.address );
+					return;
+
+				}
 
 				if ( expedition.active ) {
 
@@ -6646,6 +6803,7 @@
 				}
 
 				enterSystem();
+				if ( index === undefined ) return;
 				moveToPlanet( index );
 				if ( expedition.cruising ) systemFlight.orbit = true;
 
@@ -6660,13 +6818,13 @@
 
 			};
 
-			el( 'low-orbit' ).onclick = startLowOrbit;
+			el( 'low-orbit' ).onclick = () => startLowOrbit();
 
-			function startLowOrbit() {
+			function startLowOrbit( immediate = false ) {
 
 				if ( ! planetary || planetary.selected < 0 || planetary.moon >= 0 || systemFlight ) return;
 				el( 'pilot-space' ).click();
-				expedition.lowOrbit();
+				expedition.lowOrbit( immediate );
 
 			}
 
@@ -7324,6 +7482,9 @@
 
 			function syncSky( dt, hiddenBody ) {
 
+				// The pilot's lens can change independently of viewport size.
+				focal.value = renderer.domElement.height * camera.projectionMatrix.elements[ 5 ] / 2;
+
 				backgroundLight.value = 1;
 				orbitalPass.setResolutionScale( 0.01 );
 				if ( ! planetary ) return;
@@ -7362,13 +7523,23 @@
 
 			}
 
-			function renderFlightSky( view, body ) {
+			function renderFlightSky( view, body, dt, gain ) {
 
 				if ( ! planetary ) return;
-				syncSky( 0, body );
+				syncSky( dt, body );
+				skyGain.value = gain;
 				worldView();
-				flightSky.render( renderer );
-				localView();
+				try {
+
+					if ( mode === 'auto' ) hierarchy.update( renderer, view, renderer.domElement.height, quality );
+					flightSky.render( renderer );
+
+				} finally {
+
+					skyGain.value = 1;
+					localView();
+
+				}
 
 			}
 
@@ -8212,6 +8383,14 @@
 				window.addEventListener( 'keydown', e => {
 
 					if ( document.querySelector( 'dialog[open]' ) ) return;
+					if ( e.code === 'KeyI' && ! e.ctrlKey && ! e.metaKey && ! e.altKey && ! e.repeat &&
+						! e.target.closest?.( 'input,textarea,select' ) && begin.hidden ) {
+
+						vision.click();
+						return;
+
+					}
+
 					if ( e.code === 'KeyN' && ! e.ctrlKey && ! e.metaKey && ! e.altKey && ! e.repeat &&
 						! e.target.closest?.( 'input,textarea,select' ) && chartButton.getClientRects().length ) {
 
@@ -8292,6 +8471,12 @@
 
 			}
 
+			function galaxyWeight() {
+
+				return planetary ? THREE.MathUtils.smoothstep( camera.position.distanceTo( planetary.center.value ), 0.1, 2 ) : 1;
+
+			}
+
 			function frame( dt ) {
 
 				if ( planetary?.startOrbit ) {
@@ -8363,9 +8548,12 @@
 				if ( ! journey && ! touching && ! flying && ! zooming && pick?.galaxy !== undefined ) enterSelection();
 				if ( ! frozen && ! comparing ) {
 
-					if ( ! systemFlight?.heading ) seconds += dt * design.speed;
+					// Ease out of the time-lapse as we enter a star system.
+					// Otherwise a few seconds in orbit change the entire night sky.
+					const galaxyDt = dt * galaxyWeight();
+					if ( ! systemFlight?.heading ) seconds += galaxyDt * design.speed;
 					flightTime += dt;
-					skyTime.value += dt;
+					skyTime.value += galaxyDt;
 					orbitalDays += dt / ( expedition.cruising ? 86400 : 60 );
 					dirty = true;
 
@@ -8478,6 +8666,16 @@
 
 				}
 
+				// Keep the survey projection for distant picks. Blend into the
+				// pilot's lens well outside the planetary orbits.
+				const fov = expedition.cruising && planetary ? THREE.MathUtils.lerp( expedition.fieldOfView, surveyFov, galaxyWeight() ) : surveyFov;
+				if ( camera.fov !== fov ) {
+
+					camera.fov = fov;
+					camera.updateProjectionMatrix();
+
+				}
+
 				syncSky( dt );
 				if ( planetary ) {
 
@@ -8518,6 +8716,7 @@
 
 				dustPower.value = comparing ? 1.5 : mode === 'grid' ? 0.16 : ( 1 - 0.82 * amount ) * ( shapeType.value === 1 ? 0.06 : 1 );
 				dust.visible = dustOn;
+				extinction.value = dustOn && ! comparing ? dustPower.value * dustAmount.value * epochLight.value : 0;
 				const altitude = Math.abs( camera.position.y );
 				const exposure = THREE.MathUtils.smoothstep( altitude, 1, 88 );
 				renderer.toneMappingExposure = auto || mode === 'clouds' ? 0.17 + 0.83 * exposure : 1;
@@ -9429,8 +9628,16 @@
 
 						moveToPlanet( index );
 						if ( query.has( 'land' ) ) launchShip( true );
-						else if ( query.has( 'loworbit' ) ) systemFlight.orbit = true;
-						else if ( query.has( 'lat' ) && query.has( 'lon' ) && canLand( planetary.bodies[ index ].planet ) ) {
+						else if ( query.has( 'loworbit' ) ) {
+
+							// A low-orbit link opens at its destination. Interactive
+							// transfers still fly the full approach.
+							systemFlight.duration = 0;
+							approachSystem();
+							startLowOrbit( true );
+							frame( 0 );
+
+						} else if ( query.has( 'lat' ) && query.has( 'lon' ) && canLand( planetary.bodies[ index ].planet ) ) {
 
 							const lat = Number( query.get( 'lat' ) ), lon = Number( query.get( 'lon' ) );
 							if ( Math.abs( lat ) <= 90 && Math.abs( lon ) <= 180 ) {

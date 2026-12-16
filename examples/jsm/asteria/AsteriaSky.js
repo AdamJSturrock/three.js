@@ -51,7 +51,7 @@ function weatherField( random ) {
 }
 
 const air = wgslFn( `
-fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:vec4f, weather:vec4f, apparent:f32, adaptation:f32) -> vec3f {
+fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:vec4f, weather:vec4f, apparent:f32) -> vec4f {
 	let d = normalize(ray);
 	let mu = dot(d,up);
 	let h = max(0.0, state.x);
@@ -82,28 +82,12 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	let coverage = min(1.0,apparent*apparent/(pixels*pixels));
 	let disc = (1.0-smoothstep(apparent-pixels,apparent+pixels,sunRadius))*13.0*coverage;
 	let star = gold*(disc + 0.9*exp(-sunRadius*44.0)*coverage)*(1.0-0.98*storm);
-	// Seamless cube-face coordinates for a distant fixed star field.
-	let major = max(abs(d.x),max(abs(d.y),abs(d.z)));
-	let face = select(select(d.xy,d.xz,major==abs(d.y)),d.yz,major==abs(d.x))/major;
-	let q = face*345.0+vec2f(state.w);
-	let cell = floor(q);
-	let hashes = fract(vec3f(cell.xyx)*vec3f(0.1031,0.11369,0.13787));
-	let hash = hashes+vec3f(dot(hashes,hashes.yzx+vec3f(19.19)));
-	let seeds = fract((hash.xxy+hash.yzz)*hash.zyx);
-	let delta = fract(q)-0.24-seeds.xy*0.52;
-	let energy = smoothstep(0.982,1.0,seeds.z);
-	// Preserve energy as the camera's pixel footprint changes.
-	let variance = 1.0/110.0 + 345.0*345.0*pixels*pixels/6.0;
-	// Let the brightest stars span more than a pixel on dark horizons.
-	let spread = 1.0+2.9*smoothstep(0.996,1.0,seeds.z)*(1.0-daylight*scatter);
-	let sparkle = exp(-dot(delta,delta)/(2.0*variance*spread))*energy*energy/(110.0*variance);
-	let stars = mix(vec3f(0.63,0.76,1.0),vec3f(1.0,0.82,0.63),seeds.x)*sparkle;
-	// Daylight swamps the stars. At night only extinction along the ray
-	// and the cloud deck dim them, particularly near the horizon.
+	// RGB is scattered radiance. Alpha is the fraction of the actual
+	// stellar background lost to the atmosphere along this direction.
 	let twilight = smoothstep(-0.21,0.015,dot(up,sun));
-	let transmission = mix(exp(-0.19*optical*path),1.0-visible,twilight);
-	let starlight = stars*adaptation*transmission*(1.0-0.95*storm)*mix(6.0,2.0,twilight);
-	return sky*visible + starlight + star;
+	let transmission = mix(exp(-0.19*optical*path),1.0-visible,twilight)*(1.0-0.95*storm);
+	let fade = 1.0-smoothstep(60000.0,165000.0,h);
+	return vec4f((sky+star)*visible*fade, (1.0-transmission)*fade);
 }
 ` );
 
@@ -355,8 +339,6 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 	const up = uniform( new THREE.Vector3( 0, 1, 0 ) );
 	const sunDir = uniform( sun );
 	const apparent = uniform( sunRadius );
-	const adaptation = uniform( 1 );
-	const direction = new THREE.Vector3();
 	const tint = uniform( new THREE.Color( arid ? 0x8a6459 : kind === 'ice' ? 0x487eb3 : 0x2065b2 ) );
 	const pale = new THREE.Color( arid ? 0xf1bd8e : 0xb5d6ee );
 	const stormTint = new THREE.Color( 0x637789 );
@@ -383,20 +365,26 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 	}
 
 	let shafts, motes;
-	const background = new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, depthWrite: false, fog: false } );
-	const skyColour = air( positionGeometry, up, sunDir, tint, haze, state, weather, apparent, adaptation );
+	// Scattering adds light even on very transparent rays. The shader
+	// already applied path length, so do not multiply its RGB by alpha.
+	const background = new THREE.MeshBasicNodeMaterial( {
+		side: THREE.BackSide, depthWrite: false, fog: false, transparent: true,
+		blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
+	} );
+	const skyColour = air( positionGeometry, up, sunDir, tint, haze, state, weather, apparent );
 	if ( wet ) {
 
 		const lift = positionGeometry.normalize().dot( up ).mul( 0.56 ).add( 1 );
-		background.colorNode = mix( skyColour, waterFog.mul( lift ), water.y );
+		background.colorNode = mix( skyColour.rgb, waterFog.mul( lift ), water.y );
+		background.opacityNode = mix( skyColour.a, 1, water.y );
 
 	} else {
 
-		background.colorNode = skyColour;
+		background.colorNode = skyColour.rgb;
+		background.opacityNode = skyColour.a;
 
 	}
 
-	background.transparent = true;
 	const sky = add( new THREE.Mesh( globe, background ), - 1000 );
 	sky.name = 'Atmospheric scattering';
 	let clouds, rain;
@@ -462,15 +450,7 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 		state.value.x = h;
 		weather.value.set( storm * airWeight, flash, time, cover );
 		haze.value.copy( pale ).lerp( stormTint, localStorm );
-		// Reveal the actual solar system beyond the scattering layer.
-		background.opacity = 1 - smooth( h, 60000, 165000 );
-		sky.visible = background.opacity > 0;
-		camera.getWorldDirection( direction );
-		const glare = smooth( direction.dot( sun ), 0.4, 0.97 );
-		const day = smooth( up.value.dot( sun ), - 0.08, 0.18 );
-		const planetLight = smooth( - up.value.dot( direction ), - 0.3, 0.33 );
-		const gain = 1 - 0.97 * day * Math.max( glare, planetLight );
-		adaptation.value = THREE.MathUtils.damp( adaptation.value, gain, gain < adaptation.value ? 5 : 1.5, dt );
+		sky.visible = h < 165000;
 		sky.position.copy( camera.position );
 		sky.scale.setScalar( camera.far * 0.95 );
 		if ( clouds ) {

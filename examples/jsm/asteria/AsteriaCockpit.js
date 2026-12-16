@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { createProjection } from './AsteriaHologram.js';
 
 // A rigid flight deck with a separate eye transform for looking around.
 // Bake the cabin lights into the bevels so the instruments remain readable
@@ -29,7 +30,7 @@ export function createCockpit( camera ) {
 	cabin.add( frame, display );
 
 	const build = instrumentDeck( frame, display );
-	let aspect = 0, refresh = 0;
+	let aspect = 0, refresh = 0, projection;
 
 	const attitude = new THREE.Quaternion(), delta = new THREE.Quaternion();
 	const previous = new THREE.Quaternion(), look = new THREE.Euler( 0, 0, 0, 'YXZ' );
@@ -202,6 +203,7 @@ export function createCockpit( camera ) {
 
 	function dispose() {
 
+		projection?.dispose();
 		eye.removeFromParent();
 		frame.geometry.dispose();
 		trim.dispose();
@@ -211,7 +213,11 @@ export function createCockpit( camera ) {
 
 	}
 
-	return { update, dispose };
+	return { update, dispose, get projection() {
+
+		return projection ??= createProjection( cabin, camera );
+
+	} };
 
 }
 

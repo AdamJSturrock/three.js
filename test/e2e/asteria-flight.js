@@ -81,6 +81,126 @@ try {
 	} );
 	assert( stellarRange < path.range / 10, 'The central star should be approachable from the cockpit' );
 	await page.setViewport( { width: 1080, height: 680 } );
+	// Leave the clock running. Pausing time masks galaxy drift in low orbit.
+	await page.goto( url + '?benchmark&here&system&planet=2&loworbit' );
+	await page.waitForFunction( () => !! window.galaxy );
+	const low = await page.evaluate( async () => {
+
+		const g = window.galaxy;
+		const earth = g.system.bodies[ 2 ];
+		const origin = g.system.origin.clone();
+		const altitude = () => 6371 * ( g.orbitalCamera.position.distanceTo( earth.mesh.position ) / earth.size - 1 );
+		const initial = altitude();
+		for ( let i = 0; i < 20; i ++ ) {
+
+			g.frame( 0.05 );
+			if ( i % 4 === 3 ) await g.renderer.backend.device.queue.onSubmittedWorkDone();
+
+		}
+
+		return { initial, final: altitude(), drift: origin.distanceTo( g.system.origin ) };
+
+	} );
+	assert( Math.abs( low.initial - 450 ) < 0.01 && Math.abs( low.final - 450 ) < 0.01, 'Open directly in a stable 450 km orbit' );
+	assert( low.drift < 1e-9, 'The galaxy time-lapse must stop in the local system' );
+	await page.keyboard.down( 'w' );
+	const entry = await page.evaluate( async () => {
+
+		const g = window.galaxy;
+		const camera = g.orbitalCamera;
+		const bearing = camera.quaternion.clone();
+		const fov = camera.fov;
+		let swing = 0;
+		for ( let i = 0; i < 36; i ++ ) {
+
+			g.frame( 1 / 60 );
+			swing = Math.max( swing, camera.quaternion.angleTo( bearing ) );
+			if ( i % 4 === 3 ) await g.renderer.backend.device.queue.onSubmittedWorkDone();
+
+		}
+
+		return { swing, zoom: camera.fov - fov, mode: document.querySelector( '#flight-hud' ).dataset.mode };
+
+	} );
+	await page.keyboard.up( 'w' );
+	assert.equal( entry.mode, 'flight' );
+	assert( entry.swing < 0.01 && entry.zoom === 0, 'Forward thrust must preserve the pilot’s bearing and lens on entry' );
+
+	// Chart controls should stay usable even when the pilot starts in orbit.
+	await page.goto( url + '?benchmark&here&system&planet=2&loworbit' );
+	await page.waitForFunction( () => !! window.galaxy );
+	await page.waitForSelector( '#flight-projection.compact select', { visible: true } );
+	await page.keyboard.press( 'v' );
+	await page.keyboard.press( 'i' );
+	assert.equal( await page.$eval( '#flight-vision', el => el.getAttribute( 'aria-pressed' ) ), 'true' );
+	await page.click( '#flight-vision' );
+	assert.equal( await page.$eval( '#gs-infrared', el => el.checked ), false );
+	await page.select( '#flight-projection select', 'stars' );
+	await page.evaluate( () => window.galaxy.frame( 0.05 ) );
+	await page.keyboard.press( 'n' );
+	await page.waitForSelector( '#flight-projection .plot', { visible: true } );
+	const chosenStar = await page.$eval( '#flight-projection .target b', el => el.textContent );
+	assert( chosenStar && chosenStar !== 'Sol' && chosenStar !== 'Earth' );
+	await page.click( '#flight-projection .plot' );
+	const reachedStar = await page.evaluate( async () => {
+
+		const g = window.galaxy;
+		for ( let i = 0; i < 84; i ++ ) {
+
+			g.frame( 0.25 );
+			if ( i % 4 === 3 ) await g.renderer.backend.device.queue.onSubmittedWorkDone();
+
+		}
+
+		return g.system?.star.name;
+
+	} );
+	assert.equal( reachedStar, chosenStar );
+	await page.waitForSelector( '#flight-projection.compact', { visible: true } );
+
+	// A clear night on Earth. Turning beneath the clouds must drive the
+	// orbital sky too, including the first frame below the old 60 km cutoff.
+	await page.goto( url + '?benchmark&here&system&planet=2&lat=12&lon=175' );
+	await page.waitForFunction( () => !! window.galaxy );
+	const sky = await page.evaluate( async () => {
+
+		const g = window.galaxy;
+		async function step( n, dt ) {
+
+			for ( let i = 0; i < n; i ++ ) {
+
+				g.frame( dt );
+				if ( i % 4 === 3 ) await g.renderer.backend.device.queue.onSubmittedWorkDone();
+
+			}
+
+		}
+
+		await step( 88, 0.25 );
+		const eye = g.orbitalCamera;
+		document.getElementById( 'flight-camera' ).click();
+		await step( 15, 0.1 );
+		const start = eye.quaternion.clone();
+		const key = ( type, code ) => document.body.dispatchEvent( new KeyboardEvent( type, { code, bubbles: true, cancelable: true } ) );
+		key( 'keydown', 'ArrowUp' );
+		await step( 17, 0.05 );
+		key( 'keyup', 'ArrowUp' );
+		await step( 4, 0.04 );
+		const up = eye.quaternion.clone();
+		const fov = eye.fov;
+		const earth = g.system.bodies[ 2 ];
+		const height = () => 6371 * ( eye.position.distanceTo( earth.mesh.position ) / earth.size - 1 );
+		const ground = height();
+		key( 'keydown', 'Space' );
+		await step( 64, 0.1 );
+		key( 'keyup', 'Space' );
+		await step( 12, 0.1 );
+		return { ground, high: height(), pitch: start.angleTo( up ), drift: up.angleTo( eye.quaternion ), zoom: eye.fov - fov };
+
+	} );
+	assert( sky.ground < 10 && sky.high > 165, 'Climb from the surface to above the atmosphere' );
+	assert( sky.pitch > 0.1 && sky.drift < 0.001 && sky.zoom === 0, 'The same orbital sky must follow the pilot below and above the atmosphere' );
+
 	await page.goto( url + '?benchmark&intro' );
 	await page.waitForFunction( () => !! window.galaxy, { timeout: 30000 } );
 	const steps = await page.evaluate( async () => {
