@@ -8,16 +8,34 @@
 		<meta property="og:type" content="website">
 		<meta property="og:url" content="https://threejs.org/examples/webgpu_textures_virtual.html">
 		<meta property="og:image" content="https://threejs.org/examples/screenshots/webgpu_textures_virtual.jpg">
-		<link type="text/css" rel="stylesheet" href="example.css">
+		<style>
+			body{margin:0;overflow:hidden;background:#12161b;color:white;font:14px system-ui}
+			canvas{display:block;cursor:grab} canvas:active{cursor:grabbing}
+			#info{position:fixed;inset:0;pointer-events:none;z-index:1}
+			header{display:flex;justify-content:space-between;gap:8px;padding:16px}
+			section,footer{background:#0d1424ec;border:1px solid #ffffff38;border-radius:12px;padding:12px 16px}
+			h1{font-size:16px;font-weight:600;margin:0 0 4px}small{font-size:12px;color:#ced6df}
+			footer{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);max-width:85vw;width:480px;pointer-events:auto}
+			#line{position:absolute;left:50%;width:2px;top:0;bottom:0;background:white;box-shadow:0 0 4px #223;z-index:-1}
+			label{display:flex;align-items:center;gap:12px;font-size:13px}input{min-width:45px;flex:1;accent-color:#93e5d4}
+			button{color:white;padding:5px 10px;background:#25344a;border:0;border-radius:6px;cursor:pointer}
+			#stats{display:block;margin:6px 0;text-align:center;font-variant-numeric:tabular-nums}
+			footer small{display:block;text-align:center}
+		</style>
 	</head>
 	<body>
 
 		<div id="info">
-			<a href="https://threejs.org/" target="_blank" rel="noopener" class="logo-link"></a>
-			<div class="title-wrapper">
-				<a href="https://threejs.org/" target="_blank" rel="noopener">three.js</a><span>Virtual Texture</span>
-			</div>
-			<small>Drag to pan. Scroll to zoom. <span id="stats"></span></small>
+			<div id="line"></div>
+			<header>
+				<section><h1>Fixed texture</h1><small>928² · 3.29 MiB</small></section>
+				<section><h1>Virtual texture</h1><small>32,768² · 3.28 MiB cache</small></section>
+			</header>
+			<footer>
+				<label>Split view <input id="divider" type="range" min="0" max="100" value="50"><button id="home">Reset</button></label>
+				<span id="stats"></span>
+				<small>Drag to pan · Scroll to zoom · Both views use the same image</small>
+			</footer>
 		</div>
 
 		<script type="importmap">
@@ -34,7 +52,7 @@
 		<script type="module">
 
 			import * as THREE from 'three/webgpu';
-			import { uniform, uv } from 'three/tsl';
+			import { uniform, uv, texture, select } from 'three/tsl';
 			import { VirtualTexture } from 'three/addons/textures/VirtualTexture.js';
 
 			// A 32768 × 32768 image. Generate only requested tiles instead of
@@ -42,13 +60,31 @@
 			// can return a promise for the same bordered RGBA8 data.
 			const pageSize = 128;
 			const capacity = 49;
-			const cache = new VirtualTexture( pageSize, 8, capacity, makePage( 0, 0, 0 ), makePage );
-			const center = uniform( new THREE.Vector2( .455, .536 ) );
+			const cache = new VirtualTexture( pageSize, 8, capacity, makePage( 0, 0, 0 ), ( l, x, y ) => makePage( l, x, y ) );
+			const center = uniform( new THREE.Vector2( .450, .537 ) );
 			const span = uniform( new THREE.Vector2() );
 			const min = new THREE.Vector2();
 			const max = new THREE.Vector2();
 			const stats = document.getElementById( 'stats' );
-			let zoom = 32, loaded = 0;
+			let zoom = 64, loaded = 0;
+			const split = uniform( 0.5 );
+			const range = document.getElementById( 'divider' );
+			range.oninput = () => {
+
+				split.value = range.valueAsNumber / 100;
+				document.getElementById( 'line' ).style.left = range.value + '%';
+
+			};
+
+			document.getElementById( 'home' ).onclick = () => {
+
+				center.value.set( .450, .537 );
+				zoom = 64;
+				range.value = 50;
+				range.oninput();
+				updateView();
+
+			};
 
 			const renderer = new THREE.WebGPURenderer();
 			const canvas = renderer.domElement;
@@ -56,7 +92,13 @@
 			document.body.appendChild( canvas );
 
 			const material = new THREE.MeshBasicNodeMaterial();
-			material.colorNode = cache.sample( uv().sub( .5 ).mul( span ).add( center ) );
+			// The nearest square RGBA8 image to the page array + page table budget.
+			const side = 928;
+			const fixed = new THREE.DataTexture( makePage( 0, 0, 0, side, 0 ), side, side );
+			fixed.minFilter = fixed.magFilter = THREE.LinearFilter;
+			fixed.needsUpdate = true;
+			const coords = uv().sub( .5 ).mul( span ).add( center );
+			material.colorNode = select( uv().x.lessThan( split ), texture( fixed, coords ), cache.sample( coords ) );
 			const quad = new THREE.QuadMesh( material );
 
 			function updateView() {
@@ -103,7 +145,7 @@
 
 			function updateStats() {
 
-				stats.textContent = 'Level ' + cache.level + ' · ' + loaded + ' pages streamed · ' + capacity + ' slots';
+				stats.textContent = zoom.toFixed( 0 ) + '× zoom · Level ' + cache.level + ' / 8 · ' + loaded + ' pages loaded · ' + capacity + ' slots';
 
 			}
 
@@ -130,19 +172,19 @@
 
 			// Sample a continuous Mandelbrot palette in global texel coordinates,
 			// including one neighbouring texel beyond each edge for bilinear filtering.
-			function makePage( level, x, y ) {
+			function makePage( level, x, y, size = pageSize, border = 1 ) {
 
-				const imageSize = pageSize * 2 ** level;
-				const data = new Uint8Array( ( pageSize + 2 ) ** 2 * 4 );
+				const imageSize = size * 2 ** level;
+				const data = new Uint8Array( ( size + 2 * border ) ** 2 * 4 );
 				let i = 0;
 
-				for ( let row = - 1; row <= pageSize; row ++ ) {
+				for ( let row = - border; row < size + border; row ++ ) {
 
-					const cy = 3.2 * ( y * pageSize + row + .5 ) / imageSize - 1.6;
+					const cy = 3.2 * ( y * size + row + .5 ) / imageSize - 1.6;
 
-					for ( let col = - 1; col <= pageSize; col ++ ) {
+					for ( let col = - border; col < size + border; col ++ ) {
 
-						const cx = 3.2 * ( x * pageSize + col + .5 ) / imageSize - 2.2;
+						const cx = 3.2 * ( x * size + col + .5 ) / imageSize - 2.2;
 						let u = 0, v = 0, n = 0;
 
 						while ( u * u + v * v < 64 && n < 128 ) {

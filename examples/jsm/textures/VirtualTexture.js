@@ -19,7 +19,8 @@ class VirtualTexture {
 	 * @param {number} maxLevel - Finest level, from 1 to 8.
 	 * @param {number} capacity - Physical page count, including the root, from 2 to 256.
 	 * @param {Uint8Array} root - Bordered RGBA8 data covering the whole image.
-	 * @param {Function} loadPage - Returns bordered RGBA8 data or a promise for it, given level, x and y.
+	 * @param {Function} loadPage - Returns bordered RGBA8 data or a promise for it, given level, x, y and an AbortSignal.
+	 * Honour the signal to stop obsolete requests when the view changes or the cache is disposed.
 	 */
 	constructor( pageSize, maxLevel, capacity, root, loadPage ) {
 
@@ -56,7 +57,8 @@ class VirtualTexture {
 		this._bytes = bytes;
 		this._resident = new Map();
 		this._wanted = new Map();
-		this._pending = false;
+		this._pending = null;
+		this._pendingId = - 1;
 		this._disposed = false;
 		this._left = this._right = this._bottom = this._top = - 1;
 
@@ -117,7 +119,13 @@ class VirtualTexture {
 		this._right = right;
 		this._bottom = bottom;
 		this._top = top;
-		this._wanted.clear();
+
+		// Preserve retry order for pages that remain visible during a pan.
+		for ( const [ id, page ] of this._wanted ) {
+
+			if ( page.level !== level || page.x < left || page.x >= right || page.y < bottom || page.y >= top ) this._wanted.delete( id );
+
+		}
 
 		if ( level > 0 ) {
 
@@ -134,7 +142,7 @@ class VirtualTexture {
 						this._resident.delete( id );
 						this._resident.set( id, page );
 
-					} else {
+					} else if ( ! this._wanted.has( id ) ) {
 
 						this._wanted.set( id, { level, x, y, layer: - 1 } );
 
@@ -145,6 +153,8 @@ class VirtualTexture {
 			}
 
 		}
+
+		if ( this._pending && ! this._wanted.has( this._pendingId ) ) this._pending.abort();
 
 		if ( this.level !== level ) {
 
@@ -169,7 +179,8 @@ class VirtualTexture {
 
 	/**
 	 * Starts at most one request. Call each frame. A failed request rejects
-	 * without evicting anything. A later call may retry it.
+	 * without evicting anything and is retried after other visible pages.
+	 * A cancelled request resolves to false once the loader settles.
 	 *
 	 * @return {Promise<boolean>} Whether a new page became resident.
 	 */
@@ -178,13 +189,15 @@ class VirtualTexture {
 		if ( ! this.needsUpdate ) return false;
 
 		const [ id, page ] = this._wanted.entries().next().value;
-		this._pending = true;
+		this._pendingId = id;
+		this._pending = new AbortController();
+		const { signal } = this._pending;
 
 		try {
 
-			const data = await this._loadPage( page.level, page.x, page.y );
+			const data = await this._loadPage( page.level, page.x, page.y, signal );
 
-			if ( this._disposed || ! this._wanted.has( id ) ) return false;
+			if ( signal.aborted ) return false;
 
 			validatePage( data, this._bytes );
 
@@ -209,9 +222,19 @@ class VirtualTexture {
 
 			return true;
 
+		} catch ( error ) {
+
+			if ( signal.aborted ) return false;
+
+			// A failed page must not starve every other request for this view.
+			this._wanted.delete( id );
+			this._wanted.set( id, page );
+			throw error;
+
 		} finally {
 
-			this._pending = false;
+			this._pending = null;
+			this._pendingId = - 1;
 
 		}
 
@@ -263,6 +286,7 @@ class VirtualTexture {
 	dispose() {
 
 		this._disposed = true;
+		this._pending?.abort();
 		this._resident.clear();
 		this._wanted.clear();
 		this.pages.dispose();
