@@ -117,6 +117,8 @@
 				body.wide .gs-panel { max-height:calc(100vh - 220px); max-height:calc(100dvh - 220px) }
 			}
 			.gs-panel label { display:flex; justify-content:space-between; align-items:center }
+			.gs-panel label[for=gs-detailedDust] { cursor:pointer; margin-bottom:10px }
+			#gs-detailedDust { width:16px; height:16px; margin:2px 0; accent-color:#b8f5e8; cursor:pointer }
 			.gs-panel output { font-variant-numeric:tabular-nums; color:#b8f5e8 }
 			.gs-panel input[type=range] { display:block; width:100%; margin:0 0 6px; height:26px; cursor:pointer; accent-color:#b8f5e8 }
 			.gs-row { display:flex; gap:6px }
@@ -310,6 +312,19 @@
 				#cosmos small { font-size:9px; letter-spacing:.03em }
 				#cosmos strong { font-size:16px }
 			}
+			#sound-toggle { position:fixed; z-index:13; top:74px; right:max(3vw,env(safe-area-inset-right)); padding:0; width:42px; height:42px; border:1px solid #a7ceef40; border-radius:50%; background:#0b1121de; color:#c6eee9; backdrop-filter:blur(14px); touch-action:manipulation }
+			#sound-toggle svg { display:block; margin:auto; pointer-events:none }
+			#sound-toggle[aria-pressed=true] .quiet,#sound-toggle[aria-pressed=false] .waves,body.clean #sound-toggle,body:has(dialog[open]) #sound-toggle { display:none }
+			#sound-toggle:focus-visible { outline:2px solid #b8f5e8; outline-offset:3px }
+			#sound-toggle:hover { background:#162d3e; border-color:#a6f8ed }
+			@media(max-width:720px) {
+				#sound-toggle { top:50px; right:max(10px,env(safe-area-inset-right)); width:40px; height:40px }
+				body > header :is(dl,#census,#cosmos) { max-width:calc(100% - 44px) }
+			}
+			@media(max-height:650px) {
+				#sound-toggle { top:44px; width:36px; height:36px }
+			}
+			body.intro #sound-toggle,body:has(#begin:not([hidden])) #sound-toggle { top:max(14px,env(safe-area-inset-top)) }
 		</style>
 	</head>
 	<body>
@@ -334,6 +349,13 @@
 				</tbody>
 			</table>
 		</header>
+		<button id="sound-toggle" type="button" aria-label="Enable sound" aria-keyshortcuts="M" aria-pressed="false" hidden>
+			<svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+				<path d="M3 9h4l5-4v14l-5-4H3z"/>
+				<path class="waves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
+				<path class="quiet" d="M16 9.5l5 5m0-5-5 5"/>
+			</svg>
+		</button>
 		<button id="hud-toggle" type="button" aria-keyshortcuts="H" aria-label="Hide HUD" title="Hide HUD (H)" hidden>
 			<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 				<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
@@ -364,7 +386,7 @@
 				<div class="epoch-axis" aria-hidden="true"><span>Big Bang</span><span>Today</span><span>Future · 30B years</span></div>
 				<div class="epoch-meta">
 					<span id="epoch-info">1.0× expansion · 100% of today’s stars</span>
-					<label><input id="lightcone" type="checkbox">Observed light with redshift</label>
+					<label><input id="lightcone" type="checkbox" checked>Light travel time and redshift</label>
 				</div>
 			</section>
 			<section id="system-panel" hidden aria-label="Planetary orbits">
@@ -485,6 +507,7 @@
 				<input id="gs-clumps" type="range" min="0" max="1" step="0.01">
 				<label for="gs-dustAmount">Dust brightness<output for="gs-dustAmount" id="gs-dustAmount-value"></output></label>
 				<input id="gs-dustAmount" type="range" min="0" max="1.6" step="0.01">
+				<label for="gs-detailedDust">Detailed dust<input type="checkbox" id="gs-detailedDust"></label>
 				<div id="gs-structure">
 					<label for="gs-arms"><span id="gs-arm-label">Spiral arms</span><output for="gs-arms" id="gs-arms-value"></output></label>
 					<input type="range" id="gs-arms" min="1" max="8" step="1" value="4">
@@ -559,7 +582,7 @@
 			import * as THREE from 'three/webgpu';
 			import {
 				atan, wgslFn, If, Loop, atomicLoad, atomicMin, atomicStore, attributeArray, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
-				instancedArray, mix, normalView as normalCamera, normalWorld, positionViewDirection, pass, positionGeometry, positionLocal, positionWorld, screenUV, sin, smoothstep,
+				instancedArray, mix, normalView as normalCamera, positionViewDirection, pass, positionGeometry, positionLocal, positionWorld, screenUV, sin, smoothstep,
 				texture, texture3D, textureStore, ivec3, storage, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4
 			} from 'three/tsl';
 			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -799,7 +822,209 @@
 
 			}
 
+			// Fetch the short cue first. Playback never blocks generation or navigation.
+			function createSoundtrack( launch ) {
+
+				const button = el( 'sound-toggle' );
+				const Audio = window.AudioContext || window.webkitAudioContext;
+				const key = 'asteria.muted.v1';
+				const cueURL = './sounds/asteria/ignition.mp3';
+				const musicURL = './sounds/asteria/orbit-loop.mp3';
+				const available = Audio && ! ( location.protocol === 'file:' && musicURL.startsWith( '.' ) );
+				let muted = false, started = ! launch, opening = null;
+				let context, master, bed, music, cue, track, effect, pending, cueGain;
+				try {
+
+					muted = localStorage.getItem( key ) === '1';
+
+				} catch { /* Storage is optional. */ }
+
+				function icon() {
+
+					const enabled = ! muted && ( ! started || !! context );
+					const label = enabled ? 'Mute sound' : 'Enable sound';
+					button.setAttribute( 'aria-pressed', enabled );
+					button.setAttribute( 'aria-label', label );
+					button.title = label + ' (M)';
+
+				}
+
+				function request( url ) {
+
+					return fetch( url ).then( response => response.ok ? response.arrayBuffer() : null ).catch( () => null );
+
+				}
+
+				function preload() {
+
+					pending ??= [ request( cueURL ), request( musicURL ) ];
+
+				}
+
+				function play() {
+
+					if ( ! context || context.state !== 'running' || document.hidden || muted ) return;
+					const now = context.currentTime;
+					if ( music && ! track ) {
+
+						track = context.createBufferSource();
+						track.buffer = music;
+						track.loop = true;
+						track.loopEnd = Math.min( 68, music.duration );
+						track.connect( bed );
+						track.start();
+
+					}
+
+					// A slow connection or late first gesture must never replay the impact.
+					if ( opening && cue && ! effect && opening.elapsed < cue.duration ) {
+
+						effect = context.createBufferSource();
+						effect.buffer = cue;
+						cueGain = context.createGain();
+						cueGain.connect( master );
+						effect.connect( cueGain );
+						const output = cueGain;
+						effect.onended = () => output.disconnect();
+						effect.start( now, opening.elapsed );
+						if ( opening.elapsed < 5 ) {
+
+							bed.gain.cancelScheduledValues( now );
+							bed.gain.setValueAtTime( 0.5, now );
+							bed.gain.setValueAtTime( 0.5, now + Math.max( 0, 1.8 - opening.elapsed ) );
+							bed.gain.linearRampToValueAtTime( 1, now + 5 - opening.elapsed );
+
+						}
+
+					}
+
+				}
+
+				function unlock() {
+
+					if ( ! started || muted || ! available || document.hidden ) return;
+					try {
+
+						if ( ! context ) {
+
+							context = new Audio();
+							master = context.createGain();
+							bed = context.createGain();
+							bed.connect( master );
+							master.connect( context.destination );
+							master.gain.setValueAtTime( 0, context.currentTime );
+							master.gain.linearRampToValueAtTime( 1, context.currentTime + 0.16 );
+							preload();
+							for ( const [ i, fetchBytes ] of pending.entries() ) {
+
+								fetchBytes.then( data => data && context.decodeAudioData( data ) ).then( buffer => {
+
+									if ( i === 0 ) cue = buffer;
+									else music = buffer;
+									play();
+
+								} ).catch( () => {} );
+
+							}
+
+							pending = null;
+							icon();
+
+						}
+
+						if ( context.state !== 'running' ) context.resume().then( play ).catch( () => {} );
+						else play();
+
+					} catch { /* Graphics remain available without a working audio device. */ }
+
+				}
+
+				function toggle() {
+
+					muted = started && ! context ? false : ! muted;
+					try {
+
+						localStorage.setItem( key, muted ? '1' : '0' );
+
+					} catch { /* Keep the session setting. */ }
+
+					if ( master ) {
+
+						master.gain.cancelScheduledValues( context.currentTime );
+						master.gain.setTargetAtTime( muted ? 0 : 1, context.currentTime, 0.012 );
+
+					}
+
+					if ( ! muted ) unlock();
+					icon();
+
+				}
+
+				function gesture( event ) {
+
+					if ( ! button.contains( event.target ) && context?.state !== 'running' ) unlock();
+
+				}
+
+				if ( available ) {
+
+					button.hidden = false;
+					button.onclick = toggle;
+					icon();
+					if ( ! muted && ( launch || query.has( 'intro' ) ) ) preload();
+					window.addEventListener( 'pointerdown', gesture, true );
+					window.addEventListener( 'pointerup', gesture, true );
+					window.addEventListener( 'keydown', event => {
+
+						if ( event.isComposing || event.metaKey || event.altKey || event.ctrlKey || event.target.isContentEditable ||
+							event.target.closest?.( 'input, textarea, select, [role="textbox"]' ) ) return;
+						if ( event.key.toLowerCase() !== 'm' ) return gesture( event );
+						if ( ! event.repeat ) toggle();
+
+					}, true );
+					document.addEventListener( 'visibilitychange', () => {
+
+						if ( ! context ) return;
+						if ( document.hidden ) context.suspend().catch( () => {} );
+						else unlock();
+
+					} );
+
+				}
+
+				return {
+					generate() {
+
+						started = true;
+						unlock();
+
+					},
+					start( state ) {
+
+						opening = state;
+						play();
+
+					},
+					finish() {
+
+						opening = null;
+						if ( effect ) {
+
+							cueGain.gain.setTargetAtTime( 0, context.currentTime, 0.005 );
+							effect.stop( context.currentTime + 0.035 );
+							effect = null;
+							bed.gain.cancelScheduledValues( context.currentTime );
+							bed.gain.setTargetAtTime( 1, context.currentTime, 0.06 );
+
+						}
+
+					}
+				};
+
+			}
+
 			const launch = Array.from( query.keys() ).every( k => k === 'seed' || universeKeys.includes( k ) || ( k === 'view' && query.get( 'view' ) === 'auto' ) );
+			const soundtrack = createSoundtrack( launch );
 			if ( launch ) {
 
 				const input = el( 'initial-seed' );
@@ -826,6 +1051,7 @@
 					begin.onsubmit = event => {
 
 						event.preventDefault();
+						soundtrack.generate();
 						begin.querySelector( 'fieldset' ).disabled = true;
 						begin.classList.add( 'igniting' );
 						saveUniverseOptions();
@@ -2332,6 +2558,122 @@
 			gas.colorNode = mergedGas;
 			scene.add( dust );
 
+			// The five slices share the existing filtered light volume. Scatter
+			// light into the frame and absorb background starlight in one pass.
+			function createDetailedDust() {
+
+				const material = new THREE.MeshBasicNodeMaterial( {
+					transparent: true, side: THREE.DoubleSide, depthWrite: false,
+					blending: THREE.CustomBlending,
+					blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+					blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor
+				} );
+				material.forceSinglePass = true;
+				material.positionNode = gas.positionNode;
+
+				// Unwind the same logarithmic arms used by the stellar orbits.
+				// Keeping noise in Cartesian coordinates avoids a polar seam.
+				const xy = vec2( rest.x, rest.z.mul( handedness ) );
+				const r = xy.length();
+				const winding = r.div( 14 ).add( 1 ).log().mul( 3.7 ).mul( twist ).add( galaxyPhase );
+				const axis = vec2( cos( winding ), sin( winding ) );
+				const plane = vec2( xy.dot( axis ), xy.y.mul( axis.x ).sub( xy.x.mul( axis.y ) ) );
+				const p = varying( plane );
+				const radius = varying( r );
+				const altitude = varying( rest.y );
+				const layer = varying( level.abs().mul( - 0.26 ).add( 1 ) );
+				const disc = smoothstep( 4, 17, radius ).mul( smoothstep( 83, 108, radius ).oneMinus() );
+				const arms = shapeType.equal( 0 ).select( disc, float( 0 ) );
+
+				// Two independent displacements fold the turbulence into long
+				// streamers. Offset adjacent layers slowly so clouds retain depth.
+				const field = varying( plane.mul( 0.007 ).add( rest.y.mul( vec2( 0.008, - 0.013 ) ) ) );
+				const swell = texture( noiseMap, field ).r;
+				const curl = texture( noiseMap, field.yx.mul( - 1.53 ).add( 0.39 ) ).r;
+				const flow = field.add( vec2( curl, swell ).sub( 0.5 ).mul( 0.051 ) );
+				const knots = texture( noiseMap, flow.mul( 3.23 ) ).r;
+				const strands = texture( noiseMap, flow.mul( 9.7 ).add( knots.mul( 0.085 ) ) ).r;
+				const grain = texture( noiseMap, flow.mul( 28.4 ).add( strands.mul( 0.064 ) ) ).r;
+				const vapour = swell.mul( 0.42 ).add( knots.mul( 0.31 ) ).add( strands.mul( 0.18 ) ).add( grain.mul( 0.09 ) );
+				const billows = smoothstep( 0.31, 0.72, vapour );
+				const ridge = knots.mul( 0.63 ).add( strands.mul( 0.37 ) ).sub( 0.49 ).abs();
+				const threads = smoothstep( 0.008, 0.081, ridge ).oneMinus();
+
+				// Dense lanes hug the inner edges of spiral arms, cooling into
+				// blue reflection nebulae at the more tenuous outer edges.
+				const drift = curl.sub( 0.5 ).mul( 0.26 ).add( strands.sub( 0.5 ).mul( 0.12 ) );
+				const phase = atan( p.y, p.x.add( 0.0001 ) ).sub( drift.add( 0.20 ).mul( spread ) ).mul( armCount );
+				const band = sin( phase.mul( 0.5 ) ).abs();
+				const lane = smoothstep( 0.018, 0.48, band ).oneMinus().mul( arms );
+				const depth = altitude.abs().mul( - 0.21 ).add( 1 ).max( 0 );
+				const clouds = billows.mul( 0.82 ).add( threads.mul( 0.58 ) ).mul( depth );
+				const soot = lane.add( disc.mul( 0.09 ) ).mul( clouds );
+				const warmth = smoothstep( 0.31, 0.78, vapour.add( lane.mul( 0.17 ) ) );
+				const albedo = mix( vec3( 0.74, 0.93, 1.20 ), vec3( 1.39, 0.94, 0.67 ), warmth );
+				const lace = threads.mul( 1.12 ).add( billows.mul( 1.82 ) ).add( 0.14 );
+				const scatter = lace.mul( soot.mul( 0.9 ).min( 0.94 ).oneMinus() );
+
+				material.colorNode = mergedGas.mul( albedo ).mul( scatter );
+				material.opacityNode = soot.mul( 0.84 ).mul( layer ).mul( homeFade ).mul( epochLight )
+					.mul( dustPower.sqrt() ).mul( dustAmount ).min( 0.55 );
+				return material;
+
+			}
+
+			// Keep the default shader and its texture fetch count unchanged.
+			const dustDetail = el( 'gs-detailedDust' );
+			const dustKey = 'asteria.detailedDust.v1';
+			let detailedGas;
+
+			try {
+
+				dustDetail.checked = ( query.get( 'detailedDust' ) ?? localStorage.getItem( dustKey ) ) === '1';
+
+			} catch { /* Storage is optional. */ }
+
+			function selectDust( diagnostic ) {
+
+				const detailed = dustDetail.checked && ! diagnostic;
+				if ( detailed ) detailedGas ??= createDetailedDust();
+				dust.material = detailed ? detailedGas : gas;
+				dust.renderOrder = detailed ? 0.5 : 0;
+
+			}
+
+			function saveDustDetail() {
+
+				selectDust( comparing );
+				const value = dustDetail.checked ? '1' : '0';
+				if ( dustDetail.checked ) query.set( 'detailedDust', value );
+				else query.delete( 'detailedDust' );
+				el( 'gs-link' ).hidden = true;
+				el( 'gs-status' ).textContent = '';
+
+				try {
+
+					localStorage.setItem( dustKey, value );
+
+				} catch { /* Storage is optional. */ }
+
+				try {
+
+					const url = new URL( location.href );
+					url.search = query.toString();
+					history.replaceState( history.state, '', url );
+
+				} catch { /* Copy link still works. */ }
+
+			}
+
+			selectDust( false );
+			dustDetail.addEventListener( 'change', saveDustDetail );
+			el( 'gs-reset' ).addEventListener( 'click', () => {
+
+				dustDetail.checked = false;
+				saveDustDetail();
+
+			} );
+
 			// Three warped annuli share a noise field with the outer disc. Their
 			// logarithmic spiral coordinates stay continuous across the polar seam.
 			const nuclearVeil = uniform( 0 );
@@ -2886,6 +3228,34 @@
 			const lightConeMap = new THREE.DataTexture( lookbackTexels, 256, 1 );
 			lightConeMap.minFilter = lightConeMap.magFilter = THREE.LinearFilter;
 			let epoch = 13.8, playingTime = 0, epochScale = 1;
+
+			// The observer is the selected galaxy. The map camera can move outside
+			// the observable volume, so its zoom is not a cosmological distance.
+			// Sample texel centres in comoving thousands of light-years, before
+			// applying the timeline's expansion or the camera's display scale.
+			function lightFrom( distance ) {
+
+				const u = distance.div( universeRadius ).min( 1 ).mul( 255 / 256 ).add( 0.5 / 256 );
+				return texture( lightConeMap, vec2( u, 0.5 ) ).level( 0 );
+
+			}
+
+			// Wavelengths stretch by 1 + z. This RGB illustration moves some blue
+			// into green and green into red. It is not a spectral reconstruction.
+			function redshiftColour( colour, transfer ) {
+
+				const shift = transfer.a;
+				return vec3(
+					colour.r.add( colour.g.mul( shift ).mul( 1.45 ) ).add( colour.b.mul( shift.pow2() ).mul( 0.72 ) ),
+					colour.g.add( colour.b.mul( shift ).mul( 0.42 ) ),
+					colour.b
+				).mul( transfer.rgb );
+
+			}
+
+			// Local layers already scale with epochLight. Apply only the relative
+			// dimming from earlier emission there, avoiding a second age fade.
+			const localExposure = uniform( 1 );
 			let modelStars = 0n;
 
 			function stellarAge( age ) {
@@ -2913,7 +3283,7 @@
 				const early = 1 - THREE.MathUtils.smoothstep( age, 2, 13.8 );
 				const late = THREE.MathUtils.smoothstep( age, 13.8, 30 );
 				epochTint.value.set( 1 - 0.39 * early, 1 - 0.13 * ( early + late ), 1 - 0.42 * late );
-				el( 'epoch-info' ).textContent = epochScale.toFixed( 2 ) + '× scale · ' + Math.round( epochLight.value * 100 ) + '% of today’s stars' + ( observed ? ' · Light travel time' : '' );
+				el( 'epoch-info' ).textContent = epochScale.toFixed( 2 ) + '× scale · ' + Math.round( epochLight.value * 100 ) + '% of today’s stars' + ( observed ? ' · Distant light shifts toward red' : '' );
 
 				for ( let i = 0; i < 256; i ++ ) {
 
@@ -2928,6 +3298,7 @@
 
 				}
 
+				localExposure.value = 255 / Math.max( 1, lookbackTexels[ 0 ] );
 				lightConeMap.needsUpdate = true;
 				population.value = compact.format( epochCount( catalogueSize ) );
 				if ( modelStars ) showModelCount();
@@ -2970,6 +3341,7 @@
 
 				};
 
+				el( 'lightcone' ).checked = query.get( 'lightcone' ) !== '0';
 				el( 'lightcone' ).onchange = displayEpoch;
 				el( 'epoch-today' ).onclick = () => {
 
@@ -3102,14 +3474,16 @@
 				// surrounding filaments and compensate for projected point density.
 				const range = skyRange.div( scaleFactor ).mul( 0.25 );
 				const rim = smoothstep( 0.54, 1, data.xyz.length() ).mul( smoothstep( 260000, 790000, range ) ).oneMinus();
-				const density = float( 820000 ).div( range.max( 820000 ) ).pow2();
+				// Roll off as projected area, without a slope change at the handoff.
+				const density = float( 1 ).div( range.div( 740000 ).pow2().pow2().add( 1 ).sqrt() );
 				const fade = skyFade.mul( epochLight ).mul( farGlow ).mul( local.select( galaxyBlend, rim.mul( density ) ) );
 				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
 				const extent = radius.mul( pixel ).mul( fade.greaterThan( 0 ).select( 1, 0 ) );
 				mat.side = THREE.DoubleSide;
 				mat.positionNode = centre.add( offset.mul( extent ) );
 				const localBoost = smoothstep( 18000, 210000, view.length().div( scaleFactor ) ).oneMinus().mul( 1.7 ).add( 1 );
-				const tint = varying( light.rgb.mul( fade ).mul( localBoost ) );
+				const transfer = lightFrom( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) );
+				const tint = varying( redshiftColour( light.rgb, transfer ).mul( fade ).mul( localBoost ).mul( localExposure ) );
 				const r = uv().length();
 				const disc = r.mul( - 4.2 ).exp().mul( smoothstep( 0.68, 1, r ).oneMinus() );
 				const core = r.pow2().mul( - 135 ).exp();
@@ -3122,8 +3496,8 @@
 					.sub( varying( local.select( galaxyPhase, style.z ) ) )
 					.sub( radiusInDisc.div( 14 ).add( 1 ).log().mul( 3.7 ).mul( varying( local.select( twist, style.y ) ) ) );
 				const arms = cos( phase.mul( spiral ) ).mul( 0.5 ).add( 0.5 ).pow( float( 4 ).div( varying( local.select( spread, style.w ) ) ) );
-				const warm = varying( local.select( tints.element( uint( 0 ) ).rgb, coreTint ) ).mul( 0.65 ).add( 0.35 );
-				const cold = varying( local.select( tints.element( uint( 4 ) ).rgb, armTint ) ).mul( 0.78 ).add( 0.22 );
+				const warm = varying( redshiftColour( local.select( tints.element( uint( 0 ) ).rgb, coreTint ).mul( 0.65 ).add( 0.35 ), transfer ).mul( localExposure ) );
+				const cold = varying( redshiftColour( local.select( tints.element( uint( 4 ) ).rgb, armTint ).mul( 0.78 ).add( 0.22 ), transfer ).mul( localExposure ) );
 				const shape = spiral.greaterThan( 0 ).select(
 					cold.mul( disc ).mul( arms.mul( 2 ).add( 0.26 ) ).add( warm.mul( core ).mul( 1.8 ) ),
 					spiral.equal( 0 ).select( warm.mul( disc.add( core ) ), cold.mul( disc ).mul( arms.add( 0.6 ) ) ) );
@@ -3425,10 +3799,13 @@
 
 			function updateSurroundings( range ) {
 
-				const framing = range * Math.min( 1, camera.aspect );
-				const entry = THREE.MathUtils.smoothstep( range, 260000, 790000 );
-				const exit = THREE.MathUtils.smoothstep( framing, 8300000, 15500000 );
-				surroundingsOpacity.value = entry * ( 1 - exit ) * mapExposure.value;
+				const entry = THREE.MathUtils.smoothstep( range, 210000, 720000 );
+				// Keep a trace of the largest structures beneath the region centres.
+				const span = range / Math.max( expansion.value, 0.001 );
+				const remote = THREE.MathUtils.smoothstep( span, 550000, 2900000 );
+				const overview = THREE.MathUtils.smoothstep( span, 25000000, 138000000 );
+				const coverage = 1 / Math.sqrt( 1 + ( span / ( 4.8 * universeRadius ) ) ** 4 );
+				surroundingsOpacity.value = entry * ( 1.4 + 2.4 * remote + 4.7 * overview ) * mapExposure.value * coverage;
 				const visible = surroundingsOpacity.value > 0 && epochLight.value > 0 && ! comparing;
 				if ( surroundings ) {
 
@@ -3439,9 +3816,9 @@
 
 				if ( ! visible ) return;
 
-				// Reuse samples of the region's foam at five overlapping scales.
+				// Eight octaves span the local web to the opposite edge of the atlas.
 				// These unresolved luminous filaments carry no catalogue addresses.
-				const layers = 5, samples = 49152;
+				const layers = 8, samples = 30720;
 				const points = new Float32Array( layers * samples * 4 );
 				const p = new THREE.Vector3(), world = new THREE.Vector3();
 				const rotation = new THREE.Matrix4();
@@ -3462,16 +3839,20 @@
 						p.x += 0.23 * p.z * p.y;
 						p.z -= 0.18 * p.x * p.y;
 						const r = p.length();
-						if ( r <= 0.26 || r >= 1 ) continue;
-						const inner = THREE.MathUtils.smoothstep( r, 0.26, 0.48 );
-						const outer = 1 - THREE.MathUtils.smoothstep( r, 0.65, 1 );
+						if ( r <= 0.23 || r >= 1 ) continue;
+						// Complementary windows at r and r / 2. Reduce the excess of
+						// samples at the outside of each shell as its area increases.
+						const inner = THREE.MathUtils.smoothstep( r, 0.23, 0.5 );
+						const outer = 1 - THREE.MathUtils.smoothstep( r, 0.46, 1 );
+						const windowWeight = inner * outer * ( 0.64 / r ) ** 2;
 						p.multiplyScalar( radius );
 						world.copy( originRegion ).addScaledVector( p, surveyRadius );
 						const edge = 1 - THREE.MathUtils.smoothstep( world.length(), universeRadius - surveyRadius, universeRadius );
 						if ( edge === 0 ) continue;
 						const red = map.colors[ j ], blue = map.colors[ j + 2 ];
 						p.toArray( points, count * 4 );
-						points[ count * 4 + 3 ] = inner * outer * edge * ( red > blue ? - red : blue );
+						const light = windowWeight * edge * Math.max( red, blue );
+						points[ count * 4 + 3 ] = ( red > blue ? - 1 : 1 ) * light / ( 0.72 + 0.46 * light );
 						count ++;
 
 					}
@@ -3486,14 +3867,16 @@
 				// Reduce emission as a filament shrinks on screen. Keep the
 				// neighbouring scales overlapping throughout a continuous zoom.
 				const ratio = skyRange.mul( 0.25 ).div( scale.mul( data.xyz.length() ).max( 1 ) );
-				const weight = smoothstep( 0.28, 0.96, ratio ).mul( float( 2.6 ).div( ratio.max( 2.6 ) ).pow2() );
-				const depth = smoothstep( 0.6, 1.9, view.length().div( skyRange.mul( 0.25 ) ) ).mul( 0.68 ).oneMinus();
+				const weight = smoothstep( 0.18, 0.88, ratio ).div( ratio.div( 3.5 ).pow2().pow2().add( 1 ).sqrt() );
+				const distance = view.length().div( skyRange.mul( 0.25 ) );
+				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.6, 1.9, distance ).mul( 0.68 ).oneMinus() );
 				const energy = data.w.abs().mul( weight ).mul( depth ).mul( surroundingsOpacity ).mul( epochLight );
-				const size = pixel.mul( data.w.abs().min( 1 ).mul( 1.2 ).add( 2.2 ) ).mul( weight.greaterThan( 0 ).select( 1, 0 ) );
+				const size = pixel.mul( data.w.abs().min( 1 ).mul( 1.2 ).add( 3.25 ) ).mul( weight.greaterThan( 0 ).select( 1, 0 ) );
 				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
 				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
 				const tint = data.w.lessThan( 0 ).select( vec3( 1, 0.69, 0.44 ), vec3( 0.42, 0.63, 1 ) );
-				const glow = varying( tint.mul( energy ) );
+				const transfer = lightFrom( data.xyz.sub( webOrigin ).length().mul( surveyRadius ) );
+				const glow = varying( redshiftColour( tint, transfer ).mul( energy ).mul( localExposure ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().mul( 0.48 ).add( r.mul( - 4 ).exp().mul( 0.09 ) ) );
 				surroundings = new THREE.Mesh( triangle, mat );
@@ -3533,17 +3916,20 @@
 				const view = cameraViewMatrix.mul( vec4( location, 1 ) ).xyz;
 				const pixel = view.z.negate().max( 0.01 ).div( focal );
 				const radius = mix( float( 1.55 ), float( 4.3 ), data.w.abs().pow2() ).mul( mapExposure.pow( 0.1 ) );
-				const size = radius.mul( pixel );
+				// Spread the narrowest kernels across adjacent pixels. Compensate
+				// by area so that a subpixel pan does not pulse the point brightness.
+				const filtered = radius.pow2().add( 4 ).sqrt();
+				const size = filtered.mul( pixel );
 				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
 				mat.positionNode = location.add( cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz.mul( size ) );
 				const ice = mix( vec3( 0.13, 0.31, 0.74 ), vec3( 0.48, 0.64, 1 ), data.w.abs() );
 				const tint = mix( ice, vec3( 1, 0.64, 0.34 ), smoothstep( 0.94, 1, data.w.abs() ) );
 				const isNeighbour = data.w.lessThan( 0 );
-				const strength = data.w.abs().pow( 8 ).mul( 0.58 ).add( 0.14 ).mul( isNeighbour.select( atlasDetail, 1 ) );
-				const depth = smoothstep( 0.58, 1.33, view.length().div( skyRange.mul( 0.25 ) ) ).mul( 0.78 ).oneMinus();
-				const lookbackUV = vec2( data.xyz.length().div( universeRadius ), 0.5 );
-				const observed = texture( lightConeMap, lookbackUV ).level( 0 );
-				const shifted = tint.mul( observed.rgb ).mul( vec3( observed.a.mul( 2 ).add( 1 ), 1, 1 ) );
+				const strength = data.w.abs().pow( 8 ).mul( 0.58 ).add( 0.14 ).mul( isNeighbour.select( atlasDetail, 1 ) ).mul( radius.div( filtered ).pow2() );
+				const distance = view.length().div( skyRange.mul( 0.25 ) );
+				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.58, 1.33, distance ).mul( 0.78 ).oneMinus() );
+				const transfer = lightFrom( data.xyz.sub( atlasOrigin ).length() );
+				const shifted = redshiftColour( tint, transfer );
 				const glow = varying( shifted.mul( strength ).mul( depth ).mul( atlasOpacity ) );
 				const r = uv().dot( uv() );
 				mat.colorNode = glow.mul( r.mul( - 10 ).exp().add( r.mul( - 4 ).exp().mul( 0.19 ) ) );
@@ -3643,7 +4029,11 @@
 				for ( let i = 0; i < atlas.addresses.length; i ++ ) {
 
 					if ( atlas.addresses[ i ] >= blockCount && atlasDetail.value < 0.1 ) continue;
-					projectRegion( v.fromArray( atlas.values, i * 4 ) );
+					v.fromArray( atlas.values, i * 4 );
+					// Ignore shells whose light has yet to reach this galaxy.
+					const bin = Math.min( 255, Math.round( v.distanceTo( atlasOrigin.value ) * 255 / universeRadius ) );
+					if ( lookbackTexels[ 4 * bin ] === 0 ) continue;
+					projectRegion( v );
 					if ( v.z > 1 || v.z < 0 || Math.abs( v.x ) > 1 || Math.abs( v.y ) > 1 ) continue;
 					const dx = ( v.x + 1 ) * 0.5 * innerWidth - x, dy = ( 1 - v.y ) * 0.5 * innerHeight - y;
 					const d = dx * dx + dy * dy;
@@ -3689,13 +4079,17 @@
 			function updateAtlas( range ) {
 
 				controls.maxDistance = atlasLimit();
+				expansion.value = intro ? THREE.MathUtils.smoothstep( intro.elapsed, 0, 8 ) : Math.max( 0.001, epochScale );
 				updateSurroundings( range );
 
 				const framing = range * Math.min( 1, camera.aspect );
 				const fade = THREE.MathUtils.smoothstep( framing, 1250000, 4200000 );
 				atlasDetail.value = 0.42 * ( 1 - THREE.MathUtils.smoothstep( framing, 4200000, 18000000 ) );
-				atlasOpacity.value = fade * mapExposure.value;
-				expansion.value = intro ? THREE.MathUtils.smoothstep( intro.elapsed, 0, 8 ) : Math.max( 0.001, epochScale );
+				// An early, small atlas projects many points onto the same pixels.
+				// Fade by its projected area before the unresolved core can clip.
+				const span = framing / Math.max( expansion.value * universeRadius, 1 );
+				const coverage = 1 / Math.sqrt( 1 + ( span / 4.8 ) ** 4 );
+				atlasOpacity.value = fade * mapExposure.value * coverage * 1.14;
 				if ( fade > 0 ) {
 
 					atlas ??= buildAtlas();
@@ -3703,7 +4097,7 @@
 
 				}
 
-				if ( atlas ) atlas.mesh.visible = fade > 0 && epochLight.value > 0 && expansion.value > 0.01;
+				if ( atlas ) atlas.mesh.visible = fade > 0 && epochLight.value > 0 && expansion.value > 0;
 				const active = fade >= 0.5;
 				if ( inAtlas !== active ) {
 
@@ -4236,6 +4630,7 @@
 				}
 
 				gas.needsUpdate = true;
+				selectDust( comparing );
 				interfaceState();
 
 			}
@@ -4718,6 +5113,12 @@
 			let comparison;
 			// A fictional, repeatable architecture per catalogue address. Orbits are
 			// circular and coplanar. Radii in Earth radii, semimajor axes in AU, days.
+			// NASA Earth Observatory, Blue Marble and Black Marble. See textures/asteria/credits.txt.
+			const earthAtlas = { day: new Image(), night: new Image() };
+			earthAtlas.day.src = './textures/asteria/earth-day.jpg';
+			earthAtlas.night.src = './textures/asteria/earth-night.jpg';
+			earthAtlas.ready = Promise.allSettled( [ earthAtlas.day.decode(), earthAtlas.night.decode() ] );
+
 			function planetsFor( star ) {
 
 				// Hash the entire address, including its high digits and catalogue separators.
@@ -4735,21 +5136,27 @@
 
 				const random = () => next() / 4294967296;
 
+				// Equilibrium in K with uniform redistribution, without greenhouse or internal heating.
+				const equilibrium = ( blackbody, albedo ) => Math.round( blackbody * ( 1 - albedo ) ** 0.25 );
+
 				if ( star.name === 'Sol' ) {
 
-					// JPL planetary physical parameters and approximate mean elements.
-					// All four outer planets have rings, including the faint systems.
+					// JPL planetary physical parameters and NASA planetary fact sheets, rounded.
+					// Mass and gravity use Earth units. Atmosphere and ring opacity are artistic.
 					return [
-						[ 'Mercury', 'Rocky', 0.383, 0.38710, 87.969, '#b8aaa0' ],
-						[ 'Venus', 'Rocky', 0.950, 0.72334, 224.701, '#e8c184' ],
-						[ 'Earth', 'Rocky', 1, 1, 365.256, '#488ddd' ],
-						[ 'Mars', 'Rocky', 0.532, 1.52371, 686.980, '#d4714b' ],
-						[ 'Jupiter', 'Gas giant', 10.973, 5.20289, 4332.59, '#d9ad8c' ],
-						[ 'Saturn', 'Gas giant', 9.140, 9.53668, 10755.7, '#ebd29c' ],
-						[ 'Uranus', 'Ice giant', 3.981, 19.18916, 30687.2, '#8bdbe1' ],
-						[ 'Neptune', 'Ice giant', 3.865, 30.06992, 60190, '#507ccc' ]
-					].map( ( [ name, kind, radius, orbit, period, color ], i ) =>
-						( { name, kind, radius, orbit, period, color, seed: next(), rings: i >= 4 } ) );
+						[ 'Mercury', 'Rocky', 0.383, 0.38710, 87.969, '#b8aaa0', 'rock', 0.0553, 0.09, 0.03, 0, 0 ],
+						[ 'Venus', 'Rocky', 0.950, 0.72334, 224.701, '#e8c184', 'cloud', 0.815, 0.76, 177.4, 1, 0 ],
+						[ 'Earth', 'Rocky', 1, 1, 365.256, '#488ddd', 'earth', 1, 0.30, 23.44, 0.58, 0 ],
+						[ 'Mars', 'Rocky', 0.532, 1.52371, 686.980, '#d4714b', 'desert', 0.107, 0.25, 25.19, 0.12, 0 ],
+						[ 'Jupiter', 'Gas giant', 10.973, 5.20289, 4332.59, '#d9ad8c', 'gas', 317.8, 0.50, 3.13, 0.52, 0.07 ],
+						[ 'Saturn', 'Gas giant', 9.140, 9.53668, 10755.7, '#ebd29c', 'gas', 95.2, 0.34, 26.73, 0.48, 0.94 ],
+						[ 'Uranus', 'Ice giant', 3.981, 19.18916, 30687.2, '#8bdbe1', 'neptune', 14.5, 0.30, 97.77, 0.54, 0.19 ],
+						[ 'Neptune', 'Ice giant', 3.865, 30.06992, 60190, '#507ccc', 'neptune', 17.1, 0.29, 28.32, 0.62, 0.11 ]
+					].map( ( [ name, kind, radius, orbit, period, color, surface, mass, albedo, degrees, atmosphere, ringOpacity ] ) => ( {
+						name, kind, radius, orbit, period, color, seed: next(), rings: ringOpacity > 0,
+						surface, mass, gravity: mass / radius ** 2, albedo, temperature: equilibrium( 278.3 / Math.sqrt( orbit ), albedo ),
+						tilt: degrees * Math.PI / 180, atmosphere, ringOpacity
+					} ) );
 
 				}
 
@@ -4766,31 +5173,71 @@
 				let orbit = inner * ( evolved ? 1 + random() : 1.2 + 13 * random() ** 2 );
 				const count = 1 + Math.floor( random() * ( evolved ? 4 : 8 ) );
 				const planets = [];
+				// Each surface has a Bond albedo range, a limb strength and a palette.
+				const materials = {
+					lava: [ 'Lava world', 0.04, 0.15, 0.23, '#f65d26', '#dc4727', '#ff9139' ],
+					rock: [ 'Rocky', 0.07, 0.29, 0, '#9a8980', '#bfae9a', '#928b92' ],
+					desert: [ 'Desert world', 0.19, 0.39, 0.24, '#cd7051', '#ebb875', '#da8848' ],
+					ocean: [ 'Ocean world', 0.17, 0.31, 0.57, '#238bba', '#20a99f', '#356ece' ],
+					earth: [ 'Temperate rocky', 0.24, 0.37, 0.61, '#458ad6', '#489b9e', '#5683bd' ],
+					ice: [ 'Ice world', 0.4, 0.78, 0.13, '#cbecfa', '#9bcfdd', '#c8c7ed' ],
+					cloud: [ 'Cloud world', 0.54, 0.79, 0.94, '#f4c882', '#e9b794', '#c6aec6' ],
+					gas: [ 'Gas giant', 0.12, 0.52, 0.53, '#dfa271', '#c9a7b5', '#edcf93' ],
+					neptune: [ 'Ice giant', 0.19, 0.48, 0.65, '#86c9dd', '#697fd4', '#89d9cb' ]
+				};
+
 				let lastLarge = false;
 				for ( let i = 0; i < count; i ++ ) {
 
-					const roll = random();
+					// Test the new orbit against the snow line. Leave extra separation
+					// around giants, without assuming long-term orbital stability.
+					if ( i > 0 ) orbit *= ( lastLarge ? 2.05 : 1.47 ) + 0.77 * random();
 					const cold = orbit > 2.7 * lightScale;
+					const roll = random();
 					const gasChance = ( cold ? 0.26 : 0.045 ) * Math.min( 1, mass );
 					const gas = roll < gasChance;
-					const ice = ! gas && roll < gasChance + ( cold ? 0.32 : 0.055 );
-					const mini = ! gas && ! ice && roll < gasChance + ( cold ? 0.46 : 0.29 );
-					const large = gas || ice;
-					// Increase spacing around massive neighbours. This is a visual model,
-					// with no claim of long-term dynamical stability.
-					if ( i > 0 ) orbit *= ( large || lastLarge ? 2.05 : 1.47 ) + 0.77 * random();
+					const large = roll < gasChance + ( cold ? 0.32 : 0.055 );
+					const mini = ! large && roll < gasChance + ( cold ? 0.46 : 0.29 );
+					if ( i > 0 && large && ! lastLarge ) orbit += planets[ i - 1 ].orbit * 0.58;
 					if ( i > 0 && orbit > Math.max( 100, inner * 12 ) ) break;
 
-					const radius = gas ? 7 + 7 * random() : ice ? 3.4 + 2.7 * random() : mini ? 1.7 + 1.6 * random() : 0.35 + 1.23 * random();
-					const kind = gas ? 'Gas giant' : ice ? 'Ice giant' : mini ? 'Sub-Neptune' : radius > 1.15 ? 'Super-Earth' : 'Rocky';
-					const colors = gas ? [ '#dfa271', '#c9a7b5', '#edcf93' ] : ice ? [ '#86c9dd', '#697fd4', '#89d9cb' ] :
-						mini ? [ '#9999cd', '#5bb7b8', '#b2cedd' ] : [ '#bd6652', '#ada79f', '#c59063', '#7d9dae', '#caad85' ];
-					const color = colors[ Math.floor( random() * colors.length ) ];
-					const seed = next();
-					const rings = large && random() < 0.48;
+					const radius = gas ? 7 + 7 * random() : large ? 3.4 + 2.7 * random() : mini ? 1.7 + 1.6 * random() : 0.35 + 1.23 * random();
+					const blackbody = star.temperature * Math.sqrt( size / ( 2 * orbit ) );
+					const wet = random();
+					let surface = 'rock';
+					if ( gas ) surface = 'gas';
+					else if ( large || mini ) surface = 'neptune';
+					else if ( blackbody > 1070 ) surface = 'lava';
+					else if ( blackbody < 240 && wet < 0.79 ) surface = 'ice';
+					else if ( radius > 0.66 && blackbody > 255 && blackbody < 337 && wet < 0.72 ) surface = wet < 0.29 ? 'ocean' : 'earth';
+					else if ( radius > 0.68 && blackbody > 335 && blackbody < 810 && wet < 0.48 ) surface = 'cloud';
+					else if ( radius > 0.45 && blackbody > 200 && blackbody < 700 && wet < 0.82 ) surface = 'desert';
+
+					const [ label, low, high, limb, ...palette ] = materials[ surface ];
+					const albedo = low + ( high - low ) * random();
+					const temperature = equilibrium( blackbody, albedo );
+					const atmosphere = limb * ( 0.72 + 0.28 * random() );
+					const color = palette[ Math.floor( random() * palette.length ) ];
+					let kind = label;
+					if ( mini ) kind = 'Sub-Neptune';
+					else if ( large && temperature > 600 ) kind = gas ? 'Hot gas giant' : 'Hot Neptune';
+					else if ( surface === 'rock' && radius > 1.15 ) kind = 'Super-Earth';
+
+					// Sample bulk density relative to Earth, separating gas envelopes,
+					// water-rich interiors and compressed rock. Rings favour cold orbits.
+					const volatile = surface === 'ice' || surface === 'ocean';
+					const density = gas ? 0.09 + 0.27 * random() ** 2 : large ? 0.16 + 0.27 * random() :
+						mini ? 0.32 + 0.49 * random() : ( volatile ? 0.45 : 0.82 ) + 0.36 * random() + 0.2 * ( radius - 1 );
+					const planetMass = density * radius ** 3;
 					const period = 365.256 * Math.sqrt( orbit ** 3 / mass );
+					const tilt = period < 10 ? random() * 0.06 : random() ** 2 * ( random() < 0.15 ? Math.PI : 0.88 );
+					const rings = temperature < 350 && random() < ( large ? 0.49 : mini ? 0.13 : 0.015 );
+					const ringOpacity = rings ? 0.16 + 0.78 * random() : 0;
 					const name = star.name + ' ' + String.fromCharCode( 98 + i );
-					planets.push( { name, kind, radius, orbit, period, color, seed, rings } );
+					planets.push( {
+						name, kind, radius, orbit, period, color, seed: next(), rings,
+						surface, mass: planetMass, gravity: planetMass / radius ** 2, albedo, temperature, tilt, atmosphere, ringOpacity
+					} );
 					lastLarge = large;
 
 				}
@@ -4801,19 +5248,22 @@
 
 			// Bake albedo in spherical coordinates once per body. The scene light
 			// supplies the terminator, so the artwork can rotate independently.
-			function planetTexture( planet, index, isSol ) {
+			function planetTexture( planet, index, isSol, detailed = false ) {
 
 				const name = isSol ? planet.name : '';
 				const earth = name === 'Earth', mars = name === 'Mars';
 				const jupiter = name === 'Jupiter', saturn = name === 'Saturn';
 				const neptune = name === 'Neptune', venus = name === 'Venus';
 				const giant = /giant|Neptune/i.test( planet.kind );
-				const w = isSol ? 512 : 384, h = w / 2;
+				const atlas = earth && earthAtlas.day.naturalWidth > 0 && ( location.protocol !== 'file:' || earthAtlas.day.src.startsWith( 'data:' ) );
+				const w = atlas && detailed ? 2048 : isSol ? 512 : detailed ? 1024 : 256, h = w / 2;
 				const tile = document.createElement( 'canvas' );
 				tile.width = w;
 				tile.height = h;
 				const ctx = tile.getContext( '2d' );
-				const image = ctx.createImageData( w, h );
+				if ( atlas ) ctx.drawImage( earthAtlas.day, 0, 0, w, h );
+				const image = atlas ? ctx.getImageData( 0, 0, w, h ) : ctx.createImageData( w, h );
+				const mask = new Uint8Array( w * h * 4 );
 				const pixels = image.data;
 				let seed = planet.seed ^ Math.imul( index + 1, 0x9e3779b9 );
 				const rng = () => ( seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0 ) / 4294967296;
@@ -4821,6 +5271,156 @@
 				const tint = parseInt( planet.color.slice( 1 ), 16 );
 				const pi = Math.PI;
 				const clamp01 = t => Math.max( 0, Math.min( 1, t ) );
+
+				// Sample the same 3D field at both resolutions. Rotating each
+				// octave and warping its domain breaks up the lattice axes.
+				const kind = planet.surface || ( giant ? 'gas' : 'rock' );
+				const water = kind === 'earth' || kind === 'ocean';
+				const ice = kind === 'ice', lava = kind === 'lava';
+				const atmosphere = kind === 'gas' || kind === 'neptune' || kind === 'cloud';
+				const cloudy = kind === 'cloud', cold = kind === 'neptune';
+				const frequency = 1.35 + rng() * 1.7;
+				const seaLevel = ( kind === 'ocean' ? 0.649 : 0.518 ) + rng() * 0.052;
+				const stormLatitude = ( rng() - 0.5 ) * 1.08;
+				const stormRadius = 0.14 + rng() * 0.18;
+				const beltCount = 15 + 20 * rng();
+				const tilt = rng() * pi * 2;
+				const east = Math.cos( tilt ), north = Math.sin( tilt );
+				const cap = clamp01( 0.89 + ( ( planet.temperature || 255 ) - 255 ) * 0.0013 );
+				const deepSea = rng() > 0.5 ? 0x062952 : 0x082543;
+				const shelf = rng() > 0.5 ? 0x22998c : 0x2d839e;
+				const plants = rng() > 0.5 ? 0x416b42 : 0x4c7453;
+
+				function blend( a, b, amount ) {
+
+					const t = clamp01( amount );
+					const r = ( a >> 16 ) * ( 1 - t ) + ( b >> 16 ) * t;
+					const g = ( a >> 8 & 255 ) * ( 1 - t ) + ( b >> 8 & 255 ) * t;
+					const blue = ( a & 255 ) * ( 1 - t ) + ( b & 255 ) * t;
+					return ( r << 16 ) | ( g << 8 ) | Math.round( blue );
+
+				}
+
+				const basalt = blend( 0x19141c, tint, 0.14 );
+				const nightBelt = blend( tint, cold ? 0x0c1e60 : 0x5a2313, 0.56 );
+				const daylight = blend( tint, cold ? 0xb5f8ff : 0xfff7df, 0.66 );
+
+				function alien( x, y, z, pole, k, m ) {
+
+					const a = noise( x * frequency, y * frequency, z * frequency );
+					const b = noise( z * 4 - y, x * 4 + a, y * 4 + z );
+					const p = x + ( b - 0.5 ) * 0.21, q = y + ( a - 0.5 ) * 0.29;
+					const c = noise( p * 9, q * 9, z * 9 );
+					const d = noise( ( q - z ) * 17, p * 26 + c, ( q + z ) * 17 );
+					const grit = noise( x * 73 + d, y * 73, z * 73 ) - 0.5;
+					const terrain = a * 0.47 + b * 0.25 + c * 0.17 + d * 0.11 + grit * 0.051;
+					let base = tint, light = 1, cloud = 0;
+					let ocean = 0, glow = 0, relief = 0;
+
+					if ( atmosphere ) {
+
+						// A rotating elliptical vortex curls each belt around its eye.
+						// The second, smaller storm sits in the opposite hemisphere.
+						const front = x * north + z * east > 0;
+						const u = ( x * east - z * north ) / stormRadius * ( front ? 1 : 1.7 );
+						const v = ( y - ( front ? stormLatitude : - stormLatitude ) ) / stormRadius * 2;
+						const distance = Math.sqrt( u * u + v * v );
+						const spin = clamp01( 1 - distance * 0.48 );
+						const angle = spin * spin * 5.9;
+						const curl = ( v * ( Math.cos( angle ) - 1 ) + u * Math.sin( angle ) ) * stormRadius * 0.5;
+						const flow = y + curl + ( terrain - 0.5 ) * ( cloudy ? 0.41 : 0.071 ) + ( d - 0.5 ) * 0.012;
+						const band = noise( flow * beltCount, 2, 3 ) * 0.55 + noise( flow * 70, 4, 7 ) * 0.29 + noise( flow * 172, 5, 1 ) * 0.16;
+						const eddies = noise( z * 7, flow * 44 + d, x * 7 );
+						const eye = clamp01( ( 0.89 - distance + ( d - 0.5 ) * 0.08 ) * 4 );
+						const rim = clamp01( 1 - Math.abs( distance - 0.88 + grit * 0.06 ) * 6 );
+						const ribbons = clamp01( ( band - 0.51 ) * 2.45 + 0.5 + ( eddies - 0.5 ) * 0.38 );
+						base = blend( nightBelt, daylight, cold ? 0.27 + ribbons * 0.44 : ribbons );
+						base = blend( base, cold ? 0x0e2f77 : 0xad4628, eye * ( cloudy ? 0.15 : 0.78 ) );
+						light = 1.07 - pole * pole * 0.17 + ( d - 0.5 ) * 0.094 + grit * 0.079;
+						cloud = 0.48 * rim + clamp01( ( eddies + c * 0.21 - 0.81 ) * 2.9 ) * ( cold ? 0.79 : 0.45 );
+
+					} else {
+
+						const ridge = 1 - Math.abs( 2 * noise( p * 14 + d, q * 14, z * 14 ) - 1 );
+						const peaks = ridge * ridge * ridge * ( 0.66 + 0.34 * d );
+						const height = terrain + 0.044 * peaks;
+						const rough = ( d - 0.5 ) * 0.18 + grit * 0.16;
+						relief = height + peaks * 0.12 + grit * 0.05;
+
+						if ( water ) {
+
+							const above = height - seaLevel;
+							ocean = clamp01( 0.5 - above * 120 );
+							const beach = clamp01( 1 - Math.abs( above ) * 48 );
+							const drought = clamp01( ( 0.16 - Math.abs( pole - 0.42 ) ) * 7 + ( b - 0.5 ) * 1.6 );
+							const land = blend( plants, 0xd3a369, drought );
+							const hills = blend( land, 0x988673, ( peaks - 0.3 ) * 1.6 + above );
+							const sea = blend( deepSea, shelf, ( above + 0.092 ) * 10 );
+							base = blend( blend( hills, 0xe5c58d, beach ), sea, ocean );
+							light = 0.98 + rough * ( 1 - 0.73 * ocean ) + 0.15 * peaks;
+							// Swirling high cirrus and broken cloud decks have an
+							// independent projection so they cross coasts naturally.
+							const wind = y * 2.6 + 1.38 * a + 0.18 * d;
+							const wx = x * Math.cos( wind ) - z * Math.sin( wind );
+							const wz = x * Math.sin( wind ) + z * Math.cos( wind );
+							const weather = noise( wx * 5, y * 9, wz * 5 ) * 0.6 +
+								noise( wx * 19, y * 33 + b, wz * 19 ) * 0.27 + ( d + grit * 0.37 ) * 0.13;
+							cloud = clamp01( ( weather - 0.526 ) * 3.76 ) * 0.92;
+							const snow = clamp01( ( pole - cap + ( c - 0.5 ) * 0.11 ) * 31 + 0.3 );
+							base = blend( base, 0xe0f0ff, Math.max( snow, clamp01( ( relief - 0.836 ) * 13 ) * ( 1 - ocean ) ) );
+							ocean *= ( 1 - snow ) * ( 1 - cloud );
+							relief = Math.max( height + 0.12 * peaks - seaLevel, 0 ) * ( 1 - cloud );
+
+						} else if ( lava || ice ) {
+
+							// Warped, branching fractures with a wider halo and
+							// a narrow luminous or blue glacial seam down the middle.
+							const joins = Math.abs( b * 0.59 + c * 0.28 + d * 0.13 + grit * 0.026 - 0.5 );
+							const seam = clamp01( 1 - joins * 56 );
+							const halo = clamp01( 1 - joins * 14 );
+							if ( lava ) {
+
+								const pool = clamp01( ( 0.378 - height ) * 18 );
+								glow = clamp01( pool + seam * ( 1.31 - a ) + halo * 0.17 );
+								base = blend( basalt, 0x92432b, halo * 0.54 + peaks * 0.22 );
+								base = blend( base, 0xff5112, glow * 2 );
+								base = blend( base, 0xffd766, glow * glow );
+								light = 0.81 + rough + peaks * 0.36 + glow * 0.3;
+
+							} else {
+
+								base = blend( 0x609db6, 0xe4f4fb, ( height - 0.2 ) * 1.88 + pole * 0.35 );
+								base = blend( base, 0x285476, seam * 0.42 + halo * 0.22 );
+								light = 0.92 + rough * 0.58 + 0.13 * peaks;
+
+							}
+
+							relief *= 1 - halo * 0.23;
+
+						} else {
+
+							const strata = Math.sin( height * 64 + 4 * b + 2 * grit );
+							const basin = clamp01( ( 0.42 - height ) * 19 );
+							const dry = kind === 'desert';
+							base = blend( tint, dry ? 0xffdfa3 : 0xd1ccbf, peaks * 0.26 + height * 0.21 );
+							base = blend( base, dry ? 0x863623 : 0x3b3443, basin * 0.6 );
+							light = 0.48 + 0.75 * height + rough + peaks * 0.15 + strata * ( dry ? 0.059 : 0.024 );
+
+						}
+
+					}
+
+					const gain = light * ( 1 - cloud );
+					pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
+					pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
+					pixels[ k + 2 ] = ( base & 255 ) * gain + cloud * 255;
+					pixels[ k + 3 ] = 255;
+					mask[ m ] = ocean * 255;
+					mask[ m + 1 ] = glow * 255;
+					mask[ m + 2 ] = cloud * 255;
+					mask[ m + 3 ] = clamp01( relief ) * 255;
+
+				}
 
 				function sample( i, t ) {
 
@@ -4837,13 +5437,13 @@
 					z *= z * ( 3 - 2 * z );
 					const i = a + 53 * b + 487 * c;
 					return ( sample( i, x ) * ( 1 - y ) + sample( i + 53, x ) * y ) * ( 1 - z ) +
-										( sample( i + 487, x ) * ( 1 - y ) + sample( i + 540, x ) * y ) * z;
+						( sample( i + 487, x ) * ( 1 - y ) + sample( i + 540, x ) * y ) * z;
 
 				}
 
 				let continents;
 
-				if ( earth ) {
+				if ( earth && ! atlas ) {
 
 					// Approximate silhouettes in degrees. Perturb the coast with the
 					// same small-scale noise used to colour the surrounding hills.
@@ -4884,120 +5484,208 @@
 
 				}
 
-				for ( let j = 0; j < h; j ++ ) {
+				function paint( start, stop ) {
 
-					const lat = ( 0.5 - ( j + 0.5 ) / h ) * pi;
-					const y = Math.sin( lat ), radial = Math.cos( lat );
-					const pole = Math.abs( y );
+					for ( let j = start; j < stop; j ++ ) {
 
-					for ( let i = 0; i < w; i ++ ) {
+						const lat = ( 0.5 - ( j + 0.5 ) / h ) * pi;
+						const y = Math.sin( lat ), radial = Math.cos( lat );
+						const pole = Math.abs( y );
 
-						const x = radial * sine[ i ], z = radial * cosine[ i ];
-						const a = noise( x * 3, y * 3, z * 3 );
-						const b = noise( x * 9, y * 9, z * 9 );
-						const c = noise( x * 27, y * 27, z * 27 );
-						const d = noise( x * 83, y * 83, z * 83 );
-						const terrain = a * 0.46 + b * 0.27 + c * 0.18 + d * 0.09;
-						let base = tint;
-						let light = 0.34 + 1.17 * terrain;
-						let cloud = 0;
+						for ( let i = 0; i < w; i ++ ) {
 
-						if ( earth ) {
+							const x = radial * sine[ i ], z = radial * cosine[ i ];
+							const k = ( j * w + i ) * 4;
+							const m = ( ( h - j - 1 ) * w + i ) * 4;
+							if ( ! isSol ) {
 
-							const u = Math.floor( i + 0.25 * w + ( c + d - 1 ) * 4 ) % w;
-							const v = Math.max( 0, Math.min( h - 1, Math.round( j + ( b + c - 1 ) * 4 ) ) );
-							const land = continents[ ( v * w + u ) * 4 + 3 ] > 127;
-							const desert = Math.abs( pole - 0.4 ) < 0.12 + ( a - 0.5 ) * 0.23;
-							base = land ? desert ? 0xd3ad74 : pole > 0.78 ? 0x627559 : 0x478056 : 0x1653a0;
-							light = 0.57 + 0.82 * terrain;
-							const storm = noise( x * 6 + b, y * 19 + a, z * 6 + c );
-							cloud = clamp01( ( storm * 0.54 + c * 0.29 + d * 0.17 - 0.51 ) * 3.3 ) * 0.9;
-							if ( pole + c * 0.046 > ( y < 0 ? 0.949 : 0.995 ) || ( land && y > 0.88 && z > 0 ) ) cloud = 0.93;
-
-						} else if ( giant || venus ) {
-
-							const dx = x + 0.03;
-							const dy = y + 0.365;
-							const spot = z > 0 ? dx * dx * 28 + dy * dy * 162 : 10;
-							const flow = y + ( terrain - 0.5 ) * ( venus ? 0.52 : 0.066 ) + ( jupiter ? dy * clamp01( 1 - spot * 0.28 ) : 0 );
-							const bands = noise( flow * 18, 2, 3 ) * 0.53 + noise( flow * 62, 4, 9 ) * 0.29 + noise( flow * 131, 6, 1 ) * 0.18;
-							const grain = ( c - 0.5 ) * 0.12 + ( d - 0.5 ) * 0.09;
-
-							if ( jupiter ) {
-
-								const belt = clamp01( 1.4 - Math.abs( Math.abs( flow ) - 0.24 ) * 15 );
-								base = belt + grain > 0.49 ? 0xbe7049 : bands > 0.49 ? 0xf2d9b6 : 0xcbab8c;
-								light = 0.69 + bands * 0.53 + grain - pole * pole * 0.24;
-								if ( spot < 1.46 + grain ) base = spot < 0.91 + grain ? 0xd25d37 : 0xffe2af;
-								if ( spot < 0.43 ) base = 0xe58751;
-
-							} else {
-
-								const contrast = saturn ? 0.39 : name === 'Uranus' ? 0.14 : 0.58;
-								light = 1 + ( bands - 0.5 + grain ) * contrast - pole * pole * 0.15;
-								if ( neptune && spot < 0.58 ) light *= 0.55;
-								if ( neptune && Math.abs( flow - 0.37 ) < 0.018 ) cloud = 0.52 * c;
-								if ( venus ) cloud = 0.28 * c + 0.12 * a;
+								alien( x, y, z, pole, k, m );
+								continue;
 
 							}
 
-						} else if ( mars ) {
+							const a = noise( x * 3, y * 3, z * 3 );
+							const b = noise( x * 9, y * 9, z * 9 );
+							const c = noise( x * 27, y * 27, z * 27 );
+							const d = noise( x * 83, y * 83, z * 83 );
+							const terrain = a * 0.46 + b * 0.27 + c * 0.18 + d * 0.09;
+							let base = tint;
+							let light = 0.34 + 1.17 * terrain;
+							let cloud = 0;
 
-							base = terrain < 0.42 ? 0x97533c : 0xe68a59;
-							light = 0.62 + terrain * 0.74 + ( d - 0.5 ) * 0.16;
-							if ( z > 0 && Math.abs( x ) < 0.45 && Math.abs( y + 0.16 + c * 0.06 ) < 0.025 ) light *= 0.54;
-							cloud = clamp01( ( pole + c * 0.025 - 0.984 ) * 56 );
+							if ( earth ) {
+
+								let land;
+
+								if ( atlas ) {
+
+									const r = pixels[ k ], g = pixels[ k + 1 ], blue = pixels[ k + 2 ];
+									base = r << 16 | g << 8 | blue;
+									light = 1;
+									land = blue <= r + 9 || blue <= g + 3 || r > 130;
+
+								} else {
+
+									const u = Math.floor( i + 0.25 * w + ( c + d - 1 ) * 4 ) % w;
+									const v = Math.max( 0, Math.min( h - 1, Math.round( j + ( b + c - 1 ) * 4 ) ) );
+									land = continents[ ( v * w + u ) * 4 + 3 ] > 127;
+									const desert = Math.abs( pole - 0.4 ) < 0.12 + ( a - 0.5 ) * 0.23;
+									base = land ? desert ? 0xd3ad74 : pole > 0.78 ? 0x627559 : 0x478056 : 0x1653a0;
+									light = 0.57 + 0.82 * terrain;
+
+								}
+
+
+								const storm = noise( x * 6 + b, y * 19 + a, z * 6 + c );
+								cloud = clamp01( ( storm * 0.54 + c * 0.29 + d * 0.17 - 0.51 ) * 3.3 ) * 0.9;
+								if ( ! atlas && ( pole + c * 0.046 > ( y < 0 ? 0.949 : 0.995 ) || ( land && y > 0.88 && z > 0 ) ) ) cloud = 0.93;
+								mask[ m ] = land ? 0 : ( 1 - cloud ) * 255;
+
+							} else if ( giant || venus ) {
+
+								const dx = x + 0.03;
+								const dy = y + 0.365;
+								const spot = z > 0 ? dx * dx * 28 + dy * dy * 162 : 10;
+								const flow = y + ( terrain - 0.5 ) * ( venus ? 0.52 : 0.066 ) + ( jupiter ? dy * clamp01( 1 - spot * 0.28 ) : 0 );
+								const bands = noise( flow * 18, 2, 3 ) * 0.53 + noise( flow * 62, 4, 9 ) * 0.29 + noise( flow * 131, 6, 1 ) * 0.18;
+								const grain = ( c - 0.5 ) * 0.12 + ( d - 0.5 ) * 0.09;
+
+								if ( jupiter ) {
+
+									const belt = clamp01( 1.4 - Math.abs( Math.abs( flow ) - 0.24 ) * 15 );
+									base = belt + grain > 0.49 ? 0xbe7049 : bands > 0.49 ? 0xf2d9b6 : 0xcbab8c;
+									light = 0.69 + bands * 0.53 + grain - pole * pole * 0.24;
+									if ( spot < 1.46 + grain ) base = spot < 0.91 + grain ? 0xd25d37 : 0xffe2af;
+									if ( spot < 0.43 ) base = 0xe58751;
+
+								} else {
+
+									const contrast = saturn ? 0.39 : name === 'Uranus' ? 0.14 : 0.58;
+									light = 1 + ( bands - 0.5 + grain ) * contrast - pole * pole * 0.15;
+									if ( neptune && spot < 0.58 ) light *= 0.55;
+									if ( neptune && Math.abs( flow - 0.37 ) < 0.018 ) cloud = 0.52 * c;
+									if ( venus ) cloud = 0.28 * c + 0.12 * a;
+
+								}
+
+							} else if ( mars ) {
+
+								base = terrain < 0.42 ? 0x97533c : 0xe68a59;
+								light = 0.62 + terrain * 0.74 + ( d - 0.5 ) * 0.16;
+								if ( z > 0 && Math.abs( x ) < 0.45 && Math.abs( y + 0.16 + c * 0.06 ) < 0.025 ) light *= 0.54;
+								cloud = clamp01( ( pole + c * 0.025 - 0.984 ) * 56 );
+
+							}
+
+							mask[ m + 2 ] = cloud * 255;
+							mask[ m + 3 ] = giant || venus || mask[ m ] ? 0 : terrain * 135;
+							const gain = light * ( 1 - cloud );
+							pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
+							pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
+							pixels[ k + 2 ] = ( base & 255 ) * gain + cloud * 255;
+							pixels[ k + 3 ] = 255;
 
 						}
-
-						const k = ( j * w + i ) * 4;
-						const gain = light * ( 1 - cloud );
-						pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
-						pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
-						pixels[ k + 2 ] = ( base & 255 ) * gain + cloud * 255;
-						pixels[ k + 3 ] = 255;
 
 					}
 
 				}
 
-				ctx.putImageData( image, 0, 0 );
+				function finish() {
 
-				if ( ! giant && ! venus && ! earth ) {
+					ctx.putImageData( image, 0, 0 );
 
-					// Crater rims, wrapped at the meridian. No baked cast shadow.
-					ctx.save();
-					for ( let i = 0; i < ( mars ? 72 : 270 ); i ++ ) {
+					if ( isSol ? ! giant && ! venus && ! earth : kind === 'rock' || kind === 'desert' ) {
 
-						const x = rng() * w, y = h * ( 0.1 + 0.8 * rng() );
-						const r = 0.45 + rng() ** 5 * h * 0.026;
-						const wide = r / Math.sin( pi * y / h );
-						ctx.beginPath();
-						for ( let k = - 1; k <= 1; k ++ ) {
+						// Crater rims, wrapped at the meridian. No baked cast shadow.
+						ctx.save();
+						for ( let i = 0; i < ( mars ? 72 : 270 ); i ++ ) {
 
-							const u = x + k * w;
-							if ( u + wide < 0 || u - wide > w ) continue;
-							ctx.moveTo( u + wide, y );
-							ctx.ellipse( u, y, wide, r, 0, 0, pi * 2 );
+							const x = rng() * w, y = h * ( 0.1 + 0.8 * rng() );
+							const r = h * ( 0.00176 + rng() ** 5 * 0.026 );
+							const wide = r / Math.sin( pi * y / h );
+							ctx.beginPath();
+							for ( let k = - 1; k <= 1; k ++ ) {
+
+								const u = x + k * w;
+								if ( u + wide < 0 || u - wide > w ) continue;
+								ctx.moveTo( u + wide, y );
+								ctx.ellipse( u, y, wide, r, 0, 0, pi * 2 );
+
+							}
+
+							ctx.fillStyle = 'rgba(40,24,20,0.23)';
+							ctx.fill();
+							ctx.strokeStyle = 'rgba(255,228,200,0.33)';
+							ctx.lineWidth = Math.max( 0.45, r * 0.18 );
+							ctx.stroke();
 
 						}
 
-						ctx.fillStyle = 'rgba(40,24,20,0.23)';
-						ctx.fill();
-						ctx.strokeStyle = 'rgba(255,228,200,0.33)';
-						ctx.lineWidth = Math.max( 0.45, r * 0.18 );
-						ctx.stroke();
+						ctx.restore();
 
 					}
 
-					ctx.restore();
+					const map = new THREE.CanvasTexture( tile );
+					map.colorSpace = THREE.SRGBColorSpace;
+					map.wrapS = THREE.RepeatWrapping;
+
+					// DataTexture starts on the bottom row. Its RGBA channels encode
+					// visible water, molten rock, cloud opacity and relief.
+					const oceanMask = new THREE.DataTexture( mask, w, h );
+					oceanMask.wrapS = THREE.RepeatWrapping;
+					oceanMask.generateMipmaps = true;
+					oceanMask.minFilter = THREE.LinearMipmapLinearFilter;
+					oceanMask.magFilter = THREE.LinearFilter;
+					oceanMask.needsUpdate = true;
+					map.userData.oceanMask = oceanMask;
+
+					if ( atlas && earthAtlas.night.naturalWidth > 0 ) {
+
+						const night = new THREE.Texture( earthAtlas.night );
+						night.wrapS = THREE.RepeatWrapping;
+						night.needsUpdate = true;
+						map.userData.night = night;
+
+					}
+
+					map.addEventListener( 'dispose', () => {
+
+						oceanMask.dispose();
+						map.userData.night?.dispose();
+
+					} );
+
+					return map;
 
 				}
 
-				const map = new THREE.CanvasTexture( tile );
-				map.colorSpace = THREE.SRGBColorSpace;
-				map.wrapS = THREE.RepeatWrapping;
-				return map;
+				// Yield to the camera flight between short batches of scanlines.
+				async function promote() {
+
+					let row = 0;
+					while ( row < h ) {
+
+						const begin = performance.now();
+						do {
+
+							paint( row, row + 4 );
+							row += 4;
+
+						} while ( row < h && performance.now() - begin < 4 );
+
+						if ( row < h ) await new Promise( resolve => setTimeout( resolve, 0 ) );
+
+					}
+
+					return finish();
+
+				}
+
+				if ( detailed ) return promote();
+
+				paint( 0, h );
+				return finish();
 
 			}
 
@@ -5008,13 +5696,161 @@
 			const starRadius = 0.0032;
 			const systemDistance = () => 0.2 / Math.min( 1, camera.aspect );
 
+			// Ring radii in equatorial planet radii. Integrate fine gaps out as
+			// they fall below a pixel. Use the same density field for the shadow.
+			const planetBand = wgslFn( `
+			fn planetBand(r: f32, footprint: f32) -> vec2f {
+				let blur = clamp(footprint, 0.002, 0.15);
+				let groove = sin(96.0*r + 1.4*sin(27.0*r))*0.12 + sin(267.0*r)*0.055;
+				let fine = groove * (1.0-smoothstep(0.007,0.035,blur));
+				let belt = smoothstep(1.23,1.53,r) * (1.0-smoothstep(2.16,2.24,r));
+				let gap = smoothstep(0.019-blur,0.048+blur,abs(r-1.91));
+				let outer = smoothstep(0.002-blur,0.014+blur,abs(r-2.12));
+				let ice = 0.54 + 0.35*sin(17.0*r) + fine;
+				let density = belt * gap * outer * (0.83 + fine + 0.095*sin(21.0*r));
+				return vec2f(clamp(density,0.0,1.0),ice);
+			}
+			` );
+
+			const planetSurface = wgslFn( `
+			fn planetSurface(point: vec3f, eye: vec3f, light: vec3f, sunlight: vec3f, air: vec4f,
+					albedo: vec3f, detail: vec4f, cities: f32, opacity: f32) -> vec3f {
+
+				let n = normalize(point);
+				let v = normalize(eye - n);
+				let mu = dot(n,light);
+				let viewCos = clamp(dot(n,v),0.0,1.0);
+				let altitude = abs(light.y);
+				let plane = -n.y / select(-max(altitude,0.001),max(altitude,0.001),light.y >= 0.0);
+				let radial = length(n.xz + plane * light.xz);
+				let gap = planetBand(radial, max(0.022,fwidth(radial)));
+				let shadow = 1.0 - 0.86 * opacity * gap.x * smoothstep(0.0,0.1,plane);
+
+				// Recover the local height gradient in the tangent plane. Work in unit
+				// sphere coordinates so precision is independent of the galaxy position.
+				let sx = dpdx(n);
+				let sy = dpdy(n);
+				let rx = cross(sy,n);
+				let ry = cross(n,sx);
+				let area = dot(sx,rx);
+				let slope = rx * dpdx(detail.a) + ry * dpdy(detail.a);
+				let relief = slope * (0.004 * sign(area) / max(abs(area),0.00000001));
+				let rock = normalize(n - relief * (1.0-detail.r) * (1.0-detail.b));
+				let daylight = smoothstep(-0.045,0.09,mu);
+				let direct = max(0.0,dot(rock,light)) * daylight * shadow;
+				let terminator = exp(-abs(mu)*8.0) * air.a;
+				let sunTint = sunlight * mix(vec3f(1.0),vec3f(1.0,0.54,0.28),terminator);
+				let ambient = vec3f(0.042,0.064,0.106) * (0.64 + 0.36*viewCos);
+				var radiance = albedo * (ambient + sunTint * (3.35*direct));
+
+				// Specular glint on exposed water, masked by clouds in the data map.
+				let glint = max(0.0,dot(reflect(-light,n),v));
+				let fresnel = 0.026 + 0.35 * pow(1.0-viewCos,5.0);
+				let water = fresnel * (94.0*pow(glint,130.0) + 5.0*pow(glint,18.0));
+				radiance += sunTint * water * detail.r * daylight * shadow;
+
+				// A warm twilight belt and a cooler, longer path through the limb.
+				let dusk = smoothstep(-0.24,0.18,mu);
+				let path = pow(1.0-viewCos,3.1);
+				let haze = air.a * (0.10 + 1.65*path) * dusk * shadow;
+				radiance += air.rgb * sunlight * haze;
+				radiance += vec3f(0.52,0.115,0.027) * terminator * (0.23+path);
+				radiance += vec3f(2.4,1.10,0.36) * cities * (1.0-detail.b) * (1.0-smoothstep(-0.24,0.03,mu));
+				radiance += vec3f(5.8,0.71,0.084) * detail.g;
+				return radiance;
+
+			}
+			`, [ planetBand ] );
+
+			const planetAir = wgslFn( `
+			fn planetAir(point: vec3f, eye: vec3f, light: vec3f, air: vec4f) -> vec3f {
+
+				let ray = normalize(eye - point*1.046);
+				let tangent = (point - dot(ray,point)*ray)*1.046;
+				let altitude = max(0.0,length(tangent)-1.0);
+				let cosine = dot(light,tangent);
+				let brightness = exp(-altitude*95.0) * (1.0-smoothstep(0.03,0.046,altitude));
+				let scatter = smoothstep(-0.26,0.27,cosine);
+				let tint = mix(vec3f(1.0,0.24,0.07),air.rgb,smoothstep(-0.15,0.18,cosine));
+				return tint * air.a * brightness * scatter * 1.46;
+
+			}
+			` );
+
+			const planetRing = wgslFn( `
+			fn planetRing(point: vec3f, light: vec3f, sunlight: vec3f, tint: vec3f, opacity: f32) -> vec4f {
+
+				let p = vec3f(point.x,0.0,point.y);
+				let radial = length(p);
+				let band = planetBand(radial,fwidth(radial));
+				let along = max(0.0,-dot(p,light));
+				let shadow = smoothstep(0.94,1.055,length(p + along*light));
+				let color = mix(tint,vec3f(1.0,0.86,0.67),band.y*0.73+0.13);
+				let illumination = (0.82+1.72*sqrt(abs(light.y))) * (0.12+0.88*shadow);
+				return vec4f(color*sunlight*illumination, band.x*opacity);
+
+			}
+			`, [ planetBand ] );
+
+			// Keep the overview texture visible while a focused world gains detail.
+			// A late result can belong to a system the user has already left.
+			async function promotePlanet( system, index ) {
+
+				const body = system.bodies[ index ];
+				if ( body.button.dataset.detail ) return;
+				const isSol = system.star.name === 'Sol';
+				if ( isSol && ! body.night ) {
+
+					body.button.dataset.detail = 'ready';
+					return;
+
+				}
+
+				body.button.dataset.detail = 'loading';
+
+				try {
+
+					if ( isSol ) await earthAtlas.ready;
+					if ( system !== planetary ) return;
+					const next = await planetTexture( body.planet, index, isSol, true );
+					if ( system !== planetary ) {
+
+						next.dispose();
+						return;
+
+					}
+
+					const previous = body.map;
+					body.albedo.value = next;
+					body.mask.value = next.userData.oceanMask;
+					if ( body.night ) body.night.value = next.userData.night || system.nightFallback;
+					body.map = next;
+					if ( previous !== next ) previous.dispose();
+					body.button.dataset.detail = body.night && ! next.userData.night ? 'fallback' : 'ready';
+
+				} catch ( error ) {
+
+					body.button.dataset.detail = 'fallback';
+					console.warn( 'Planet detail unavailable', error );
+
+				}
+
+			}
+
+			const planetInverse = new THREE.Quaternion();
+
 			function createSystem( star ) {
 
 				const planets = planetsFor( star );
 				const group = new THREE.Group();
 				const sun = new THREE.Color( star.temperature > 8200 ? 0xbddaff : star.temperature < 4000 ? 0xff8042 : 0xffdc91 );
 				const sunLight = uniform( sun );
-				const sphere = new THREE.SphereGeometry( 1, 64, 40 );
+				const sphere = new THREE.SphereGeometry( 1, 96, 64 );
+				const starlight = uniform( new THREE.Color( 0xffffff ).lerp( sun, 0.28 ) );
+				const nightFallback = new THREE.DataTexture( new Uint8Array( 4 ), 1, 1 );
+				nightFallback.minFilter = nightFallback.magFilter = THREE.LinearFilter;
+				nightFallback.wrapS = THREE.RepeatWrapping;
+				nightFallback.needsUpdate = true;
 				const center = uniform( new THREE.Vector3() );
 				const surface = new THREE.MeshBasicNodeMaterial();
 				const facing = normalCamera.dot( positionViewDirection ).max( 0 );
@@ -5041,22 +5877,45 @@
 					const d = planets.length === 1 ? 0.03 : 0.012 + 0.05 * ( 0.6 * i / ( planets.length - 1 ) + 0.4 * ( Math.log( planet.orbit ) - start ) / width );
 					const size = 0.00093 * planet.radius ** 0.34;
 					const material = new THREE.MeshBasicNodeMaterial();
-					const pigment = uniform( new THREE.Color( planet.color ) );
 					const map = planetTexture( planet, i, isSol );
-					const diffuse = normalWorld.dot( center.sub( positionWorld ).normalize() );
-					const light = diffuse.max( 0 ).mul( 2.8 ).add( 0.14 );
-					const rim = facing.oneMinus().pow( 4 ).mul( smoothstep( - 0.6, 0.2, diffuse ) );
-					material.colorNode = texture( map ).rgb.mul( light ).add( pigment.mul( rim ) );
+					const albedo = texture( map );
+					const mask = texture( map.userData.oceanMask );
+					const night = isSol && planet.name === 'Earth' ? texture( map.userData.night || nightFallback ) : null;
+					const localLight = uniform( new THREE.Vector3() );
+					const localEye = uniform( new THREE.Vector3() );
+					const atmosphere = planet.atmosphere ?? 0;
+					const tint = new THREE.Color( planet.color );
+					const haze = new THREE.Color( planet.surface === 'desert' ? 0xffa776 :
+						planet.surface === 'cloud' ? 0xffdfad : planet.surface === 'gas' ? 0xffe5bf : 0x66b8ff );
+					const air = uniform( new THREE.Vector4( haze.r, haze.g, haze.b, atmosphere ) );
+					const opacity = float( planet.rings ? planet.ringOpacity ?? 0.85 : 0 );
+					material.colorNode = planetSurface( positionGeometry, localEye, localLight, starlight, air,
+						albedo.rgb, mask, night ? night.r : float( 0 ), opacity );
 					const mesh = new THREE.Mesh( sphere, material );
-					mesh.rotation.z = isSol ? [ 0, 0.04, 0.41, 0.44, 0.054, 0.47, 1.7, 0.49 ][ i ] : planet.seed % 70 * 0.01;
+					mesh.rotation.order = 'ZYX';
+					mesh.rotation.z = planet.tilt ?? ( planet.seed % 70 * 0.01 );
+
+					if ( atmosphere > 0.03 ) {
+
+						const material = new THREE.MeshBasicNodeMaterial( {
+							side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+						} );
+						material.colorNode = planetAir( positionGeometry, localEye, localLight, air );
+						const shell = new THREE.Mesh( sphere, material );
+						shell.scale.setScalar( 1.046 );
+						shell.raycast = () => {};
+
+						mesh.add( shell );
+
+					}
+
 					if ( planet.rings ) {
 
-						const prominent = ! isSol || planet.name === 'Saturn';
-						const rings = new THREE.RingGeometry( 1.28, prominent ? 2.25 : 1.95, 96 );
+						const rings = new THREE.RingGeometry( 1.22, 2.25, 192 );
 						const band = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, side: THREE.DoubleSide } );
-						const distance = positionLocal.xy.length();
-						band.colorNode = pigment.mul( sin( distance.mul( 154 ) ).mul( 0.36 ).add( 1.6 ) );
-						band.opacityNode = smoothstep( 0.009, 0.033, distance.sub( 1.91 ).abs() ).mul( prominent ? 0.82 : 0.095 );
+						const color = planetRing( positionGeometry, localLight, starlight, uniform( tint ), opacity );
+						band.colorNode = color.rgb;
+						band.opacityNode = color.a;
 						const ring = new THREE.Mesh( rings, band );
 						ring.rotation.x = half * 0.5;
 						mesh.add( ring );
@@ -5074,11 +5933,11 @@
 					button.style.setProperty( '--planet', planet.color );
 					button.onclick = () => moveToPlanet( i );
 					strip.append( button );
-					return { mesh, button, size, d, map, planet };
+					return { mesh, button, size, d, map, planet, albedo, mask, night, localLight, localEye };
 
 				} );
 				scene.add( group );
-				return { group, star, center, sunMesh, corona, orbitLine, bodies, selected: - 1, focus: new THREE.Vector3() };
+				return { group, star, center, sunMesh, corona, orbitLine, bodies, nightFallback, selected: - 1, focus: new THREE.Vector3() };
 
 			}
 
@@ -5101,6 +5960,7 @@
 
 				} );
 				for ( const body of bodies ) body.map.dispose();
+				planetary.nightFallback.dispose();
 				planetary = null;
 				systemFlight = null;
 				el( 'system-strip' ).replaceChildren( el( 'system-overview' ) );
@@ -5125,7 +5985,7 @@
 				bodies.forEach( ( body, i ) => body.button.setAttribute( 'aria-pressed', i === selected ) );
 				el( 'system-name' ).textContent = planet ? planet.name : star.name;
 				el( 'system-stats' ).textContent = planet ?
-					planet.kind + ' · ' + precision.format( planet.radius ) + ' R⊕ · ' + precision.format( planet.orbit ) + ' AU · ' + precision.format( planet.period ) + ' days' :
+					planet.kind + ' · ' + precision.format( planet.radius ) + ' R⊕ · ' + precision.format( planet.orbit ) + ' AU · ' + precision.format( planet.period ) + ' days · ' + precision.format( planet.gravity ) + ' g · ≈' + Math.round( planet.temperature ) + ' K equilibrium' + ( planet.name === 'Earth' ? ' · NASA Earth Observatory' : '' ) :
 					star.type + ' · ' + bodies.length + ( bodies.length === 1 ? ' planet' : ' planets' ) + ' · Compressed orbits';
 				el( 'system-overview' ).textContent = star.name;
 
@@ -5142,12 +6002,18 @@
 				sunMesh.scale.setScalar( starRadius * weight );
 				corona.scale.setScalar( starRadius * weight * 19 );
 				orbitLine.opacity = 0.34 * weight * THREE.MathUtils.smoothstep( range, 0.012, 0.099 );
-				for ( const { planet, mesh, size, d } of bodies ) {
+				for ( const { planet, mesh, size, d, localLight, localEye } of bodies ) {
 
 					const phase = planet.seed * 2.3283064365386963e-10 * turn + skyTime.value * 0.21 * ( 365.256 / planet.period ) ** 0.4;
 					mesh.position.set( d * Math.cos( phase ), 0, d * Math.sin( phase ) );
-					mesh.rotation.y = skyTime.value * 0.12;
+					mesh.rotation.y = skyTime.value * 0.12 - ( planet.name === 'Earth' ? Math.PI / 2 : 0 );
 					mesh.scale.setScalar( size * weight );
+
+					// Keep both vectors in the same planet-local basis as the surface and rings.
+					planetInverse.copy( mesh.quaternion ).invert();
+					localLight.value.copy( mesh.position ).negate().normalize().applyQuaternion( planetInverse );
+					localEye.value.subVectors( camera.position, center.value ).sub( mesh.position )
+						.applyQuaternion( planetInverse ).divideScalar( Math.max( mesh.scale.x, 1e-9 ) );
 
 				}
 
@@ -5205,6 +6071,7 @@
 
 				if ( ! planetary ) return;
 				planetary.selected = index;
+				if ( index >= 0 ) promotePlanet( planetary, index );
 				describePlanet();
 				const body = planetary.bodies[ index ];
 				const end = body ? body.size * ( body.planet.rings ? 9.8 : 6.8 ) / Math.min( 1, camera.aspect ) : systemDistance();
@@ -5250,7 +6117,20 @@
 				const t = planetary.selected < 0 ? THREE.MathUtils.smoothstep( u, 0, 0.46 ) : u;
 				planetary.focus.copy( start ).lerp( offset, t );
 				controls.target.copy( cameraTarget() );
-				camera.position.copy( controls.target ).addScaledVector( direction, distance * ( end / distance ) ** u );
+				// Arc towards the illuminated hemisphere during an explicit visit.
+				// Free wheel zoom and tracking retain their original viewing direction.
+				const view = direction.clone();
+				if ( planetary.selected >= 0 ) {
+
+					const sunward = offset.clone().negate().normalize();
+					const angle = Math.max( 0, view.angleTo( sunward ) - Math.PI * 0.33 );
+					const axis = new THREE.Vector3().crossVectors( view, sunward );
+					if ( axis.lengthSq() < 1e-8 ) axis.crossVectors( view, north );
+					view.applyAxisAngle( axis.normalize(), angle * u );
+
+				}
+
+				camera.position.copy( controls.target ).addScaledVector( view, distance * ( end / distance ) ** u );
 				camera.lookAt( controls.target );
 				if ( u === 1 ) systemFlight = null;
 
@@ -5443,7 +6323,7 @@
 
 				document.addEventListener( 'pointerdown', event => {
 
-					if ( ! el( 'hud-toggle' ).contains( event.target ) ) nucleusFlight = null;
+					if ( ! event.target.closest?.( '#hud-toggle, #sound-toggle' ) ) nucleusFlight = null;
 
 				}, true );
 
@@ -6292,195 +7172,188 @@
 
 			}
 
+			// The same WebGPU device draws the opening. March rays through an
+			// expanding 3D field, then expose the real survey as the gas clears.
 			function createDawn() {
 
 				const canvas = document.createElement( 'canvas' );
-				canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
 				canvas.setAttribute( 'aria-hidden', 'true' );
-				const ctx = canvas.getContext( '2d' );
-				let seed = 342691;
-				const random = () => {
+				canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:5';
+				const device = renderer.backend.device;
+				const context = canvas.getContext( 'webgpu' );
+				const format = navigator.gpu.getPreferredCanvasFormat();
+				context.configure( { device, format, alphaMode: 'premultiplied' } );
+				const params = device.createBuffer( { size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST } );
+				const field = device.createTexture( {
+					size: [ 64, 64, 64 ], dimension: '3d', format: 'rgba8unorm',
+					usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+				} );
+				const noise = new Uint8Array( 64 ** 3 * 4 );
+				let seed = universeSalt ^ 113287;
+				for ( let i = 0; i < noise.length; i ++ ) {
 
 					seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0;
-					return seed / 4294967296;
-
-				};
-
-				const clamp = t => Math.max( 0, Math.min( 1, t ) );
-				const smooth = ( a, b, t ) => {
-
-					const u = clamp( ( t - a ) / ( b - a ) );
-					return u * u * ( 3 - 2 * u );
-
-				};
-
-				function plasma( red, green, blue ) {
-
-					const tile = document.createElement( 'canvas' );
-					const size = 448;
-					tile.width = tile.height = size;
-					const g = tile.getContext( '2d' );
-					const data = g.createImageData( size, size );
-					const grid = Float32Array.from( { length: 8192 }, random );
-
-					function noise( x, y ) {
-
-						const a = Math.floor( x ), b = Math.floor( y ), k = a + 131 * b;
-						x -= a;
-						y -= b;
-						x *= x * ( 3 - 2 * x );
-						y *= y * ( 3 - 2 * y );
-						return ( grid[ k & 8191 ] * ( 1 - x ) + grid[ ( k + 1 ) & 8191 ] * x ) * ( 1 - y ) +
-							( grid[ ( k + 131 ) & 8191 ] * ( 1 - x ) + grid[ ( k + 132 ) & 8191 ] * x ) * y;
-
-					}
-
-					for ( let j = 0; j < size; j ++ ) {
-
-						for ( let i = 0; i < size; i ++ ) {
-
-							const x = i * 2 / size - 1, y = j * 2 / size - 1;
-							const r = Math.sqrt( x * x + y * y );
-							if ( r >= 1 ) continue;
-							const a = noise( x * 5, y * 5 ), b = noise( x * 13, y * 13 );
-							const u = 9 * x + 3 * a + b * 0.75, v = 9 * y + 3 * b + a;
-							const fold = noise( u, v ) * 0.6 + noise( u * 2.3, v * 2.3 ) * 0.27 + noise( u * 6, v * 6 ) * 0.13;
-							const filament = 1 - Math.abs( fold * 2 - 1 );
-							const shell = r + ( a - 0.5 ) * 0.24 + ( fold - 0.5 ) * 0.13;
-							const edge = Math.max( 0, 1 - Math.abs( shell - 0.61 ) * 3.7 );
-							const glow = ( 0.09 + 0.24 * b + 0.62 * filament ** 9 ) * ( edge * edge + 0.53 * ( 1 - r ) );
-							const index = ( j * size + i ) * 4;
-							data.data[ index ] = red;
-							data.data[ index + 1 ] = green + edge * 36;
-							data.data[ index + 2 ] = blue + edge * 28;
-							data.data[ index + 3 ] = 255 * glow * ( 1 - smooth( 0.75, 1, r ) );
-
-						}
-
-					}
-
-					g.putImageData( data, 0, 0 );
-					return tile;
+					noise[ i ] = seed >>> 24;
 
 				}
 
-				const gold = plasma( 255, 122, 30 );
-				const rose = plasma( 235, 49, 115 );
-				const dusk = plasma( 60, 107, 255 );
-				const sparks = Array.from( { length: 520 }, () => {
-
-					const theta = random() * Math.PI * 2;
-					const speed = 0.04 + random() ** 2 * 0.9;
-					return { x: Math.cos( theta ) * speed, y: Math.sin( theta ) * speed, light: random() ** 3 };
-
+				device.queue.writeTexture( { texture: field }, noise, { bytesPerRow: 256, rowsPerImage: 64 }, [ 64, 64, 64 ] );
+				const sampler = device.createSampler( {
+					addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat',
+					magFilter: 'linear', minFilter: 'linear'
 				} );
-
+				const module = device.createShaderModule( { code: `
+					@group(0) @binding(0) var<uniform> state: vec4f;
+					@group(0) @binding(1) var field: texture_3d<f32>;
+					@group(0) @binding(2) var linearSampler: sampler;
+					@vertex fn screen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+						return vec4f(vec2f(f32((i<<1u)&2u), f32(i&2u))*2.-1.,0.,1.);
+					}
+					fn sampleField(p:vec3f) -> vec3f {
+						return textureSampleLevel(field, linearSampler, p/64., 0.).rgb - 0.5;
+					}
+					fn noise01(p:vec2f) -> f32 {
+						return fract(52.982 * fract(dot(p,vec2f(.06711056,.00583715))));
+					}
+					@fragment fn plasma(@builtin(position) pos:vec4f) -> @location(0) vec4f {
+						let t = state.z;
+						let a = max(0.,t-1.15);
+						let p = (pos.xy - .5*state.xy)/state.w;
+						let d = length(p);
+						let heat = smoothstep(.0, .86, t) * (1.-smoothstep(.83,1.13,t));
+						let contraction = 1. - .89*smoothstep(.78,1.13,t);
+						let spike = smoothstep(1.11,1.19,t)*exp(-a*3.6);
+						let r = d/(.078+.92*contraction);
+						let point = (1.-smoothstep(1.12,1.21,t))*(1.+heat*2.);
+						var light = vec3f(.003,.005,.016);
+						light += vec3f(.1,.4,1.)*point*(.00037/(.00019+r*r));
+						light += vec3f(.72,.97,1.)*point*exp(-r*205.)*6.;
+						light += vec3f(.35,.6,1.)*(point+7.*spike)*exp(-abs(p.y)*650.-abs(p.x)*10.);
+						light += vec3f(1.,.71,.47)*spike*2.8*exp(-d*1.8);
+						let radius = .004 + .49*pow(a,.76) + .065*a;
+						let q = d/radius;
+						let cooling = smoothstep(.85,3.3,a);
+						let gold = mix(vec3f(1.,.38,.095),vec3f(.21,.49,1.),cooling);
+						if (a > 0. && q < 1.55) {
+							let stepZ = 2.55/20.;
+							let jitter = noise01(floor(pos.xy));
+							var glow = vec3f(0.);
+							for (var i=0; i<20; i++) {
+								let z = (f32(i)+jitter)*stepZ - 1.275;
+								let v = vec3f(p/radius*(1.-.12*z), z);
+								let radial = length(v);
+								let warp = sampleField(v*3.3 + vec3f(.11*a,0.,.08*a));
+								let x = v*7.5 + warp*2.7;
+								let eddy = sampleField(x + a*.13);
+								let st = x*2.17 + eddy*1.67;
+								let curl = sampleField(st);
+								let n = sampleField(st*2.7+curl*2.);
+								let fine = sampleField(st*6.6+warp+curl);
+								let waves = warp.x*.26 + eddy.y*.18 + curl.z*.09 + n.x*.041 + fine.y*.021;
+								let ridge = radial + waves;
+								let shell = abs(ridge-.83);
+								let knots = clamp(.57 + 1.4*warp.y+.93*eddy.x+.47*curl.y+.21*n.z,0.,1.3);
+								let flow = (.11*exp(-shell*8.) + .45*exp(-shell*65.))*knots*knots;
+								let threads = exp(-abs(waves + .019)*115.)*exp(-abs(radial-.69)*5.);
+								let tint = mix(gold,vec3f(.54,.26,.95),smoothstep(.43,.98,ridge)*(.2+.8*cooling));
+								glow += (flow + .06*threads)*tint + flow*flow*vec3f(1.,.92,.83)*2.;
+							}
+							light += glow*1.36*(1.-smoothstep(1.05,1.54,q))*(1.-smoothstep(2.,5.1,a));
+						}
+						let core = (.012+.4*radius);
+						light += mix(vec3f(1.,.7,.34),vec3f(.32,.54,1.),cooling)*smoothstep(1.10,1.16,t)*
+							(7.*exp(-d/core*2.7-a*1.34)+ exp(-d/(core*.086)-a*.62)*6.);
+						light += gold*exp(-abs(p.y)*85.-d*4.-a*1.7)*smoothstep(1.13,1.18,t)*4.;
+						let rgb = 1. - exp(-light);
+						let alpha = max(max(rgb.x,rgb.y),max(rgb.z,1.-smoothstep(3.,5.85,t)));
+						return vec4f(rgb,alpha);
+					}
+					struct Spark {
+						@builtin(position) pos: vec4f,
+						@location(0) local:vec2f,
+						@location(1) color:vec3f,
+					}
+					@vertex fn debris(@builtin(vertex_index) k:u32, @builtin(instance_index) id:u32) -> Spark {
+						let s = f32(id);
+						let shape = vec2f(f32((k<<1u)&2u),f32(k&2u))*2.-1.;
+						let a = max(0.,state.z-1.15);
+						let z = fract(s*.75487766)*2.-1.;
+						let angle = s*2.39996;
+						let axis = vec2f(cos(angle),sin(angle));
+						let random = textureLoad(field,vec3i(i32(id%64u),i32((id/64u)%64u),24),0);
+						let v = (.11 + random.x*random.x*.9)*pow(a,.79);
+						let distance = max(.06, 1.-v*z*.48);
+						let radius = sqrt(1.-z*z)*v/distance;
+						let size = .0007+pow(random.z,6.)*.0045;
+						let tail = size*(1.+exp(-a*1.5)*15.) + radius*.037*exp(-a*.84);
+						let center = axis*(radius+tail*shape.x) + vec2f(-axis.y,axis.x)*shape.y*size;
+						let tint = mix(vec3f(1.,.48,.16),vec3f(.4,.66,1.),smoothstep(.5,2.,a+random.y-.5));
+						let fade = smoothstep(.01,.22,a)*(1.-smoothstep(1.1,4.9,a));
+						return Spark(vec4f(center*2.*state.w/state.xy,0.,1.),shape,tint*fade*(.14+pow(random.z,4.)*1.4));
+					}
+					@fragment fn mote(s:Spark) -> @location(0) vec4f {
+						let d = dot(s.local,s.local);
+						return vec4f(s.color*(exp(-d*7.)+.13*exp(-d*2.)),0.);
+					}
+				` } );
+				const layout = device.createBindGroupLayout( { entries: [
+					{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
+					{ binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } },
+					{ binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }
+				] } );
+				const bindings = device.createBindGroup( { layout, entries: [
+					{ binding: 0, resource: { buffer: params } },
+					{ binding: 1, resource: field.createView() },
+					{ binding: 2, resource: sampler }
+				] } );
+				const pipelineLayout = device.createPipelineLayout( { bindGroupLayouts: [ layout ] } );
+				const add = { srcFactor: 'one', dstFactor: 'one' };
+				const pipeline = ( vertex, fragment, blend ) => device.createRenderPipeline( {
+					layout: pipelineLayout, vertex: { module, entryPoint: vertex },
+					fragment: { module, entryPoint: fragment, targets: [ { format, blend } ] }
+				} );
+				const plasma = pipeline( 'screen', 'plasma' );
+				const motes = pipeline( 'debris', 'mote', { color: add, alpha: add } );
 				function resize() {
 
-					const ratio = Math.min( devicePixelRatio, Math.sqrt( 1650000 / ( innerWidth * innerHeight ) ) );
-					canvas.width = innerWidth * ratio;
-					canvas.height = innerHeight * ratio;
-
-				}
-
-				function halo( radius, ratio, tint, intensity ) {
-
-					ctx.save();
-					ctx.globalAlpha = clamp( intensity );
-					ctx.scale( radius, radius * ratio );
-					const gradient = ctx.createRadialGradient( 0, 0, 0, 0, 0, 1 );
-					gradient.addColorStop( 0, '#fffef7' );
-					gradient.addColorStop( 0.09, tint );
-					gradient.addColorStop( 0.33, tint + '65' );
-					gradient.addColorStop( 1, tint + '00' );
-					ctx.fillStyle = gradient;
-					ctx.fillRect( - 1, - 1, 2, 2 );
-					ctx.restore();
-
-				}
-
-				function layer( tile, radius, angle, strength ) {
-
-					if ( strength <= 0 ) return;
-					ctx.save();
-					ctx.rotate( angle );
-					ctx.globalAlpha = strength;
-					ctx.drawImage( tile, - radius, - radius, 2 * radius, 2 * radius );
-					ctx.restore();
+					const ratio = Math.min( devicePixelRatio, Math.sqrt( 850000 / ( innerWidth * innerHeight ) ) );
+					canvas.width = Math.max( 1, Math.round( innerWidth * ratio ) );
+					canvas.height = Math.max( 1, Math.round( innerHeight * ratio ) );
 
 				}
 
 				function update( t ) {
 
-					if ( t >= 6 ) {
-
-						canvas.hidden = true;
-						canvas.style.display = 'none';
-						return;
-
-					}
-
-					if ( canvas.hidden ) {
-
-						canvas.hidden = false;
-						canvas.style.display = 'block';
-
-					}
-
-					const w = canvas.width, h = canvas.height, size = Math.sqrt( w * h );
-					const pulse = smooth( 0.15, 1.08, t );
-					const advance = pulse * 0.26 + t * t / ( t + 0.65 ) * 0.4;
-					const ember = 1 - smooth( 1.1, 3.1, t );
-					const heat = 1 - smooth( 1.3, 4.5, t );
-					canvas.style.opacity = 1 - smooth( 3, 6, t );
-					ctx.fillStyle = '#01020a';
-					ctx.fillRect( 0, 0, w, h );
-					ctx.save();
-					ctx.translate( w / 2, h / 2 );
-					ctx.globalCompositeOperation = 'lighter';
-
-					layer( dusk, size * advance * 0.93, - 0.06 * t, smooth( 0.91, 2.8, t ) );
-					layer( rose, size * advance * 0.74, 0.095 * t, smooth( 0.6, 1.7, t ) * ( 1 - smooth( 2.5, 5, t ) ) );
-					layer( gold, size * advance * 1.18, 0.04 * t, pulse * ember );
-
-					ctx.strokeStyle = t < 1.8 ? '#ffe6b4' : '#d7eaff';
-					const extent = size * advance;
-					const trail = 0.002 + 0.15 * ember * pulse;
-					for ( const spark of sparks ) {
-
-						const x = spark.x * extent, y = spark.y * extent;
-						if ( Math.abs( x ) > w * 0.62 || Math.abs( y ) > h * 0.62 ) continue;
-						ctx.globalAlpha = pulse * ( 0.13 + spark.light * 0.77 );
-						ctx.lineWidth = 0.55 + spark.light * 1.1;
-						ctx.beginPath();
-						ctx.moveTo( x * ( 1 - trail ), y * ( 1 - trail ) );
-						ctx.lineTo( x, y );
-						ctx.stroke();
-
-					}
-
-					ctx.globalAlpha = 1;
-					halo( size * ( 0.065 + pulse * 0.62 ), 1, '#ff7b24', 0.66 * ember );
-					halo( size * ( 0.018 + pulse * 0.44 ), 1, '#ffc477', heat );
-					halo( size * ( 0.009 + pulse * 0.16 ), 1, '#fff8dc', heat );
-					halo( size * ( 0.15 + pulse * 0.73 ), 0.009, '#ffbb83', 0.92 * ember );
-					halo( size * 0.57, 0.84, '#467cff', 0.48 * ( 1 - ember ) );
-					ctx.restore();
+					const { width, height } = canvas;
+					canvas.style.opacity = 1 - THREE.MathUtils.smoothstep( t, 4.45, 6 );
+					device.queue.writeBuffer( params, 0, new Float32Array( [ width, height, t, Math.sqrt( width * height ) ] ) );
+					const encoder = device.createCommandEncoder();
+					const pass = encoder.beginRenderPass( { colorAttachments: [
+						{ view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [ 0, 0, 0, 0 ] }
+					] } );
+					pass.setBindGroup( 0, bindings );
+					pass.setPipeline( plasma );
+					pass.draw( 3 );
+					pass.setPipeline( motes );
+					pass.draw( 3, 13200 );
+					pass.end();
+					device.queue.submit( [ encoder.finish() ] );
 
 				}
 
 				function dispose() {
 
 					window.removeEventListener( 'resize', resize );
+					context.unconfigure();
+					field.destroy();
+					params.destroy();
 					canvas.remove();
-					for ( const tile of [ canvas, gold, rose, dusk ] ) tile.width = tile.height = 1;
 
 				}
 
 				resize();
 				document.body.appendChild( canvas );
 				window.addEventListener( 'resize', resize );
-				update( 0 );
 				return { update, dispose };
 
 			}
@@ -6488,7 +7361,7 @@
 			let intro = null;
 			const introSession = 'asteria.intro.v1';
 			const introChapters = [
-				[ 1.5, 4.7, 'The Big Bang' ],
+				[ 1.87, 5.03, 'The Big Bang' ],
 				[ 5.5, 9.3, 'The observable universe' ],
 				[ 11.4, 14.7, 'The cosmic web' ],
 				[ 18, 21.2, 'The Milky Way' ],
@@ -6533,6 +7406,7 @@
 				document.body.classList.add( 'intro' );
 				showSol();
 				intro = { elapsed: 0, dawn: createDawn() };
+				soundtrack.start( intro );
 				controls.enabled = false;
 				el( 'skip-intro' ).focus( { preventScroll: true } );
 
@@ -6541,6 +7415,7 @@
 			function finishIntro( arrive ) {
 
 				if ( ! intro ) return;
+				soundtrack.finish();
 				intro.dawn?.dispose();
 				intro = null;
 				document.body.classList.remove( 'intro' );
@@ -6592,7 +7467,7 @@
 				// Physical distances are in thousands of light-years. The final leg
 				// follows Sol in the rotating frame used by the star picker.
 				const scale = scaleFactor.value;
-				const far = 3.2 * universeRadius * scale / Math.min( 1, camera.aspect );
+				const far = 2.4 * universeRadius * scale / Math.min( 1, camera.aspect );
 				const web = 1060000 * scale;
 				const galaxy = homeDistance();
 				const distance = far * ( web / far ) ** smooth( t, 8, 13 ) *
