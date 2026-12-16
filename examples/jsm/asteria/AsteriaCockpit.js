@@ -1,19 +1,21 @@
 import * as THREE from 'three/webgpu';
 
-// Camera-local flight deck. The canopy is one vertex-coloured mesh and the
-// instrument cluster is one backlit display. No extra lights or render passes.
+// A rigid flight deck with a separate eye transform for looking around.
+// Bake the cabin lights into the bevels so the instruments remain readable
+// even on the night side, without adding lights to the planet scene.
 export function createCockpit( camera ) {
 
-	const cabin = new THREE.Group();
-	cabin.name = 'Asteria · Flight deck';
-	cabin.visible = false;
-	camera.add( cabin );
+	const eye = new THREE.Group(), cabin = new THREE.Group();
+	eye.name = 'Asteria · Flight deck';
+	eye.visible = false;
+	camera.add( eye );
+	eye.add( cabin );
 
 	const trim = new THREE.MeshBasicMaterial( { vertexColors: true, side: THREE.DoubleSide, toneMapped: false, fog: false } );
 	const frame = new THREE.Mesh( new THREE.BufferGeometry(), trim );
 	const canvas = document.createElement( 'canvas' );
-	canvas.width = 768;
-	canvas.height = 192;
+	canvas.width = 840;
+	canvas.height = 210;
 	const ctx = canvas.getContext( '2d' );
 	const map = new THREE.CanvasTexture( canvas );
 	map.colorSpace = THREE.SRGBColorSpace;
@@ -22,29 +24,71 @@ export function createCockpit( camera ) {
 	const display = new THREE.Mesh( new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial( {
 		map, toneMapped: false, fog: false
 	} ) );
-	frame.name = 'Canopy, console and switchgear';
+	frame.name = 'Canopy, consoles and switchgear';
 	display.name = 'Flight instruments';
 	cabin.add( frame, display );
 
+	const black = 0x070b11, graphite = 0x1e2936, steel = 0x445568, satin = 0x8294a2;
+	const teal = 0x215066, cyan = 0x83fff3, amber = 0xffaa53;
 	let aspect = 0, refresh = 0;
-	const black = 0x060a11, graphite = 0x101b25, steel = 0x344658, satin = 0x597384;
-	const teal = 0x1b5963, cyan = 0x83fff3, amber = 0xffaa53;
 
-	// Projected coordinates use the half-height as their unit. Each rail has
-	// an actual depth profile, so highlights and inset controls stay aligned.
 	function build( width ) {
 
-		const xyz = [], colors = [];
-		const col = new THREE.Color();
-		function face( color, ...points ) {
+		const xyz = [], colors = [], indices = [];
+		const col = new THREE.Color(), p = new THREE.Vector3();
+		const origin = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), front = new THREE.Vector3();
 
-			col.set( color );
-			for ( let i = 2; i < points.length; i ++ ) {
+		// Local mounting plane of each bank. Positive depth is towards the pilot.
+		function mount( x, y, z, yaw, pitch, roll = 0 ) {
 
-				for ( const [ x, y, d ] of [ points[ 0 ], points[ i - 1 ], points[ i ] ] ) {
+			origin.set( x, y, z );
+			const rotation = new THREE.Euler( pitch, yaw, roll, 'YXZ' );
+			right.set( 1, 0, 0 ).applyEuler( rotation );
+			up.set( 0, 1, 0 ).applyEuler( rotation );
+			front.set( 0, 0, 1 ).applyEuler( rotation );
 
-					xyz.push( x * d, y * d, - d );
-					colors.push( col.r, col.g, col.b );
+		}
+
+		function vertex( x, y, z, color, light = 1 ) {
+
+			p.copy( origin ).addScaledVector( right, x ).addScaledVector( up, y ).addScaledVector( front, z );
+			xyz.push( p.x, p.y, p.z );
+			col.set( color ).multiplyScalar( light );
+			colors.push( col.r, col.g, col.b );
+
+		}
+
+		function quad( a, b, c, d ) {
+
+			indices.push( a, b, c, a, c, d );
+
+		}
+
+		// Machined plate with an extruded edge, chamfer and a recessed seam.
+		function plate( x, y, z, w, h, depth, color, radius = 0.006, luminous = false ) {
+
+			const r = Math.min( radius, w / 2, h / 2 );
+			const bevel = Math.min( r * 0.6, depth * 0.44 );
+			const segments = r > 0.009 ? 5 : 2;
+			const n = segments * 4;
+			const start = xyz.length / 3;
+			for ( let layer = 0; layer < 3; layer ++ ) {
+
+				for ( let i = 0; i < n; i ++ ) {
+
+					const corner = Math.floor( i / segments );
+					const a = ( corner + i % segments / ( segments - 1 ) ) * Math.PI / 2;
+					const u = Math.cos( a ), v = Math.sin( a );
+					const size = layer === 2 ? r - bevel : r;
+					const dx = ( corner === 0 || corner === 3 ? 1 : - 1 ) * ( w / 2 - r ) + u * size;
+					const dy = ( corner < 2 ? 1 : - 1 ) * ( h / 2 - r ) + v * size;
+					const lit = Math.max( 0, 0.85 * v - 0.45 * u );
+					const light = layer === 0 ? 0.19 : layer === 1 ? 0.27 + lit * 2.4 : 0.82 + dy / h * 0.5;
+					vertex( x + dx, y + dy, z - ( layer === 0 ? depth : layer === 1 ? bevel : 0 ), color, luminous ? 1 : light );
+					const at = start + n * layer;
+					const j = ( i + 1 ) % n;
+					if ( layer ) quad( at + i - n, at + j - n, at + j, at + i );
+					if ( layer === 2 && i > 1 ) indices.push( at, at + i - 1, at + i );
 
 				}
 
@@ -52,108 +96,170 @@ export function createCockpit( camera ) {
 
 		}
 
-		function bar( x, y, w, h, d, tint ) {
+		function strip( x, y, z, w, h, color ) {
 
-			face( tint, [ x - w, y + h, d ], [ x + w, y + h, d ], [ x + w, y - h, d ], [ x - w, y - h, d ] );
+			plate( x, y, z, w, h, 0.002, color, 0.001, true );
 
 		}
 
-		function dial( x, y, r, d ) {
+		function dial( x, y, radius, color ) {
 
-			const pt = ( i, size, depth ) => [ x + r * size * Math.sin( i * Math.PI / 12 ), y + r * size * Math.cos( i * Math.PI / 12 ), depth ];
-			for ( let i = 0; i < 24; i ++ ) {
+			const r = radius;
+			plate( x, y, 0.009, 2.45 * r, 2.45 * r, 0.012, black, r * 1.3 );
+			plate( x, y, 0.024, 2 * r, 2 * r, 0.017, satin, r );
+			plate( x, y, 0.028, 1.66 * r, 1.66 * r, 0.009, graphite, r );
+			for ( let i = - 8; i <= 8; i ++ ) {
 
-				face( i % 2 ? steel : satin, pt( i, 1, d ), pt( i + 1, 1, d ), pt( i + 1, .76, d - .014 ), pt( i, .76, d - .014 ) );
-				face( graphite, pt( i, .76, d - .014 ), pt( i + 1, .76, d - .014 ), [ x, y, d - .014 ] );
+				const a = i * 0.32;
+				strip( x + 1.11 * r * Math.sin( a ), y + 1.11 * r * Math.cos( a ), 0.01, 0.002, 0.003, i < 3 ? color : steel );
 
 			}
 
-			bar( x, y + r * .35, r * .08, r * .28, d - .015, 0xc2dadf );
+			strip( x, y + r * 0.47, 0.029, 0.003, r * 0.55, color );
 
 		}
 
-		const w = Math.min( .52, width * .77 );
-		const h = w / 4, y = - .963 + h;
-		const edge = Math.min( .12, width * .129 );
-		const d = .69;
-		display.position.set( 0, y * d, - d );
-		display.scale.set( w * 2 * d, h * 2 * d, 1 );
+		// Tubular canopy members follow a full 3D path past both shoulders.
+		function rail( path, r, color, luminous = false ) {
+
+			const tangent = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
+			const start = xyz.length / 3;
+			for ( let i = 0; i < path.length; i ++ ) {
+
+				const centre = path[ i ];
+				tangent.subVectors( path[ Math.min( i + 1, path.length - 1 ) ], path[ Math.max( 0, i - 1 ) ] ).normalize();
+				if ( i === 0 ) {
+
+					a.set( 0, 1, 0 );
+					if ( Math.abs( tangent.y ) > 0.95 ) a.set( 1, 0, 0 );
+
+				}
+
+				b.crossVectors( tangent, a ).normalize();
+				a.crossVectors( b, tangent );
+				for ( let k = 0; k < 12; k ++ ) {
+
+					const u = Math.cos( k * Math.PI / 6 ), v = Math.sin( k * Math.PI / 6 );
+					p.copy( centre ).addScaledVector( a, r * u ).addScaledVector( b, r * v );
+					xyz.push( p.x, p.y, p.z );
+					const key = Math.max( 0, u * a.y + v * b.y + 0.24 * ( u * a.z + v * b.z ) );
+					col.set( color ).multiplyScalar( luminous ? 1 : 0.26 + key + 1.5 * key ** 8 );
+					colors.push( col.r, col.g, col.b );
+					const j = start + 12 * i;
+					const next = ( k + 1 ) % 12;
+					if ( i ) quad( j + k - 12, j + next - 12, j + next, j + k );
+
+				}
+
+			}
+
+		}
+
+		const w = Math.min( 0.43, width * 0.56 );
+		const h = w / 4;
+		const y = - 0.682 + h * 1.16;
+		const pitch = - 0.28;
+		const rim = w + 0.061;
+		mount( 0, y, - 0.72, 0, pitch );
+		display.position.copy( origin ).addScaledVector( front, 0.002 );
+		display.rotation.x = pitch;
+		display.scale.set( 2 * w, 2 * h, 1 );
+		plate( 0, - 0.26, - 0.19, 2.34, 0.71, 0.28, graphite, 0.085 );
+		plate( 0, - 0.11, - 0.035, rim * 2 + 0.052, 2 * h + 0.31, 0.27, steel, 0.055 );
+		plate( 0, - 0.08, - 0.01, rim * 2 + 0.026, 2 * h + 0.222, 0.05, graphite, 0.028 );
+		plate( 0, 0, 0.001, w * 2 + 0.017, 2 * h + 0.02, 0.024, black, 0.009 );
+		plate( 0, h + 0.029, 0.024, 2 * rim + 0.018, 0.032, 0.128, black, 0.012 );
+		strip( 0, h + 0.022, 0.025, w * 1.87, 0.002, teal );
+		plate( 0, - h - 0.051, 0.01, 2 * w, 0.058, 0.03, black );
+		for ( let i = - 4; i <= 4; i ++ ) {
+
+			plate( i * w / 5, - h - 0.05, 0.021, w / 6, 0.036, 0.013, steel );
+			strip( i * w / 5, - h - 0.043, 0.022, w / 14, 0.003, i === 1 ? amber : cyan );
+
+		}
 
 		for ( const s of [ - 1, 1 ] ) {
 
-			function panel( tint, ...points ) {
+			mount( 0, y, - 0.72, 0, pitch );
+			dial( s * ( w + 0.032 ), 0, 0.019, cyan );
+			for ( let i = 0; i < 3; i ++ ) strip( s * ( w + 0.031 ), 0.033 + i * 0.006, - 0.007, 0.019, 0.003, i ? teal : amber );
 
-				face( tint, ...points.map( ( [ x, y, d ] ) => [ x * s, y, d ] ) );
-
-			}
-
-			// Laminated canopy arch with a recessed seal and a pair of light pipes.
-			const path = [
-				[ width + edge * .38, - .98, .69 ], [ width * .91, - .49, .83 ],
-				[ width * .978, .36, .95 ], [ width * .83, .77, 1.09 ],
-				[ width * .51, .988, 1.16 ], [ width * .34, 1.22, 1.22 ]
+			const v = ( x, y, z ) => new THREE.Vector3( x * s, y, z );
+			const post = THREE.MathUtils.clamp( 0.88 * width, 0.48, 1.51 );
+			const arch = [
+				v( post * 0.83, - 0.68, - 0.85 ), v( post, - 0.35, - 1.01 ), v( post * 1.11, 0.32, - 1.1 ),
+				v( post * 0.95, 0.78, - 1.17 ), v( post * 0.64, 1.12, - 1.22 ), v( 0, 1.32, - 1.25 )
 			];
-			const rib = ( start, end, tint, inset ) => {
+			const offset = ( dx, dy, dz ) => arch.map( pt => pt.clone().add( v( dx, dy, dz ) ) );
+			rail( arch, 0.065, graphite );
+			rail( offset( - 0.045, - 0.038, - 0.021 ), 0.022, satin );
+			rail( offset( 0, 0, 0.049 ), 0.034, steel );
+			rail( offset( - 0.024, - 0.011, 0.071 ), 0.006, teal );
+			rail( offset( - 0.024, - 0.011, 0.076 ), 0.002, cyan, true );
+			const lintel = [ arch[ 3 ], v( 1.55, 0.93, - 0.67 ), v( 1.57, 1.02, 0.1 ), v( 1.36, 0.95, 0.82 ) ];
+			rail( lintel, 0.066, steel );
+			rail( lintel.map( pt => pt.clone().add( v( - 0.05, - 0.05, 0 ) ) ), 0.021, graphite );
+			rail( [ v( 1.22, - 0.56, 0.42 ), v( 1.56, 0.1, 0.32 ), lintel[ 2 ] ], 0.085, graphite );
+			rail( [ arch[ 1 ], v( 1.36, - 0.38, - 0.52 ), v( 1.38, - 0.36, 0.71 ) ], 0.081, graphite );
+			rail( [ arch[ 1 ], v( 1.35, - 0.294, - 0.52 ), v( 1.37, - 0.27, 0.71 ) ], 0.018, satin );
 
-				for ( let i = 1; i < path.length; i ++ ) {
+			// Inboard angled switch panel, then the horizontal side console.
+			mount( s * ( rim + 0.275 ), - 0.52, - 0.707, - s * 0.39, - 0.51, s * 0.19 );
+			plate( 0, - 0.17, - 0.024, 0.628, 0.681, 0.26, graphite, 0.061 );
+			plate( 0, 0, - 0.004, 0.6, 0.285, 0.072, steel, 0.024 );
+			plate( 0, 0, 0, 0.583, 0.265, 0.021, graphite, 0.019 );
+			plate( 0, 0.096, 0.013, 0.602, 0.055, 0.07, black, 0.017 );
+			for ( let i = - 4; i <= 4; i ++ ) {
 
-					const offset = ( j, t ) => {
-
-						const [ x, y, z ] = path[ j ];
-						return [ x + t * edge, y + t * edge * Math.max( 0, j - 2 ) * .64, z + inset ];
-
-					};
-
-					panel( tint, offset( i - 1, start ), offset( i - 1, end ), offset( i, end ), offset( i, start ) );
-
-				}
-
-			};
-
-			rib( - .65, 1.7, black, .025 );
-			rib( - .59, - .51, satin, .009 );
-			rib( - .48, .52, steel, 0 );
-			rib( - .42, .32, graphite, - .015 );
-			rib( - .32, - .25, teal, - .017 );
-			rib( - .29, - .269, cyan, - .02 );
-			rib( .35, .46, black, - .02 );
-			for ( let j = 1; j < 5; j ++ ) {
-
-				const [ x, y, z ] = path[ j ];
-				bar( x * s, y, edge * .56, .036, z - .032, black );
-				bar( x * s, y + .006, edge * .48, .022, z - .045, steel );
-				dial( x * s, y + .006, edge * .144, z - .046 );
+				const x = i * 0.057;
+				const color = i === s * 3 ? amber : cyan;
+				strip( x, 0.098, 0.014, 0.042, 0.006, i % 3 ? teal : color );
+				plate( x, 0.016, 0.006, 0.049, 0.087, 0.01, black );
+				plate( x, 0.016, 0.023, 0.038, 0.068, 0.02, steel, 0.007 );
+				plate( x, 0.013, 0.025, 0.031, 0.043, 0.006, graphite );
+				strip( x, 0.008, 0.026, 0.019, 0.005, i % 3 ? color : teal );
+				if ( i % 3 === 0 ) dial( x, - 0.078, 0.029, color );
+				else for ( let j = 0; j < 5; j ++ ) strip( x, - 0.097 + j * 0.011, 0.003, 0.035, 0.006, j < 2 ? teal : black );
 
 			}
 
-			// Sloped instrument binnacle and its anti-glare lip.
-			const top = y + h + .049;
-			const outer = w + Math.min( .09, width * .1 );
-			panel( graphite, [ 0, - 1.2, .64 ], [ 0, top, .79 ], [ outer, top, .79 ], [ outer + .18, - 1.2, .65 ] );
-			panel( steel, [ 0, top, .79 ], [ 0, top + .024, .97 ], [ outer - .018, top + .024, .97 ], [ outer, top, .79 ] );
-			panel( black, [ 0, top - .019, .735 ], [ 0, top, .73 ], [ outer, top, .73 ], [ outer, top - .019, .73 ] );
-			panel( black, [ outer - .03, top, .81 ], [ width + .1, - .57, .94 ], [ width + .1, - 1.2, .8 ], [ outer - .03, - 1.2, .8 ] );
-			const span = width - outer;
-			if ( span > .16 ) {
+			mount( 1.195 * s, - 0.876, 0, - s * Math.PI / 2, 0 );
+			plate( 0, 0, 0, 1.91, 1.08, 0.27, graphite, 0.08 );
+			mount( s * 1.016, - 0.59, - 0.025, - s * Math.PI / 2, - 1.08 );
+			plate( 0, - 0.1, - 0.037, 1.46, 0.66, 0.24, black, 0.05 );
+			for ( let bank = - 1; bank <= 1; bank ++ ) {
 
-				panel( steel, [ outer, top - .04, .79 ], [ width, - .55, .89 ], [ width, - .58, .83 ], [ outer, top - .069, .77 ] );
-				panel( graphite, [ outer + .018, top - .085, .77 ], [ width, - .608, .82 ], [ width, - 1.1, .69 ], [ outer + .19, - 1.1, .69 ] );
-				for ( let i = 0; i < Math.floor( span * 10 ) - 1; i ++ ) {
+				const x = bank * 0.44;
+				plate( x, 0, - 0.015, 0.42, 0.377, 0.08, steel, 0.027 );
+				plate( x, 0, 0, 0.402, 0.35, 0.018, graphite, 0.017 );
+				dial( x - 0.098, 0.02, 0.061, bank ? amber : cyan );
+				for ( let i = 0; i < 4; i ++ ) {
 
-					const x = ( outer + .14 + i * .099 ) * s;
-					bar( x, - .783, .044, .068, .684, black );
-					bar( x, - .78, .032, .051, .67, steel );
-					bar( x, - .782, .032, .034, .661, graphite );
-					bar( x, - .798, .021, .004, .65, i % 4 === 1 ? amber : cyan );
-					for ( let j = 0; j < 4; j ++ ) bar( x, - .892 - .027 * j, .041, .007, .64, steel );
+					const dx = x + 0.025 + i * 0.043;
+					plate( dx, 0.025, 0.005, 0.03, 0.23, 0.01, black );
+					plate( dx, 0.055 * Math.cos( bank + i ), 0.029, 0.035, 0.053, 0.027, satin );
+					strip( dx, - 0.13, 0.004, 0.024, 0.011, i === 2 ? amber : cyan );
 
 				}
 
 			}
 
-			const knob = Math.min( .039, width * .04 );
-			dial( s * ( w + knob * 1.36 ), y, knob, .652 );
-			for ( let i = 0; i < 3; i ++ ) bar( s * ( w + knob * 1.36 ), y + knob * ( 1.35 + i * .4 ), knob * .51, knob * .095, .64, i ? steel : amber );
+			rail( [ v( 0.72, - 0.88, - 0.48 ), v( 0.72, - 0.67, - 0.38 ), v( 0.72, - 0.67, 0.15 ), v( 0.72, - 0.87, 0.24 ) ], 0.027, satin );
+
+		}
+
+		mount( 0, - 1.18, 0, 0, - Math.PI / 2 );
+		plate( 0, 0, 0, 2.6, 2.25, 0.13, black, 0.045 );
+		mount( 0, - 1.015, - 0.87, 0, 0 );
+		plate( 0, 0, 0, 2.27, 0.55, 0.15, black, 0.025 );
+		for ( const s of [ - 1, 1 ] ) {
+
+			mount( s * 0.21, - 1.077, - 0.644, 0, - 0.72 );
+			plate( 0, 0, 0, 0.287, 0.233, 0.084, steel, 0.031 );
+			for ( let i = - 3; i <= 3; i ++ ) plate( 0, i * 0.029, 0.009, 0.241, 0.019, 0.012, graphite );
+			mount( s * 0.807, - 0.981, 0, - s * Math.PI / 2, 0 );
+			plate( 0, 0, 0, 1.79, 0.51, 0.23, graphite, 0.035 );
+			strip( 0, 0.077, 0.002, 1.45, 0.006, teal );
 
 		}
 
@@ -161,86 +267,123 @@ export function createCockpit( camera ) {
 		frame.geometry = new THREE.BufferGeometry();
 		frame.geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( xyz, 3 ) );
 		frame.geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( colors, 3 ) );
+		frame.geometry.setIndex( indices );
 
 	}
+
+	const attitude = new THREE.Quaternion(), delta = new THREE.Quaternion();
+	const previous = new THREE.Quaternion(), look = new THREE.Euler( 0, 0, 0, 'YXZ' );
+	const vertical = new THREE.Vector3();
+	const reduced = matchMedia( '(prefers-reduced-motion: reduce)' );
 
 	function reading( value, rate ) {
 
 		const n = Math.abs( value );
+		if ( n >= 9.46073e15 ) {
+
+			const ly = n / 9.46073e15;
+			const unit = ly >= 1e9 ? 1e9 : ly >= 1e6 ? 1e6 : 1;
+			return Number( ( ly / unit ).toPrecision( 3 ) ) + ( unit === 1e9 ? ' Gly' : unit === 1e6 ? ' Mly' : ' ly' ) + ( rate ? '/s' : '' );
+
+		}
+
 		const i = Math.min( 4, Math.max( 0, Math.floor( Math.log10( n || 1 ) / 3 ) ) );
 		const size = Number( ( value / 1000 ** i ).toPrecision( 3 ) );
 		return size + ' ' + [ 'm', 'km', 'Mm', 'Gm', 'Tm' ][ i ] + ( rate ? '/s' : '' );
 
 	}
 
+	const glass = ctx.createLinearGradient( 0, 0, 0, 210 );
+	glass.addColorStop( 0, '#163447' );
+	glass.addColorStop( 0.52, '#061520' );
+	glass.addColorStop( 1, '#06101a' );
+
 	function draw( speed, altitude, thrust, heat ) {
 
-		const aqua = '#8cfff0', gold = '#ffb35d';
-		ctx.fillStyle = '#030b13';
-		ctx.fillRect( 0, 0, 768, 192 );
-		ctx.fillStyle = '#0a202c';
-		for ( let x = 0; x < 768; x += 16 ) ctx.fillRect( x, 0, 1, 192 );
-		for ( let y = 0; y < 192; y += 16 ) ctx.fillRect( 0, y, 768, 1 );
+		const aqua = '#8cfff0', gold = heat > 0.8 ? '#ff7957' : '#ffbf71';
+		ctx.fillStyle = glass;
+		ctx.fillRect( 0, 0, 840, 210 );
 		ctx.textAlign = 'center';
-		for ( const left of [ true, false ] ) {
+		for ( let side = - 1; side <= 1; side += 2 ) {
 
-			const x = left ? 151 : 617;
-			ctx.font = '500 21px monospace';
-			ctx.fillStyle = '#95c4d2';
-			ctx.fillText( left ? 'VELOCITY' : 'ALTITUDE', x, 36 );
-			ctx.fillStyle = '#efffff';
-			ctx.font = 'bold 42px monospace';
-			ctx.fillText( reading( left ? speed : altitude, left ), x, 90, 277 );
+			const left = side < 0;
+			const x = 420 + side * 259;
+			ctx.font = '600 27px monospace';
+			ctx.fillStyle = '#bfdfec';
+			ctx.fillText( left ? 'VELOCITY' : altitude < 0 ? 'DEPTH' : 'ALTITUDE', x, 39 );
+			ctx.fillStyle = '#f3ffff';
+			ctx.font = 'bold 49px monospace';
+			ctx.fillText( reading( left ? speed : Math.abs( altitude ), left ), x, 98, 296 );
 			ctx.fillStyle = left ? aqua : gold;
-			ctx.font = '500 20px monospace';
-			ctx.fillText( left ? 'THRUST' : 'HEAT', x, 132 );
+			ctx.font = '600 26px monospace';
+			ctx.fillText( left ? 'THRUST' : 'HEAT', x, 147 );
 			for ( let k = 0; k < 22; k ++ ) {
 
 				ctx.fillStyle = k < Math.round( 22 * ( left ? thrust : heat ) ) ? ( left ? aqua : gold ) : '#213444';
-				ctx.fillRect( x - 130 + k * 12, 147, 9, 23 );
+				ctx.fillRect( x - 141 + k * 13, 161, 10, 23 );
 
 			}
 
 		}
 
+		// Local vertical in ship space gives roll and pitch, independent of head turn.
+		vertical.set( 0, 1, 0 ).applyQuaternion( delta.copy( attitude ).invert() );
 		ctx.save();
-		ctx.translate( 384, 95 );
+		ctx.translate( 420, 105 );
 		for ( let i = 0; i < 48; i ++ ) {
 
 			ctx.fillStyle = i % 4 ? '#427481' : aqua;
-			ctx.fillRect( - 1, - 77, 2, i % 4 ? 5 : 10 );
+			ctx.fillRect( - 1, - 96, 3, i % 4 ? 5 : 10 );
 			ctx.rotate( Math.PI / 24 );
 
 		}
 
-		ctx.strokeStyle = aqua;
-		ctx.lineWidth = 3;
+		ctx.save();
 		ctx.beginPath();
-		ctx.moveTo( 0, - 41 );
-		ctx.lineTo( 42, 27 );
-		ctx.lineTo( 0, 13 );
-		ctx.lineTo( - 42, 27 );
-		ctx.closePath();
+		ctx.arc( 0, 0, 79, 0, 2 * Math.PI );
+		ctx.clip();
+		ctx.rotate( Math.atan2( vertical.x, vertical.y ) );
+		ctx.translate( 0, - 85 * Math.asin( THREE.MathUtils.clamp( vertical.z, - 1, 1 ) ) );
+		ctx.fillStyle = '#126178';
+		ctx.fillRect( - 80, - 230, 160, 230 );
+		ctx.fillStyle = '#593626';
+		ctx.fillRect( - 80, 0, 160, 230 );
+		ctx.fillStyle = '#bdebf4';
+		for ( let j = - 8; j <= 8; j ++ ) {
+
+			const len = j === 0 ? 80 : j % 2 ? 13 : 24;
+			ctx.fillRect( - len, j * 15 - 1, len * 2, 2 );
+
+		}
+
+		ctx.restore();
+		ctx.strokeStyle = '#011427';
+		ctx.lineWidth = 11;
+		ctx.beginPath();
+		ctx.moveTo( - 58, 0 );
+		ctx.lineTo( - 17, 0 );
+		ctx.lineTo( 0, 11 );
+		ctx.lineTo( 17, 0 );
+		ctx.lineTo( 58, 0 );
 		ctx.stroke();
-		ctx.fillStyle = heat > .8 ? gold : aqua;
-		ctx.fillRect( - 3, 25, 6, 4 + 28 * thrust );
+		ctx.strokeStyle = '#ffe082';
+		ctx.lineWidth = 6;
+		ctx.stroke();
 		ctx.restore();
 		map.needsUpdate = true;
 
 	}
 
-	function update( dt, { active, heat = 0, thrust = 0, speed = 0, altitude = 0 } ) {
+	function update( dt, { active, heat = 0, thrust = 0, speed = 0, altitude = 0, lookYaw = 0, lookPitch = 0 } ) {
 
 		if ( ! active ) {
 
-			cabin.visible = false;
+			eye.visible = false;
 			refresh = 0;
 			return;
 
 		}
 
-		cabin.visible = true;
-		const factor = Math.tan( camera.getEffectiveFOV() * Math.PI / 360 );
 		if ( camera.aspect !== aspect ) {
 
 			aspect = camera.aspect;
@@ -248,7 +391,31 @@ export function createCockpit( camera ) {
 
 		}
 
+		eye.quaternion.setFromEuler( look.set( lookPitch, - lookYaw, 0 ) ).invert();
+		attitude.multiplyQuaternions( camera.quaternion, eye.quaternion );
+		const factor = Math.tan( camera.getEffectiveFOV() * Math.PI / 360 );
 		cabin.scale.set( factor, factor, 1 );
+
+		// Eye travel, in deck space. A turn shifts nearby controls more than
+		// distant canopy members. Keep the exterior camera and flight path intact.
+		if ( ! eye.visible || reduced.matches ) {
+
+			cabin.position.set( 0, 0, 0 );
+
+		} else {
+
+			delta.copy( previous ).invert().multiply( attitude );
+			const rate = Math.sign( delta.w ) / Math.max( dt, 0.001 );
+			const lean = Math.sin( lookYaw ) * - 0.065 - 0.023 * Math.tanh( delta.y * rate );
+			const rise = - 0.036 * Math.sin( lookPitch ) + 0.018 * Math.tanh( delta.x * rate );
+			cabin.position.x = THREE.MathUtils.damp( cabin.position.x, lean * factor, 9, dt );
+			cabin.position.y = THREE.MathUtils.damp( cabin.position.y, rise * factor, 9, dt );
+			cabin.position.z = THREE.MathUtils.damp( cabin.position.z, - 0.019 * thrust, 7, dt );
+
+		}
+
+		previous.copy( attitude );
+		eye.visible = true;
 		refresh -= dt;
 		if ( refresh <= 0 ) {
 
@@ -261,7 +428,7 @@ export function createCockpit( camera ) {
 
 	function dispose() {
 
-		cabin.removeFromParent();
+		eye.removeFromParent();
 		frame.geometry.dispose();
 		trim.dispose();
 		display.geometry.dispose();

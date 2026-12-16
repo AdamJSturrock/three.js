@@ -231,7 +231,7 @@
 			#explore-system { width:100%; margin-top:7px; border:1px solid #a4f2e94d; background:#13313f; color:#c4fff1; font-size:12px; padding:7px }
 			#explore-system:hover { background:#225567 }
 			body.planetary :is(#survey,#caption,#observatory,#measure,#galaxy-settings,#explorer-log,#camera-speed,header dl) { display:none !important }
-			body.planetary nav button:not(#home,#here,#web,#pause,#cinematic,#timeline) { display:none }
+			body.planetary nav button:not(#home,#here,#web,#pause,#cinematic,#timeline,#pilot-space) { display:none }
 			body.piloting > :is(footer,header,#survey,#galaxy-settings,#explorer-log,#hint,#divide), body.clean #flight-hud, #flight-hud [hidden], #boarding [hidden] { display:none !important }
 			#boarding { display:flex; justify-content:center; gap:7px; pointer-events:auto; margin:9px 0 0 }
 			#flight-hud { position:fixed; inset:0; z-index:2; padding:max(23px,env(safe-area-inset-top)) 3vw; pointer-events:none; text-shadow:0 1px 5px #02060d; background:linear-gradient(#03081990,transparent 22%,transparent 72%,#020713aa); font-variant-numeric:tabular-nums }
@@ -268,7 +268,8 @@
 			}
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
-			#flight-route { display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
+			#flight-actions button[aria-pressed=true] { background:#b8f5e8; color:#041d22 }
+			#flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
 			#flight-hud.cockpit #pilot-hint { display:none }
 			@media(min-width:781px) { #flight-hud.cockpit #flight-bar { bottom:10px } #flight-hud.cockpit #flight-actions { justify-content:space-between; width:96%; max-width:1440px } #flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto } }
@@ -367,7 +368,7 @@
 			#universe-seed::placeholder { color:#aabed3 }
 			#seed-controls button { font-size:12px; padding:7px }
 			#generate-seed { background:#b8f5e8; color:#05171a }
-			body.universe :is(#observatory,#galaxy-settings,#survey,#explorer-log),body.universe nav button:not(#web,#universe,#home,#here,#cinematic,#timeline) { display:none }
+			body.universe :is(#observatory,#galaxy-settings,#survey,#explorer-log),body.universe nav button:not(#web,#universe,#home,#here,#cinematic,#timeline,#pilot-space) { display:none }
 			@media(max-width:720px) {
 				#cosmos { text-align:left; font-size:12px }
 				#cosmos small { font-size:9px; letter-spacing:.03em }
@@ -417,7 +418,7 @@
 			<div id="flight-lift"><button id="rise" aria-label="Climb">↑</button><button id="dive" aria-label="Descend">↓</button></div>
 			<div id="flight-deck">
 				<div id="instruments">
-					<div><small>Altitude</small><b id="flight-alt"></b></div>
+					<div><small id="height-label">Altitude</small><b id="flight-alt"></b></div>
 					<div><small>Speed</small><b id="flight-speed"></b></div>
 					<div id="flight-heat" hidden><span id="heat-level"></span>Atmospheric heating</div>
 				</div>
@@ -430,6 +431,9 @@
 						<button id="touchdown" aria-keyshortcuts="L" title="Land (L)" class="burn">Land</button>
 						<button id="takeoff">Lift off</button>
 						<button id="flight-camera" aria-keyshortcuts="V" title="Switch camera (V)">Cockpit</button>
+						<button id="flight-look" aria-keyshortcuts="C" aria-pressed="false" title="Look around independently (C)">Free look</button>
+						<button id="cruise" aria-pressed="false">Cruise out</button>
+						<button id="submerge" aria-keyshortcuts="B" title="Dive or surface (B)">Dive</button>
 						<button id="flight-weather">Weather · Auto</button>
 						<button id="orbit">Return to orbit</button>
 					</div>
@@ -479,7 +483,7 @@
 			</section>
 			<section id="system-panel" hidden aria-label="Planetary orbits">
 				<div><strong id="system-name"></strong> <span id="system-stats"></span></div>
-				<div id="boarding"><button id="land-planet">Land</button><button id="pilot-planet">Fly ship</button></div>
+				<div id="boarding"><button id="land-planet">Land</button><button id="pilot-planet">Fly above surface</button></div>
 				<div id="system-strip"><button id="system-overview"></button></div>
 			</section>
 			<div id="caption"></div>
@@ -519,6 +523,7 @@
 				<button id="compare">Compare light</button>
 				<button id="focus" type="button" hidden aria-keyshortcuts="F" title="Centre the selection without moving the camera (F)">Focus selected</button>
 				<button id="zoom">Zoom in</button>
+				<button id="pilot-space">Fly ship</button>
 				<button id="cinematic" title="Orbit the tracked object or the current view centre">Cinematic</button>
 				<button id="fly">Fly through</button>
 
@@ -4699,7 +4704,7 @@
 				el( 'compare' ).setAttribute( 'aria-pressed', comparing );
 				el( 'divide' ).hidden = ! comparing;
 				el( 'caption' ).textContent = trueScale ? 'Same viewing distance for every galaxy · Choose a destination to compare sizes' : comparing ? 'Frozen at the same instant · Drag to compare the light on the dust' : info[ mode ];
-				controls.enabled = ! flying && ! intro;
+				controls.enabled = ! flying && ! intro && ! expedition.active && ! expedition.cruising;
 				el( 'web' ).textContent = distant ? 'Return to galaxy' : 'Cosmic web';
 				el( 'web' ).setAttribute( 'aria-pressed', distant || !! journey );
 
@@ -4987,9 +4992,10 @@
 
 			}
 
+			let surveyRequest = 0;
 			function attachSurvey() {
 
-				let down, request = 0;
+				let down;
 				const canvas = renderer.domElement;
 				canvas.addEventListener( 'pointerdown', e => {
 
@@ -5000,66 +5006,73 @@
 
 					if ( expedition.active || ! down || e.pointerId !== down.pointerId || Math.hypot( down.clientX - e.clientX, down.clientY - e.clientY ) > 5 ) return;
 					down = null;
-					const stamp = ++ request;
-					approach = null;
-					if ( zooming ) {
-
-						zooming = false;
-						interfaceState();
-
-					}
-
-					const x = e.clientX, y = e.clientY;
-					if ( inAtlas ) return pickRegion( x, y );
-					if ( planetary && ! systemPanel.hidden ) return pickPlanet( x, y );
-					const instant = seconds;
-					const point = ! distant && mode === 'auto' ? await pickStar( x, y ) : null;
-					if ( stamp !== request ) return;
-					if ( ! point && surveyMesh.visible ) {
-
-						const index = pickGalaxy( camera, map.positions, webOrigin.value, webScale, x, y, innerWidth, innerHeight );
-						if ( index === null ) return clearTarget();
-						setLock( false );
-						journey = null;
-						const g = galaxyProfile( index );
-						pick = { galaxy: index };
-						trackTarget( { kind: g.type + ' galaxy', title: g.name,
-							description: galaxyStats( index ) + ' · ' + ( g.direction === 'cw' ? 'Clockwise' : 'Anticlockwise' ),
-							action: 'Visit galaxy' } );
-						if ( cinematic ) setLock( true );
-						followLabel();
-						return;
-
-					}
-
-					if ( mode !== 'auto' ) return;
-					if ( ! point || distant ) return clearTarget();
-					pick = { ...point, time: instant };
-					const sector = colours[ point.id * 4 + 2 ];
-					const location = galaxyProfile( currentGalaxy );
-					const arm = Math.floor( sector * design.arms );
-					const onArm = sector >= 0 && location.type === 'Spiral';
-					const part = onArm ? armName( currentGalaxy, arm ) : location.name;
-					const wide = camera.position.distanceTo( controls.target ) > 105;
-					const sol = ! regionId && ! currentGalaxy && ! point.id && ! point.child && ! point.leaf;
-					const name = sol ? 'Sol' : starName( currentGalaxy, point.id, point.child, point.leaf );
-					const grouped = procedural && ( deep ? ! point.leaf : ! point.child ) && ! sol;
-					trackTarget( { kind: wide && onArm ? 'Spiral arm' : grouped ? 'Star · group anchor' : 'Star',
-						title: wide && onArm ? part : name,
-						description: wide && onArm ? location.name + ' · ' + name : ( sol ? 'Orion Spur · ' : part + ' · ' ) +
-						stellarStats( currentGalaxy, point.id, point.child, point.leaf, colours[ point.id * 4 + 3 ] ),
-						action: 'Fly closer' } );
-					followLabel();
-					setLock( true );
-					if ( journey || flying ) {
-
-						flying = false;
-						journey = null;
-						interfaceState();
-
-					}
+					await surveyAt( e.clientX, e.clientY, ++ surveyRequest );
 
 				} );
+
+			}
+
+			async function surveyAt( x, y, stamp ) {
+
+				approach = null;
+				if ( zooming ) {
+
+					zooming = false;
+					interfaceState();
+
+				}
+
+				if ( inAtlas ) return pickRegion( x, y );
+				if ( planetary && ! systemPanel.hidden ) return pickPlanet( x, y );
+				const instant = seconds;
+				const point = ! distant && mode === 'auto' ? await pickStar( x, y ) : null;
+				if ( stamp !== surveyRequest ) return;
+				if ( ! point && surveyMesh.visible ) {
+
+					const index = pickGalaxy( camera, map.positions, webOrigin.value, webScale, x, y, innerWidth, innerHeight );
+					if ( index === null ) return clearTarget();
+					setLock( false );
+					journey = null;
+					const g = galaxyProfile( index );
+					pick = { galaxy: index };
+					trackTarget( { kind: g.type + ' galaxy', title: g.name,
+						description: galaxyStats( index ) + ' · ' + ( g.direction === 'cw' ? 'Clockwise' : 'Anticlockwise' ),
+						action: 'Visit galaxy' } );
+					if ( expedition.cruising ) return travel( false, index );
+					if ( cinematic ) setLock( true );
+					followLabel();
+					return;
+
+				}
+
+				if ( mode !== 'auto' ) return;
+				if ( ! point || distant ) return clearTarget();
+				pick = { ...point, time: instant };
+				const sector = colours[ point.id * 4 + 2 ];
+				const location = galaxyProfile( currentGalaxy );
+				const arm = Math.floor( sector * design.arms );
+				const onArm = sector >= 0 && location.type === 'Spiral';
+				const part = onArm ? armName( currentGalaxy, arm ) : location.name;
+				const wide = camera.position.distanceTo( controls.target ) > 105;
+				const sol = ! regionId && ! currentGalaxy && ! point.id && ! point.child && ! point.leaf;
+				const name = sol ? 'Sol' : starName( currentGalaxy, point.id, point.child, point.leaf );
+				const grouped = procedural && ( deep ? ! point.leaf : ! point.child ) && ! sol;
+				trackTarget( { kind: wide && onArm ? 'Spiral arm' : grouped ? 'Star · group anchor' : 'Star',
+					title: wide && onArm ? part : name,
+					description: wide && onArm ? location.name + ' · ' + name : ( sol ? 'Orion Spur · ' : part + ' · ' ) +
+					stellarStats( currentGalaxy, point.id, point.child, point.leaf, colours[ point.id * 4 + 3 ] ),
+					action: 'Fly closer' } );
+				if ( expedition.cruising ) return enterSystem();
+				followLabel();
+				setLock( true );
+				if ( journey || flying ) {
+
+					flying = false;
+					journey = null;
+					interfaceState();
+
+				}
+
 
 			}
 
@@ -5280,7 +5293,7 @@
 					rock: [ 'Rocky', 0.07, 0.29, 0, '#9a8980', '#bfae9a', '#928b92' ],
 					desert: [ 'Desert world', 0.19, 0.39, 0.24, '#cd7051', '#ebb875', '#da8848' ],
 					ocean: [ 'Ocean world', 0.17, 0.31, 0.57, '#238bba', '#20a99f', '#356ece' ],
-					earth: [ 'Temperate rocky', 0.24, 0.37, 0.61, '#458ad6', '#489b9e', '#5683bd' ],
+					earth: [ 'Earth-like world', 0.24, 0.37, 0.61, '#458ad6', '#489b9e', '#5683bd' ],
 					ice: [ 'Ice world', 0.4, 0.78, 0.13, '#cbecfa', '#9bcfdd', '#c8c7ed' ],
 					cloud: [ 'Cloud world', 0.54, 0.79, 0.94, '#f4c882', '#e9b794', '#c6aec6' ],
 					gas: [ 'Gas giant', 0.12, 0.52, 0.53, '#dfa271', '#c9a7b5', '#edcf93' ],
@@ -5332,11 +5345,21 @@
 					const planetMass = density * radius ** 3;
 					const period = 365.256 * Math.sqrt( orbit ** 3 / mass );
 					const tilt = period < 10 ? random() * 0.06 : random() ** 2 * ( random() < 0.15 ? Math.PI : 0.88 );
-					const rings = temperature < 350 && random() < ( large ? 0.49 : mini ? 0.13 : 0.015 );
-					const ringOpacity = rings ? 0.16 + 0.78 * random() : 0;
+					// Keep the original random stream for the rest of this system.
+					// Rare hot rings get a separate deterministic draw below.
+					let rings = temperature < 350 && random() < ( large ? 0.49 : mini ? 0.13 : 0.015 );
+					let ringOpacity = rings ? 0.16 + 0.78 * random() : 0;
+					const seed = next();
+					if ( temperature >= 350 && seed / 4294967296 < ( large ? 0.085 : mini ? 0.036 : 0.006 ) ) {
+
+						rings = true;
+						ringOpacity = 0.2 + ( seed & 65535 ) / 65535 * 0.62;
+
+					}
+
 					const name = star.name + ' ' + String.fromCharCode( 98 + i );
 					planets.push( {
-						name, kind, radius, orbit, period, color, seed: next(), rings,
+						name, kind, radius, orbit, period, color, seed, rings,
 						surface, mass: planetMass, gravity: planetMass / radius ** 2, albedo, temperature, tilt, atmosphere, ringOpacity
 					} );
 					lastLarge = large;
@@ -5793,15 +5816,70 @@
 			// Compressed orbital distances and magnified radii keep the planets legible
 			// beside their star. All positions stay in the galaxy camera's coordinates.
 			let planetary = null, systemFlight = null;
-			const expedition = createFlight( renderer, soundtrack, () => pipeline.render() );
+			// The surface and cockpit draw into the renderer's linear framebuffer.
+			// Use that same buffer for the background, then apply the display
+			// transform once. A direct pipeline pass bypasses the shared buffer.
+			const flightSky = new THREE.QuadMesh( new THREE.MeshBasicNodeMaterial() );
+			flightSky.material.fragmentNode = pipeline.outputNode;
+			const expedition = createFlight( renderer, soundtrack, () => flightSky.render( renderer ), ( x, y ) => {
+
+				surveyAt( x, y, ++ surveyRequest );
+
+			}, () => {
+
+				controls.enabled = true;
+				interfaceState();
+
+			} );
 			let launchRequest = null, descentArmed = true, transferPlanet = - 1;
 			const travelMenu = el( 'flight-route' );
+			let menuSource = null, menuIndex = - 2;
+			function refreshRoutes() {
+
+				const selected = planetary?.selected ?? - 1;
+				if ( menuSource === planetary && menuIndex === selected ) return;
+				menuSource = planetary;
+				menuIndex = selected;
+				travelMenu.replaceChildren( new Option( 'Warp to…', '' ) );
+				planetary?.bodies.forEach( ( target, i ) => {
+
+					if ( i !== selected ) travelMenu.add( new Option( target.planet.name, String( i ) ) );
+
+				} );
+				travelMenu.hidden = travelMenu.options.length < 2;
+
+			}
+
 			travelMenu.onchange = () => {
 
-				if ( ! travelMenu.value || ! expedition.active ) return;
-				transferPlanet = Number( travelMenu.value );
+				if ( ! travelMenu.value || ! planetary ) return;
+				const index = Number( travelMenu.value );
 				travelMenu.value = '';
-				expedition.orbit();
+				travelMenu.blur();
+				if ( expedition.cruising ) {
+
+					moveToPlanet( index );
+
+				} else if ( expedition.active ) {
+
+					transferPlanet = index;
+					expedition.orbit( true );
+
+				}
+
+			};
+
+			el( 'pilot-space' ).onclick = () => {
+
+				if ( intro || expedition.active || expedition.cruising ) return;
+				journey = systemFlight = approach = nucleusFlight = launchRequest = null;
+				zooming = flying = false;
+				setCinema( false );
+				compare( false );
+				controls.enabled = false;
+				refreshRoutes();
+				expedition.startSpace( camera );
+				interfaceState();
 
 			};
 
@@ -6279,6 +6357,7 @@
 				const { binary } = planetary;
 				const total = bodies.reduce( ( count, body ) => count + body.moons.length, 0 );
 				const stats = el( 'system-stats' );
+				if ( planet?.rings ) stats.textContent += ' · Rings';
 				if ( planet && planet.moons.length ) {
 
 					stats.textContent += ' · ' + planet.moons.length + ( planet.moons.length === 1 ? ' moon' : ' moons' ) +
@@ -6304,7 +6383,7 @@
 
 					el( 'land-planet' ).hidden = ! canLand( destination.planet );
 					el( 'land-planet' ).textContent = 'Land on ' + destination.planet.name;
-					el( 'pilot-planet' ).textContent = canLand( destination.planet ) ? 'Fly ship' : 'Fly through clouds';
+					el( 'pilot-planet' ).textContent = canLand( destination.planet ) ? 'Fly above surface' : 'Fly through clouds';
 					if ( planet ) el( 'system-stats' ).textContent += ' · ' + Math.round( planet.radius * 12742 ).toLocaleString( 'en' ) + ' km across';
 
 				}
@@ -6379,6 +6458,15 @@
 
 				// The previous frame's target already includes the orbital translation.
 				const distance = camera.position.distanceTo( controls.target );
+				if ( expedition.cruising && planetary?.source === pick && ! systemFlight ) {
+
+					updateBodies();
+					const body = planetary.bodies[ planetary.selected ];
+					if ( body ) planetary.focus.copy( body.mesh.position );
+					return;
+
+				}
+
 				if ( planetary && ( planetary.source !== pick || ( distance > 2.4 && ! systemFlight ) ) ) disposeSystem();
 				if ( ! planetary && ( distance < 2 || systemFlight ) ) {
 
@@ -6800,7 +6888,7 @@
 
 				canvas.addEventListener( 'wheel', e => {
 
-					if ( expedition.active ) return;
+					if ( expedition.active || expedition.cruising ) return;
 					if ( e.deltaY < 0 ) {
 
 						descentArmed = true;
@@ -6811,7 +6899,7 @@
 				}, { capture: true, passive: true } );
 				canvas.addEventListener( 'touchstart', e => {
 
-					if ( ! expedition.active && e.touches.length === 2 ) prepareZoom();
+					if ( ! expedition.active && ! expedition.cruising && e.touches.length === 2 ) prepareZoom();
 
 				}, { capture: true, passive: true } );
 				el( 'lock' ).onclick = () => {
@@ -6959,7 +7047,7 @@
 
 					}
 
-					if ( expedition.active ) {
+					if ( expedition.active || expedition.cruising ) {
 
 						if ( ! e.repeat && e.key.toLowerCase() === 'h' ) toggleHud();
 						return;
@@ -7025,13 +7113,7 @@
 					if ( planetary && planetary.bodies[ planetary.selected ] === body ) {
 
 						descentArmed = false;
-						travelMenu.replaceChildren( new Option( 'Warp to…', '' ) );
-						planetary.bodies.forEach( ( target, i ) => {
-
-							if ( target !== body ) travelMenu.add( new Option( target.planet.name, String( i ) ) );
-
-						} );
-						travelMenu.hidden = travelMenu.options.length < 2;
+						refreshRoutes();
 						controls.enabled = false;
 						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land );
 
@@ -7040,13 +7122,14 @@
 				}
 
 				const piloting = expedition.active;
+				const inTransit = !! ( systemFlight || journey || approach || nucleusFlight );
 				const route = journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
 				const travelProgress = route?.duration ? route.elapsed / route.duration : zooming ? zoomTime / flightDuration : 0;
 				const warp = ! frozen && ! intro && travelProgress < 1 ? Math.sin( Math.PI * travelProgress ) ** 2 : 0;
-				if ( expedition.update( dt, warp ) ) return;
+				if ( expedition.update( dt, warp, camera ) ) return;
 				if ( piloting ) {
 
-					controls.enabled = true;
+					controls.enabled = ! expedition.cruising;
 					if ( transferPlanet >= 0 ) {
 
 						const index = transferPlanet;
@@ -7160,7 +7243,18 @@
 
 				} else {
 
-					updateOrbit( dt );
+					if ( expedition.cruising ) {
+
+						const body = planetary?.bodies[ planetary.selected ];
+						const min = body ? 2.52 * body.size : planetary ? starRadius * 2.6 : controls.minDistance;
+						const d = expedition.navigate( dt, camera, controls.target, locked && pick ? cameraTarget() : null, min, atlasLimit() );
+						if ( body && d < body.size * 2.60 ) launchShip( false );
+
+					} else {
+
+						updateOrbit( dt );
+
+					}
 
 				}
 
@@ -7227,7 +7321,7 @@
 					const body = planetary.bodies[ planetary.selected ];
 					controls.minDistance = ( body ? body.size : starRadius ) * 2.6;
 					if ( ! body || camera.position.distanceTo( controls.target ) > body.size * 2.84 ) descentArmed = true;
-					if ( descentArmed && body && ! systemFlight && ! launchRequest && camera.position.distanceTo( controls.target ) <= body.size * 2.61 ) launchShip( canLand( body.planet ) );
+					if ( ! expedition.cruising && descentArmed && body && ! systemFlight && ! launchRequest && camera.position.distanceTo( controls.target ) <= body.size * 2.61 ) launchShip( canLand( body.planet ) );
 					setSystemPanel( ! intro && offset < Math.max( 0.46, systemDistance() * 1.4 ) );
 
 				}
@@ -7281,7 +7375,24 @@
 
 				}
 
-				pipeline.render();
+				if ( expedition.cruising ) {
+
+					flightSky.render( renderer );
+
+					refreshRoutes();
+					const body = planetary?.bodies[ planetary.selected ];
+					const name = ! systemPanel.hidden ? body?.planet.name || el( 'system-name' ).textContent :
+						inAtlas ? 'Observable universe' : distant ? 'Cosmic web' : galaxyProfile( currentGalaxy ).name;
+					const label = ! systemPanel.hidden ? 'Planetary system · Compressed orbits' : inAtlas ? '93 billion light-years across' :
+						distant ? 'Select a galaxy' : 'Select a star';
+					expedition.renderSpace( dt, camera, controls.target, scaleFactor.value, body, name, label, warp, inTransit, planetary?.bodies.at( - 1 ) );
+
+				} else {
+
+					pipeline.render();
+
+				}
+
 				updateCounts();
 				followLabel();
 

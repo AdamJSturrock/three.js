@@ -5,6 +5,7 @@ precision highp float;
 uniform vec2 resolution;
 uniform vec4 drive;
 uniform vec4 clock;
+uniform vec3 motion;
 out vec2 uv;
 flat out vec4 tint;
 
@@ -50,7 +51,9 @@ void main() {
 	float radius = mix(farEnd, nearEnd, uv.x);
 	float width = (1.8 + 4.6 * b.y * b.y) * (.72 + .32 * min(nearEnd, 2.));
 	vec2 extent = resolution / min(resolution.x, resolution.y);
-	vec2 p = radial * radius / extent;
+	// Keep the vanishing point continuous as the pilot looks off axis.
+	vec2 focus = motion.xy * (ember ? .39 : .66);
+	vec2 p = (radial * radius + focus) / extent;
 	if (ember) {
 		p += tangent * (uv.x - .5) * .028 * sin(azimuth * 13. + phase * 4.);
 	}
@@ -60,7 +63,9 @@ void main() {
 	float fade = smoothstep(0., .22, phase) * (1. - smoothstep(.92, 1., phase));
 	vec3 cold = mix(vec3(.12,.56,1.), vec3(.57,.18,1.), b.z);
 	vec3 hot = mix(vec3(1.,.16,.013), vec3(1.,.82,.28), b.z);
-	tint = vec4(ember ? hot : cold, intensity * fade * (.24 + b.y * b.y));
+	float leading = clamp(.72 + dot(radial, motion.xy) * .34, .25, 1.);
+	float alpha = ember ? leading * .31 : .80;
+	tint = vec4(ember ? hot : cold, intensity * fade * (.24 + b.y * b.y) * alpha);
 }`;
 
 const fragment = `#version 300 es
@@ -68,6 +73,7 @@ precision highp float;
 uniform vec2 resolution;
 uniform vec4 drive;
 uniform vec4 clock;
+uniform vec3 motion;
 in vec2 uv;
 flat in vec4 tint;
 out vec4 color;
@@ -130,27 +136,35 @@ vec3 plasma(float angle, float edge) {
 void main() {
 	vec2 q = gl_FragCoord.xy * 2. / resolution - 1.;
 	vec2 p = q * resolution / min(resolution.x, resolution.y);
-	float r = length(p);
-	if (r < .16) discard;
+	vec2 axis = p - motion.xy * .66;
+	float r = max(length(axis), .0001);
 	float edge = pow(dot(q*q, q*q), .25);
+	if (edge < .16) discard;
 	vec3 light = vec3(0.);
 	if (tint.a >= 0.) {
 		float v = 2. * uv.y - 1.;
-		float trail = uv.x * uv.x * (1. - smoothstep(.94, 1., uv.x));
+		float reverse = smoothstep(.02, .4, motion.z) * (1. - drive.y);
+		float trail = mix(uv.x * uv.x, (1. - uv.x) * (1. - uv.x), reverse)
+			* smoothstep(0., .06, uv.x) * (1. - smoothstep(.94, 1., uv.x));
 		float core = bell(v * 5.);
 		light = (tint.rgb * (.38 * bell(v * 2.) + core) + .53 * core * trail)
 			* tint.a * trail;
-		light *= smoothstep(.16, .48, r) * smoothstep(.34 * drive.y, .65, edge);
+		light *= smoothstep(.16, .51, r) * smoothstep(.21 + .36 * drive.y, .84, edge);
 	} else {
-		float angle = atan(p.y, p.x) / 6.2831853;
-		if (drive.x > .001) light += corridor(angle, r) * drive.x;
-		if (drive.y > .001 && edge > .4) {
-			float buffet = sin(45. * clock.z) * sin(31. * clock.z) * .018;
-			light += plasma(angle, edge + drive.y * buffet) * drive.y;
+		float angle = atan(axis.y, axis.x + .000001) / 6.2831853;
+		if (drive.x > .001) light += corridor(angle, r) * drive.x * smoothstep(.22, .82, edge);
+		if (drive.y > .001 && edge > .57) {
+			// Compression brightens the leading side of the canopy. The
+			// centre stays clear through the hottest part of atmospheric entry.
+			float facing = dot(q / max(length(q), .001), motion.xy);
+			float buffet = sin(25. * clock.z) * sin(17. * clock.z) * .009;
+			float shock = edge + .073 * facing + drive.y * buffet;
+			float rim = smoothstep(.57, .99, edge) * (.33 + .16 * facing);
+			light += plasma(angle, shock) * drive.y * rim;
 		}
 		if (clock.w < 1.) {
 			float d = r - (.21 + 2.65 * clock.w);
-			float pulse = (1. - smoothstep(.1, 1., clock.w)) * smoothstep(.16, .3, r);
+			float pulse = .62 * (1. - smoothstep(.1, 1., clock.w)) * smoothstep(.16, .58, edge);
 			light += pulse * (vec3(.35,.7,1.) * bell(d * 19.)
 				+ vec3(.38,.22,.75) * bell(d * 5.)
 				+ vec3(.36,.58,.8) * bell(p.y * 40.) * bell(clock.w * 4.));
@@ -166,7 +180,8 @@ export function createDrive( { canvas } ) {
 	layer.setAttribute( 'aria-hidden', 'true' );
 	layer.style.cssText = 'display:none;position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;mix-blend-mode:screen';
 
-	let gl, program, resolution, drive, clock;
+	let gl, program, resolution, drive, clock, motion;
+	let dx = 0, dy = 0, dz = - 1;
 	let warp = 0, heat = 0, travel = 0, flow = 0, arrival = 1;
 	let armed = false, visible = false, disposed = false;
 
@@ -200,6 +215,7 @@ export function createDrive( { canvas } ) {
 		resolution = gl.getUniformLocation( program, 'resolution' );
 		drive = gl.getUniformLocation( program, 'drive' );
 		clock = gl.getUniformLocation( program, 'clock' );
+		motion = gl.getUniformLocation( program, 'motion' );
 
 	}
 
@@ -212,7 +228,7 @@ export function createDrive( { canvas } ) {
 
 	}
 
-	function update( dt, { warp: targetWarp, heat: targetHeat, speed, thrust, time } ) {
+	function update( dt, { warp: targetWarp, heat: targetHeat, speed, thrust, time, viewX = 0, viewY = 0, viewZ = - 1 } ) {
 
 		if ( disposed ) return;
 
@@ -259,8 +275,13 @@ export function createDrive( { canvas } ) {
 
 		if ( ! program ) return;
 
+		// Camera-space velocity, with a short lag on changes of heading.
+		const follow = 1 - Math.exp( - 9 * dt );
+		dx += ( viewX - dx ) * follow;
+		dy += ( viewY - dy ) * follow;
+		dz += ( viewZ - dz ) * follow;
 		const velocity = Math.min( 1, Math.log10( 1 + speed ) / 9 );
-		travel += dt * ( .23 + warp * .71 + velocity * .35 + thrust * .24 );
+		travel -= dz * dt * ( .23 + warp * .71 + velocity * .35 + thrust * .24 );
 		flow += dt * ( .25 + heat * .73 + velocity * .53 );
 		const ratio = Math.min( 1, Math.sqrt( 1800000 / ( canvas.width * canvas.height ) ) );
 		const width = Math.max( 1, Math.round( canvas.width * ratio ) );
@@ -276,6 +297,7 @@ export function createDrive( { canvas } ) {
 		gl.uniform2f( resolution, width, height );
 		gl.uniform4f( drive, warp, heat, velocity, thrust );
 		gl.uniform4f( clock, travel, flow, time, arrival );
+		gl.uniform3f( motion, dx, dy, dz );
 		gl.drawArraysInstanced( gl.TRIANGLE_STRIP, 0, 4, warp > .001 ? 1185 : 225 );
 
 	}

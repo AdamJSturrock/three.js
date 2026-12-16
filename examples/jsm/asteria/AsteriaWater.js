@@ -1,5 +1,8 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, cos, mix, positionGeometry, positionWorld, sin, smoothstep, texture, uniform, varying, vec2, vec3 } from 'three/tsl';
+import {
+	attribute, cameraPosition, cameraWorldMatrix, cos, frontFacing, mix, positionGeometry,
+	positionWorld, refract, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4
+} from 'three/tsl';
 
 // Integer wave vectors give a seamless square tile. Store surface derivatives
 // alongside the height so distant ripples filter out in the same mip chain.
@@ -49,6 +52,164 @@ function createRipples( seed ) {
 
 }
 
+// A single dynamic billboard batch holds one ballistic spray burst plus
+// continuous rising trails. The sign of the opacity selects the bubble rim.
+function createSpray( scene, seed, sea, terrain, impact ) {
+
+	const burst = 560, trail = 400;
+	const geometry = new THREE.InstancedBufferGeometry();
+	geometry.copy( new THREE.PlaneGeometry( 2, 2 ) );
+	const centres = new THREE.InstancedBufferAttribute( new Float32Array( ( burst + trail ) * 4 ), 4 ).setUsage( THREE.DynamicDrawUsage );
+	const opacity = new THREE.InstancedBufferAttribute( new Float32Array( burst + trail ), 1 ).setUsage( THREE.DynamicDrawUsage );
+	geometry.setAttribute( 'drop', centres );
+	geometry.setAttribute( 'weight', opacity );
+	const drop = attribute( 'drop', 'vec4' );
+	const weight = varying( attribute( 'weight', 'float' ) );
+	const material = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false } );
+	material.positionNode = drop.xyz.add( cameraWorldMatrix.mul( vec4( positionGeometry, 0 ) ).xyz.mul( drop.w ) );
+	const q = uv().mul( 2 ).sub( 1 );
+	const r = q.dot( q );
+	const rim = smoothstep( 0.21, 0.75, r ).mul( smoothstep( 0.74, 1, r ).oneMinus() );
+	const offset = q.sub( vec2( - 0.34, 0.4 ) );
+	const glint = offset.dot( offset ).mul( - 19 ).exp();
+	const bubble = rim.mul( 0.65 ).add( glint ).add( smoothstep( 0.6, 1, r ).oneMinus().mul( 0.09 ) );
+	material.opacityNode = weight.abs().mul( weight.lessThan( 0 ).select( bubble, r.mul( - 3.7 ).exp().mul( r.oneMinus().max( 0 ) ) ) );
+	material.colorNode = weight.lessThan( 0 ).select( vec3( 0.38, 0.89, 1.02 ).add( glint ), vec3( 0.86, 0.98, 1.12 ) );
+	const mesh = new THREE.Mesh( geometry, material );
+	mesh.name = 'Splash and bubble trails';
+	mesh.visible = mesh.frustumCulled = false;
+	mesh.renderOrder = 2;
+	scene.add( mesh );
+
+	const drops = Array.from( { length: burst + trail }, () => ( { life: 0 } ) );
+	let lastLevel, carry = 0, next = 0, age = 12;
+	const previous = new THREE.Vector3();
+
+	function random() {
+
+		seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0;
+		return seed / 4294967296;
+
+	}
+
+	function splash( x, z, velocity ) {
+
+		if ( sea( x, z ) - terrain.heightAt( x, z ) < 0.5 ) return;
+		age = 0;
+		const power = THREE.MathUtils.clamp( 0.38 + Math.abs( velocity.y ) / 42, 0.4, 1 );
+		impact.value.set( x, z, age, power );
+		for ( let i = 0; i < burst; i ++ ) {
+
+			const d = drops[ i ];
+			const theta = random() * Math.PI * 2;
+			const spread = 17 + random() * 34, speed = ( 9 + random() * 23 ) * power;
+			d.x = x + spread * Math.cos( theta );
+			d.z = z + spread * Math.sin( theta );
+			d.y = sea( d.x, d.z );
+			d.vx = speed * Math.cos( theta ) + THREE.MathUtils.clamp( velocity.x * 0.12, - 8, 8 );
+			d.vz = speed * Math.sin( theta ) + THREE.MathUtils.clamp( velocity.z * 0.12, - 8, 8 );
+			d.vy = ( 9 + 25 * random() ) * power;
+			d.size = 0.3 + 3.8 * random() ** 2;
+			d.life = d.y > terrain.heightAt( d.x, d.z ) ? 2 * d.vy / 9.81 : 0;
+
+		}
+
+	}
+
+	function update( craft, dt ) {
+
+		if ( ! craft ) {
+
+			lastLevel = undefined;
+
+		} else {
+
+			const { position, velocity, speed, cockpit } = craft;
+			const level = position.y - sea( position.x, position.z );
+			if ( lastLevel > 0 && level <= 0 && age > 1.2 ) {
+
+				const t = lastLevel / ( lastLevel - level );
+				splash( THREE.MathUtils.lerp( previous.x, position.x, t ), THREE.MathUtils.lerp( previous.z, position.z, t ), velocity );
+
+			}
+
+			lastLevel = level;
+			previous.copy( position );
+			if ( level < - 3 ) {
+
+				// Emit at both engine pods. In the cockpit, fine bubbles sweep
+				// past the canopy instead of starting behind the observer.
+				const h = Math.hypot( velocity.x, velocity.z );
+				const dx = h > 0.1 ? velocity.x / h : 0, dz = h > 0.1 ? velocity.z / h : - 1;
+				carry += dt * ( 14 + Math.min( speed * 3, 110 ) );
+				while ( carry >= 1 ) {
+
+					carry --;
+					const d = drops[ burst + next ];
+					next = ( next + 1 ) % trail;
+					const forward = cockpit ? 52 + random() * 25 : - 38 - random() * 18;
+					const side = ( random() < 0.5 ? 1 : - 1 ) * ( cockpit ? 3 + random() * 18 : 22 + random() * 13 );
+					d.x = position.x + dx * forward - dz * side;
+					d.z = position.z + dz * forward + dx * side;
+					d.y = position.y + ( cockpit ? 18 : 3 ) + random() * 11;
+					d.vx = ( random() - 0.5 ) * 2.5;
+					d.vz = ( random() - 0.5 ) * 2.5;
+					d.vy = 2.4 + random() * 4.3;
+					d.size = ( 0.13 + random() ** 2 * 0.84 ) * ( cockpit ? 0.46 : 1 );
+					d.life = d.y > terrain.heightAt( d.x, d.z ) ? 2 + random() * 1.5 : 0;
+
+				}
+
+			}
+
+		}
+
+		age += dt;
+		impact.value.z = Math.min( age, 12 );
+		if ( age > 10 ) impact.value.w = 0;
+		let count = 0;
+		for ( let i = 0; i < drops.length; i ++ ) {
+
+			const d = drops[ i ];
+			if ( d.life <= 0 ) continue;
+			d.life -= dt;
+			const air = i < burst;
+			d.x += d.vx * dt;
+			d.z += d.vz * dt;
+			d.y += d.vy * dt;
+			if ( air ) d.vy -= 9.81 * dt;
+			const level = d.y - sea( d.x, d.z );
+			if ( air ? level < 0 : level > 0 ) {
+
+				d.life = 0;
+				continue;
+
+			}
+
+			const fade = THREE.MathUtils.smoothstep( d.life, 0, 0.6 ) * THREE.MathUtils.smoothstep( Math.abs( level ), 0, 0.7 );
+			centres.setXYZW( count, d.x, d.y, d.z, d.size );
+			opacity.setX( count ++, fade * ( air ? 0.78 : - 0.84 ) );
+
+		}
+
+		mesh.visible = count > 0;
+		geometry.instanceCount = count;
+		if ( count ) centres.needsUpdate = opacity.needsUpdate = true;
+
+	}
+
+	function dispose() {
+
+		mesh.removeFromParent();
+		geometry.dispose();
+		material.dispose();
+
+	}
+
+	return { update, dispose };
+
+}
+
 export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 
 	if ( planet.name !== 'Earth' && planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
@@ -57,6 +218,9 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const centre = uniform( new THREE.Vector2() );
 	const light = uniform( sun );
 	const ripples = createRipples( seed >>> 0 );
+	const impact = uniform( new THREE.Vector4( 0, 0, 12, 0 ) );
+	const seaLevel = ( x, z ) => - ( x * x + z * z ) / ( radius + Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ) );
+	const spray = createSpray( scene, seed, seaLevel, terrain, impact );
 
 	// A rolling depth map wraps in world space. Walking into the next cell
 	// only samples terrain in newly exposed rows and columns.
@@ -110,7 +274,7 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 
 	}
 
-	const material = new THREE.MeshBasicNodeMaterial();
+	const material = new THREE.MeshBasicNodeMaterial( { side: THREE.DoubleSide, transparent: true, forceSinglePass: true } );
 	const point = positionGeometry.xz.add( centre );
 	const d2 = point.dot( point );
 	const sea = d2.negate().div( d2.negate().add( radius * radius ).max( 0 ).sqrt().add( radius ) );
@@ -127,10 +291,19 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const a = wave( 0.36, 0.933, 19 );
 	const b = wave( - 0.55, 0.835, 10 );
 	const c = wave( 0.89, 0.456, 6 );
+	// A decaying wave packet travels away from the original contact point.
+	const age = impact.z;
+	const reach = age.mul( 14 ).add( 29 );
+	const offset = point.sub( impact.xy );
+	const ring = offset.length().sub( reach );
+	const force = smoothstep( 0, 0.26, age ).mul( smoothstep( 0.52, 5.2, age ).oneMinus() ).mul( impact.w );
+	const crest = ring.mul( 0.062 ).pow2().negate().exp().mul( force );
+	const swell = cos( ring.mul( 0.28 ) ).mul( crest ).mul( 1.7 );
 	const height = sin( a ).mul( 0.19 ).add( sin( b ).mul( 0.079 ) ).add( sin( c ).mul( 0.032 ) );
 	const slope = cos( a ).mul( vec2( 0.0226, 0.0586 ) ).add( cos( b ).mul( vec2( - 0.0273, 0.0414 ) ) )
 		.add( cos( c ).mul( vec2( 0.0298, 0.0153 ) ) );
-	material.positionNode = vec3( point.x, sea.add( height.mul( fade ) ), point.y );
+	const displacement = height.mul( fade ).add( swell );
+	material.positionNode = vec3( point.x, sea.add( displacement ), point.y );
 
 	const p = positionWorld.xz;
 	const eye = cameraPosition.sub( positionWorld );
@@ -140,7 +313,8 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const capillary = texture( ripples, p.mul( 0.57 ).add( clock.mul( vec2( 0.05, - 0.087 ) ) ) ).rg.sub( 0.502 );
 	const wind = coarse.xy.mul( 0.35 ).add( fine.yx.mul( 0.24 ) ).add( capillary.mul( 0.14 ) );
 	const up = positionWorld.add( vec3( 0, radius, 0 ) ).normalize();
-	const tangent = varying( slope.mul( fade ) ).add( wind );
+	const radial = offset.div( offset.length().max( 1 ) ).mul( sin( ring.mul( 0.28 ) ) ).mul( crest ).mul( - 0.476 );
+	const tangent = varying( slope.mul( fade ).add( radial ) ).add( wind );
 	const normal = up.sub( vec3( tangent.x, 0, tangent.y ) ).normalize();
 
 	// Treat shallow sand and deeper water separately. The sample window
@@ -149,7 +323,7 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const coast = smoothstep( 110, 140, delta.x.max( delta.y ) ).oneMinus()
 		.mul( smoothstep( 450, 850, eye.length() ).oneMinus() );
 	const seabed = texture( shore, p.div( width * spacing ).add( 0.5 / width ) ).r.mul( 255 / 12 ).sub( 2 );
-	const depth = mix( 20, seabed.add( varying( height.mul( fade ) ) ), coast ).max( 0 );
+	const depth = mix( 20, seabed.add( varying( displacement ) ), coast ).max( 0 );
 	const shallows = depth.mul( - 0.23 ).exp();
 	const body = mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.044, 0.36, 0.31 ), shallows );
 	const sunUp = smoothstep( - 0.06, 0.21, light.dot( up ) );
@@ -175,7 +349,25 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const wash = smoothstep( 0.095, 0.55, depth.add( froth.mul( 0.44 ) ) ).oneMinus();
 	const bubbles = smoothstep( - 0.26, 0.11, froth );
 	const foam = wash.max( swash.mul( 0.8 ) ).mul( bubbles ).mul( 0.94 );
-	material.colorNode = mix( surface, vec3( 0.86, 0.96, 0.95 ), foam ).mul( sunUp.mul( 0.97 ).add( 0.03 ) );
+	const wavefront = p.sub( impact.xy ).length().sub( reach ).add( froth.mul( 11 ) );
+	const wake = wavefront.mul( 0.096 ).pow2().negate().exp().mul( force ).mul( bubbles )
+		.mul( smoothstep( 0.1, 2, depth ) );
+	const whitewater = foam.max( wake );
+	const above = mix( surface, vec3( 0.86, 0.96, 0.95 ), whitewater );
+
+	// Snell's window: rays outside the water-to-air critical angle return
+	// into the sea. Sample an analytic sky through the moving wave normals.
+	const transmitted = refract( view.negate(), normal.negate(), 1.333 );
+	const skyWindow = smoothstep( 0.6615, 0.76, normal.dot( view ).negate() );
+	const sunlight = transmitted.dot( light ).clamp( 0, 1 );
+	const zenith = transmitted.dot( up ).clamp( 0, 1 );
+	const dome = mix( vec3( 0.47, 0.83, 0.84 ), vec3( 0.095, 0.47, 0.75 ), zenith.sqrt() )
+		.add( vec3( 1, 0.93, 0.66 ).mul( sunlight.pow( 420 ).mul( 7 ).add( sunlight.pow( 14 ).mul( 0.66 ) ) ) );
+	const reflected = mix( vec3( 0.003, 0.066, 0.088 ), vec3( 0.055, 0.28, 0.21 ), shallows )
+		.mul( froth.mul( 0.74 ).add( 1 ) );
+	const below = mix( mix( reflected, dome, skyWindow ), vec3( 0.49, 0.89, 0.81 ), whitewater.mul( 0.53 ) );
+	const colour = frontFacing.select( above, below ).mul( sunUp.mul( 0.97 ).add( 0.03 ) );
+	material.colorNode = vec4( colour, smoothstep( 0, 0.32, depth ) );
 
 	const ocean = new THREE.Mesh( geometry, material );
 	ocean.frustumCulled = false;
@@ -188,10 +380,10 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 
 	}
 
-	material.transparent = true;
+	function update( x, z, altitude, time, craft ) {
 
-	function update( x, z, altitude, time ) {
-
+		const dt = THREE.MathUtils.clamp( craft?.dt ?? time - clock.value, 0, 0.1 );
+		spray.update( craft, dt );
 		clock.value = time;
 		centre.value.set( x, z );
 		if ( altitude < 900 ) updateShore( x, z );
@@ -200,6 +392,7 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 
 	function dispose() {
 
+		spray.dispose();
 		ocean.removeFromParent();
 		geometry.dispose();
 		material.dispose();

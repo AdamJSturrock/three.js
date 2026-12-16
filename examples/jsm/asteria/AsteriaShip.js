@@ -205,12 +205,12 @@ export function createShip() {
 
 	// Bake hard edges and panel colours into one buffer per finish.
 	const batches = [];
-	function batch( name, material ) {
+	function batch( name, material, instances = 1 ) {
 
 		const positions = [], colors = [];
 		const rgb = new THREE.Color();
 		const geometry = new THREE.BufferGeometry();
-		const mesh = new THREE.Mesh( geometry, material );
+		const mesh = instances === 1 ? new THREE.Mesh( geometry, material ) : new THREE.InstancedMesh( geometry, material, instances );
 		mesh.name = name;
 		group.add( mesh );
 		batches.push( { mesh, geometry, positions, colors } );
@@ -227,19 +227,7 @@ export function createShip() {
 
 		}
 
-		// Additive blending turns a fade to black into a soft halo.
-		function halo( center, edge ) {
-
-			for ( let i = 0; i < edge.length; i ++ ) {
-
-				positions.push( ...center, ...edge[ i ], ...edge[ ( i + 1 ) % edge.length ] );
-				colors.push( .32, 1.25, 2.25, 0, 0, 0, 0, 0, 0 );
-
-			}
-
-		}
-
-		return { face, mesh, halo };
+		return { face, mesh };
 
 	}
 
@@ -250,9 +238,10 @@ export function createShip() {
 	const gear = batch( 'Landing struts', shell() );
 	const lights = batch( 'Navigation and cabin lights', lamp() );
 	const drive = batch( 'Ion cores', lamp() );
-	const plume = batch( 'Exhaust', new THREE.MeshBasicMaterial( {
-		vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
-	} ) );
+	const rotator = batch( 'Vectoring nacelles', new THREE.MeshStandardMaterial( { vertexColors: true, roughness: .32, metalness: .57 } ) );
+	const blades = batch( 'Counter-rotating turbines', shell(), 2 );
+	// Local pivot and half-spacing are shared with AsteriaVTOL.
+	const pivotY = 1.57, pivotZ = 5.75, spacing = 2.39;
 
 	const white = 0xe0e7e5, pearl = 0xb1c3cc, steel = 0x657d8e, dark = 0x273641, carbon = 0x101b27;
 	const teal = 0x137a83, orange = 0xf49632, ice = 0x68eeff, amber = 0xffb34a;
@@ -286,16 +275,35 @@ export function createShip() {
 
 	}
 
-	function ring( x, y, z, radius, count = 24 ) {
+	// Revolve a section about a local axis. Each station specifies radius,
+	// axial position and, for the rotor, the sweep angle of the blade.
+	function turn( target, color, map, profile, count = 24, coverage = 1 ) {
 
-		return Array.from( { length: count }, ( _, i ) => {
+		const step = Math.PI * 2 / count;
+		for ( let i = 0; i < count; i ++ ) {
 
-			const a = i * Math.PI * 2 / count;
-			return [ x + Math.cos( a ) * radius, y + Math.sin( a ) * radius, z ];
+			const start = i * step, end = start + step * coverage;
+			let previousA, previousB;
+			for ( const [ r, d, sweep = 0 ] of profile ) {
 
-		} );
+				const a = map( Math.cos( start + sweep ) * r, Math.sin( start + sweep ) * r, d );
+				const b = map( Math.cos( end + sweep ) * r, Math.sin( end + sweep ) * r, d );
+				if ( previousA ) target.face( color, previousA, previousB, b, a );
+				previousA = a;
+				previousB = b;
+
+			}
+
+		}
 
 	}
+
+	// Both turbines share their geometry. The blades sweep across the outer
+	// annulus of the light source without obscuring its white-hot centre.
+	const turbine = ( u, v, d ) => [ u, v, d ];
+	turn( blades, steel, turbine, [[ .554, 1.12 ], [ .465, 1.134, .09 ], [ .345, 1.147, .255 ]], 12, .48 );
+	turn( blades, carbon, turbine, [[ .359, 1.145 ], [ .323, 1.161 ], [ .288, 1.145 ]] );
+	turn( blades, orange, turbine, [[ .55, 1.126 ], [ .507, 1.137, .045 ]], 12, .38 );
 
 	function plate( target, color, path, thickness ) {
 
@@ -363,12 +371,12 @@ export function createShip() {
 		for ( let i = 0; i < 5; i ++ ) box( lights, amber, 1.48 * side, 2.05, .4 + i * .55, .025, .17, .31 );
 
 		// Twin engine pods with canted tail fins and recessed, luminous throats.
-		const x = side * 2.39;
-		body( hull, dark, x, [[ - 1.66, 1.51, .19, .27 ], [ .31, 1.55, .72, .7 ], [ 4.61, 1.57, .79, .79 ], [ 6.03, 1.57, .7, .68 ]] );
+		const x = side * spacing;
+		body( hull, dark, x, [[ - 1.66, 1.51, .19, .27 ], [ .31, 1.55, .72, .7 ], [ 4.61, 1.57, .79, .79 ], [ 5.08, 1.57, .65, .6 ]] );
 		body( hull, white, x, [[ - 1.5, 1.61, .26, .22 ], [ .53, 1.9, .77, .59 ], [ 1.4, 1.92, .77, .59 ]] );
 		body( hull, teal, x, [[ 1.42, 1.91, .77, .59 ], [ 1.92, 1.91, .78, .61 ]] );
 		body( hull, orange, x, [[ 1.96, 1.97, .75, .55 ], [ 2.08, 1.97, .75, .55 ]] );
-		body( hull, pearl, x, [[ 2.13, 1.92, .79, .59 ], [ 4.84, 1.86, .81, .53 ], [ 5.6, 1.79, .68, .46 ]] );
+		body( hull, pearl, x, [[ 2.13, 1.92, .79, .59 ], [ 4.84, 1.86, .81, .53 ], [ 5.14, 1.82, .67, .46 ]] );
 		const fin = ( tint, path, w ) => plate( hull, tint, path.map( ( [ y, z ] ) =>
 			[ side * ( 2.57 + .47 * ( y - 2 ) ), y, z ] ), [ w, 0, 0 ] );
 		fin( white, [[ 2.26, 2.13 ], [ 3.81, 5.06 ], [ 3.81, 5.83 ], [ 2.26, 5.22 ]], .12 );
@@ -378,17 +386,56 @@ export function createShip() {
 		box( lights, ice, side * 3.42, 3.81, 5.56, .111, .048, .27 );
 		for ( let i = 0; i < 5; i ++ ) box( hull, dark, x - .21 * side, 2.54 - i * .014, .78 + i * .23, .39, .06, .11 );
 
-		const nozzle = ( batch, tint, ...sections ) => loft( batch, tint, sections.map( ( [ z, r ] ) => ring( x, 1.57, z, r ) ) );
-		nozzle( hull, carbon, [ 5.52, .8 ], [ 6.49, .74 ], [ 6.79, .77 ] );
-		for ( let i = 0; i < 4; i ++ ) nozzle( hull, steel, [ 5.66 + i * .18, .822 ], [ 5.74 + i * .18, .812 ] );
-		nozzle( lights, ice, [ 6.35, .757 ], [ 6.46, .754 ] );
-		nozzle( hull, pearl, [ 6.7, .78 ], [ 6.87, .74 ] );
-		nozzle( hull, carbon, [ 6.869, .669 ], [ 6.89, .668 ] );
-		nozzle( drive, 0x2679ff, [ 6.89, .57 ], [ 6.91, .56 ] );
-		nozzle( drive, ice, [ 6.91, .45 ], [ 6.924, .46 ] );
-		nozzle( drive, 0xeaffff, [ 6.924, .29 ], [ 6.93, .32 ] );
-		plume.halo( [ x, 1.57, .048 ], ring( x, 1.57, .001, 1.46 ) );
-		loft( plume, 0x439bff, [ ring( x, 1.57, 0, .54 ), ring( x, 1.57, .65, .34 ), ring( x, 1.57, 1, .012 ) ], false );
+		// Recessed lift fans under the forward pods. The exhaust system adds
+		// the gas inside the clear aperture, at the same plane as the lip.
+		const lift = ( u, v, d ) => [ x + u, .7 - d, .16 + v ];
+		turn( hull, dark, lift, [[ .63, - .42 ], [ .62, - .14 ], [ .54, 0 ], [ .39, 0 ], [ .39, - .24 ]] );
+		turn( hull, steel, lift, [[ .63, - .18 ], [ .552, - .013 ], [ .51, .012 ], [ .455, .012 ]], 12, .86 );
+		turn( lights, ice, lift, [[ .438, .004 ], [ .41, .004 ]] );
+
+		// A fork on either side of the spherical joint leaves the outlet
+		// free to swing down. Its pivot bearings remain fixed to the ship.
+		for ( const branch of [ - 1, 1 ] ) {
+
+			const rail = x + branch * .85;
+			body( hull, steel, rail, [[ 3.86, 1.65, .055, .24 ], [ 4.86, 1.6, .18, .59 ], [ 5.84, 1.57, .12, .4 ], [ 6.19, 1.57, .09, .19 ]] );
+			body( hull, pearl, rail, [[ 4.14, 1.92, .062, .09 ], [ 4.89, 1.98, .187, .22 ], [ 5.67, 1.81, .12, .18 ]] );
+			const bearing = ( u, v, d ) => [ x + branch * d, pivotY + u, pivotZ + branch * v ];
+			turn( hull, carbon, bearing, [[ .1, .58 ], [ .27, .69 ], [ .33, .99 ], [ .28, 1.02 ], [ .02, 1.02 ]] );
+			turn( hull, orange, bearing, [[ .267, 1.028 ], [ .196, 1.028 ]], 8, .86 );
+			turn( hull, steel, bearing, [[ .15, 1.025 ], [ .12, 1.07 ], [ .01, 1.07 ]], 8 );
+
+		}
+
+		// The nozzles and drive share one pivot across the two pods. The
+		// stacks are hollow so the collars reveal the light of the inner bell.
+		const axis = ( u, v, d ) => [ x + u, v, d ];
+		turn( rotator, dark, axis, [[ .015, - .74 ], [ .4, - .63 ], [ .61, - .41 ], [ .705, - .12 ], [ .71, .42 ], [ .64, .92 ]] );
+		turn( rotator, steel, axis, [[ .65, - .4 ], [ .735, - .12 ], [ .725, .32 ]], 16, .89 );
+		turn( rotator, orange, axis, [[ .737, .23 ], [ .737, .32 ]] );
+		turn( rotator, carbon, axis, [[ .705, .35 ], [ .809, .44 ], [ .78, .62 ], [ .67, .68 ], [ .73, 1.14 ], [ .595, 1.14 ], [ .5, .82 ]] );
+		turn( rotator, steel, axis, [[ .804, .41 ], [ .846, .46 ], [ .82, .585 ], [ .74, .63 ]], 16, .79 );
+		turn( rotator, pearl, axis, [[ .698, .71 ], [ .765, .89 ], [ .75, 1.14 ], [ .697, 1.18 ], [ .637, 1.18 ], [ .604, 1.126 ]], 16, .9 );
+		turn( rotator, teal, axis, [[ .768, .925 ], [ .769, .994 ]], 16, .9 );
+		turn( drive, ice, axis, [[ .72, .643 ], [ .701, .688 ]] );
+		turn( drive, 0x416dff, axis, [[ .589, 1.13 ], [ .514, .93 ], [ .01, .93 ]] );
+		turn( drive, 0x55dfff, axis, [[ .56, 1.05 ], [ .5, 1.069 ], [ .3, 1.069 ]] );
+		turn( drive, 0xd1fcff, axis, [[ .304, 1.075 ], [ .24, 1.106 ], [ .012, 1.106 ]] );
+		turn( drive, 0x87faff, axis, [[ .616, 1.155 ], [ .59, 1.155 ]], 8, .84 );
+
+		// Angled trailing-edge flaps and illuminated wing fences break up
+		// the outline against the sky from the chase camera.
+		body( hull, dark, side * 5.23, [[ 3.1, 1.72, .12, .09 ], [ 4.75, 1.57, .19, .32 ], [ 5.9, 1.23, .089, .16 ]] );
+		body( hull, teal, side * 5.23, [[ 4.53, 1.69, .205, .195 ], [ 5.78, 1.3, .11, .13 ]] );
+		body( hull, white, side * 5.23, [[ 5.37, 1.36, .15, .24 ], [ 5.64, 1.32, .134, .207 ]] );
+		box( lights, side > 0 ? ice : amber, side * 5.23, 1.245, 5.91, .125, .126, .055 );
+		for ( let i = 0; i < 3; i ++ ) {
+
+			const p = 3.61 + i * .487;
+			body( hull, steel, side * p, [[ 4.27, 1.72, .19, .12 ], [ 4.8, 1.71, .235, .128 ], [ 5.49 - i * .12, 1.56, .201, .045 ]] );
+			box( lights, ice, side * p, 1.565, 5.5 - i * .12, .286, .036, .02 );
+
+		}
 
 	}
 
@@ -479,18 +526,24 @@ export function createShip() {
 		geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( positions, 3 ) );
 		geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( colors, 3 ) );
 		geometry.computeVertexNormals();
-		mesh.castShadow = mesh.receiveShadow = mesh === hull.mesh || mesh === gear.mesh || mesh === glass.mesh;
+		mesh.castShadow = mesh.receiveShadow = mesh === hull.mesh || mesh === gear.mesh || mesh === glass.mesh || mesh === rotator.mesh;
 		positions.length = colors.length = 0;
 
 	}
 
 	skin( hull.mesh.geometry, hull.mesh.material );
 	lights.mesh.material.color.setScalar( 2.4 );
-	plume.mesh.position.z = 6.93;
+	const joint = new THREE.Group();
+	joint.name = 'Asteria · Engine gimbal';
+	joint.position.set( 0, pivotY, pivotZ );
+	joint.add( rotator.mesh, drive.mesh, blades.mesh );
+	group.add( joint );
+	blades.mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
+	const bearingMatrix = new THREE.Matrix4();
 	const cool = new THREE.Color( 0xeaffff ), hot = new THREE.Color( 0xff7632 );
-	let extension = 0, elapsed = 0;
+	let extension = 0, elapsed = 0, spin = 0, rpm = 0, tilt = 0;
 
-	function update( dt, { time, thrust = 0, heat = 0, landed = false, gear: deployment = landed } = {} ) {
+	function update( dt, { time, thrust = 0, heat = 0, landed = false, gear: deployment = landed, hover = deployment } = {} ) {
 
 		elapsed = time ?? elapsed + dt;
 		const target = THREE.MathUtils.clamp( Number( deployment ), 0, 1 );
@@ -501,18 +554,36 @@ export function createShip() {
 		gear.mesh.position.y = 1.24 * ( 1 - extension );
 
 		const power = THREE.MathUtils.clamp( thrust, 0, 1 );
-		const pulse = 1 + .05 * Math.sin( 19 * elapsed ) + .032 * Math.sin( 31 * elapsed );
-		const brightness = ( landed ? .78 : 2.1 + power * 4 ) * pulse;
+		// A quarter-turn redirects +Z exhaust towards the ground. The
+		// particle layer samples the damped angle after this step.
+		const setpoint = THREE.MathUtils.clamp( Number( hover ), 0, 1 );
+		tilt = THREE.MathUtils.damp( tilt, setpoint, 5, dt );
+		if ( Math.abs( tilt - setpoint ) < .001 ) tilt = setpoint;
+		joint.rotation.x = tilt * Math.PI / 2;
+
+		// Keep the blade frequency below the aliasing limit at 30 fps.
+		rpm = THREE.MathUtils.damp( rpm, landed ? 0 : 7 + 54 * power, 3, dt );
+		spin = ( spin + dt * rpm * Math.PI / 30 ) % ( 2 * Math.PI );
+		for ( let i = 0; i < 2; i ++ ) {
+
+			const side = i * 2 - 1;
+			bearingMatrix.makeRotationZ( spin * side ).setPosition( side * spacing, 0, 0 );
+			blades.mesh.setMatrixAt( i, bearingMatrix );
+
+		}
+
+		blades.mesh.instanceMatrix.needsUpdate = true;
+
+		const pulse = 1 + .04 * Math.sin( 19 * elapsed ) + .025 * Math.sin( 31 * elapsed );
+		const brightness = ( landed ? .42 : 1.57 + power * 3.6 ) * pulse;
 		drive.mesh.material.color.copy( cool ).lerp( hot, THREE.MathUtils.clamp( heat, 0, 1 ) ).multiplyScalar( brightness );
-		plume.mesh.visible = ! landed;
-		plume.mesh.scale.z = ( .25 + 3.4 * power ) * pulse;
-		plume.mesh.material.opacity = .08 + power * .35;
 
 	}
 
 	function dispose() {
 
 		group.removeFromParent();
+		blades.mesh.dispose();
 		hull.mesh.material.map.dispose();
 		hull.mesh.material.normalMap.dispose();
 		hull.mesh.material.roughnessMap.dispose();
@@ -528,6 +599,13 @@ export function createShip() {
 	}
 
 	update( 0 );
-	return { group, update, dispose };
+	return {
+		group, update, dispose,
+		get engineAngle() {
+
+			return joint.rotation.x;
+
+		}
+	};
 
 }

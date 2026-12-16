@@ -98,6 +98,47 @@ try {
 	assert( Number( before.z ) - Number( after.z ) > 1 );
 	await page.click( '#board' );
 	await advance( 1.5 );
+	await page.click( '#submerge' );
+	const dive = await advance( 11, 0.1 );
+	assert.equal( dive.mode, 'flight' );
+	assert( Number( dive.depth ) > 100 );
+	await page.click( '#flight-camera' );
+	assert( ( await advance( 1 ) ).cockpit );
+	await page.keyboard.press( 'b' );
+	assert.equal( Number( ( await advance( 5, 0.1 ) ).depth ), 0 );
+	await page.keyboard.down( 'x' );
+	await advance( 3, 0.08 );
+	await page.keyboard.up( 'x' );
+	assert( Number( ( await advance( 0.3 ) ).depth ) > 30 );
+	await page.click( '#touchdown' );
+	assert.equal( ( await advance( 11 ) ).mode, 'landed' );
+
+	// One held key from the pad, through both render scales, and back.
+	// The HUD and original canvas stay attached across each handoff.
+	await page.keyboard.down( 'Space' );
+	const climb = await advance( 12.6, 0.1 );
+	assert.equal( climb.mode, 'space' );
+	assert.equal( climb.active, true );
+	assert.equal( await page.evaluate( () => window.galaxy.controls.enabled ), false );
+	const range = () => page.evaluate( () => window.galaxy.controls.getDistance() );
+	const orbit = await range();
+	await advance( 24, 0.1 );
+	await page.keyboard.up( 'Space' );
+	assert( await range() > orbit * 1e8 );
+	assert( await page.evaluate( () => document.body.classList.contains( 'universe' ) ) );
+	await page.keyboard.press( 'c' );
+	const far = await range();
+	await page.keyboard.down( 'ArrowRight' );
+	await advance( 0.65, 0.08 );
+	await page.keyboard.up( 'ArrowRight' );
+	assert( Math.abs( await range() - far ) < far * 1e-8 );
+	await page.keyboard.press( 'c' );
+	await page.keyboard.down( 'x' );
+	await advance( 37, 0.1 );
+	await page.keyboard.up( 'x' );
+	const landed = await advance( 6 );
+	assert.equal( landed.mode, 'landed' );
+	assert.equal( landed.planet, 'Earth' );
 	await page.click( '#takeoff' );
 	const hover = await advance( 2.1, 0.075 );
 	assert.equal( hover.mode, 'flight' );
@@ -110,13 +151,24 @@ try {
 	const destination = await advance( 31 );
 	assert.equal( destination.planet, 'Mars' );
 	assert.equal( destination.mode, 'flight' );
+	assert.equal( await page.$eval( '#submerge', button => button.hidden ), true );
 	await page.click( '#orbit' );
 	assert.equal( ( await advance( 13 ) ).active, false );
 	assert.equal( await page.evaluate( () => window.galaxy.controls.enabled ), true );
 	await page.click( '#system-planet-4' );
 	await advance( 5 );
 	assert.equal( await page.$eval( '#land-planet', button => button.hidden ), true );
-	console.log( 'Passed Earth descent, walk, VTOL, cockpit, Mars transfer and giant controls.' );
+	await page.click( '#pilot-space' );
+	assert.equal( ( await advance( 0.5 ) ).mode, 'space' );
+	const beforeCruise = await range();
+	await page.click( '#cruise' );
+	await advance( 1.5, 0.1 );
+	await page.click( '#cruise' );
+	assert( await range() > beforeCruise * 2 );
+	await page.keyboard.press( 'Escape' );
+	assert.equal( ( await advance( 0.25 ) ).active, false );
+	assert( await page.evaluate( () => window.galaxy.controls.enabled ) );
+	console.log( 'Passed surface, diving, cockpit, Earth to cosmic web and back, Mars transfer and space launch.' );
 
 } finally {
 

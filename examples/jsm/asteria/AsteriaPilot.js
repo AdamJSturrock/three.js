@@ -3,7 +3,7 @@
  * including 'idle' when orbit controls own the canvas. Only yaw and pitch
  * are angular displacements. The caller integrates the other axes.
  */
-export function createPilot( { canvas } ) {
+export function createPilot( { canvas, onTap } ) {
 
 	const doc = canvas.ownerDocument;
 	const view = doc.defaultView;
@@ -77,7 +77,7 @@ export function createPilot( { canvas } ) {
 		const rect = canvas.getBoundingClientRect();
 		const x = event.clientX, y = event.clientY;
 		const touch = event.pointerType === 'touch';
-		const pointer = { id: event.pointerId, x, y };
+		const pointer = { id: event.pointerId, x, y, startX: x, startY: y };
 
 		// Capture only gestures that begin on the scene. The HUD keeps its own input.
 		if ( touch && x < rect.left + rect.width / 2 ) {
@@ -141,9 +141,16 @@ export function createPilot( { canvas } ) {
 
 	function release( event ) {
 
-		if ( event.pointerId === stick?.id ) clearStick();
-		else if ( event.pointerId === drag?.id ) drag = null;
-		else return;
+		const pointer = event.pointerId === stick?.id ? stick : event.pointerId === drag?.id ? drag : null;
+		if ( ! pointer ) return;
+		if ( pointer === stick ) clearStick();
+		else drag = null;
+		if ( event.type === 'pointerup' && Math.hypot( event.clientX - pointer.startX, event.clientY - pointer.startY ) < 5 ) {
+
+			onTap?.( event.clientX, event.clientY );
+
+		}
+
 		event.stopPropagation();
 
 	}

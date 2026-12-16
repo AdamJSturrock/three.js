@@ -148,8 +148,8 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 	const grass = batch( meadow( false ), 3600, true );
 	const blooms = batch( meadow( true ), 720, true );
 	const tau = Math.PI * 2;
-	// A pair of specimen trees frames the approach to the water.
-	const clearing = [[ - 9, - 18, 0, 0.88 ], [ 11, - 26, 2, 0.93 ]];
+	// Frame the starboard exit without blocking the path to the outpost.
+	const clearing = [[ 73, - 12, 0, 0.88 ], [ 76, 12, 2, 0.93 ]];
 	function random( i, j, salt ) {
 
 		let h = seed ^ Math.imul( i, 0x7feb352d ) ^ Math.imul( j, 0x846ca68b ) ^ Math.imul( salt, 0x9e3779b9 );
@@ -182,6 +182,8 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 	function rebuild( x, z, tree ) {
 
 		const step = tree ? 14 : 1.24, reach = tree ? 232 : 39;
+		// Allow for scaled canopies and wind, including the widest crowns.
+		const setback = tree ? 15 : 2;
 		const n = Math.ceil( reach / step );
 		const cx = Math.round( x / step ), cz = Math.round( z / step );
 		const start = tree ? 0 : trees.length, end = tree ? trees.length : batches.length;
@@ -194,7 +196,8 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 				const pz = ( j + 0.83 * ( random( i, j, 2 ) - 0.5 ) ) * step;
 				if ( ( px - x ) ** 2 + ( pz - z ) ** 2 > reach ** 2 ) continue;
 				if ( planet.surface === 'earth' && px > 51 && px < 104 && pz > - 57 && pz < - 27 ) continue;
-				if ( tree && ( px * px + pz * pz < 130 || ( pz < 0 && pz > - 100 && Math.abs( px ) < 7 - pz * 0.26 ) ) ) continue;
+				if ( terrain.landingMargin( px, pz ) < setback ) continue;
+				if ( tree && pz < 0 && pz > - 100 && Math.abs( px ) < 7 - pz * 0.26 ) continue;
 				const cover = random( i, j, 3 );
 				if ( tree && cover > 0.67 ) continue;
 				if ( tree && clearing.some( ( [ tx, tz ] ) => ( px - tx ) ** 2 + ( pz - tz ) ** 2 < 64 ) ) continue;

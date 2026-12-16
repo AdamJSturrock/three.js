@@ -6,7 +6,8 @@ import * as TSL from 'three/tsl';
 export function createTerrain( { scene, planet, radius, seed } ) {
 
 	const surface = planet.surface;
-	const wet = surface === 'earth' || surface === 'ocean';
+	const ocean = surface === 'ocean';
+	const wet = surface === 'earth' || ocean;
 	const icy = surface === 'ice';
 	const desert = surface === 'desert' || surface === 'cloud';
 	const lava = surface === 'lava';
@@ -35,11 +36,11 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 	}
 
 	const smooth = THREE.MathUtils.smoothstep;
-	const valley = surface === 'ocean' ? 1.28 : 1;
+	const valley = ocean ? 1.28 : 1;
 	const climate = ( x, z ) => noise( x / 63 + 2, z / 63 ) + 0.42 * noise( x / 13, z / 13 );
 	const reach = Math.min( radius * 0.52, 1800000 );
 
-	function elevation( x, z ) {
+	function naturalElevation( x, z ) {
 
 		const d = Math.sqrt( x * x + z * z );
 		const landing = smooth( d, 6, 105 );
@@ -67,9 +68,93 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 		const range = smooth( d, 120, 1320 ) * ( 425 + 350 * inland );
 		const crags = ( ridge * ridge * ( 0.46 + spine * 0.15 ) + 0.032 * strata ) * range;
 		const mound = foundation + rock * ( crags + 29 * warp + rolling * 11 );
-		const h = THREE.MathUtils.lerp( meadow, wet ? mound : Math.max( 7, mound + 55 ),
+		let h = THREE.MathUtils.lerp( meadow, wet ? mound : Math.max( 7, mound + 55 ),
 			smooth( d, 65, 285 ) ) + grain * landing;
+
+		if ( wet && d > 130 ) {
+
+			// On ocean worlds, only the highest volcanic ridges break the
+			// surface. Preserve the landing island and its sandy perimeter.
+			if ( ocean && d > 185 ) {
+
+				const swell = noise( x / 640 + 82, z / 570 ) + 0.42 * large;
+				const islands = - 297 + 346 * swell + smooth( swell, 0.39, 0.92 ) *
+					( 165 * ridge + 87 * spine + 42 * warp );
+				h = THREE.MathUtils.lerp( h, islands, smooth( d, 185, 860 ) );
+
+			}
+
+			// A drowned valley opens out beyond the beach. Its uninterrupted
+			// central channel fits the ship even at the narrowest headland.
+			const north = - z;
+			if ( north > 130 && north < 3400 ) {
+
+				const span = 194 + 48 * warp + 14 * rolling + 85 * smooth( north, 360, 1500 );
+				const banks = 1 - smooth( Math.abs( x ), span, span + 165 + 75 * spine );
+				const channel = banks * smooth( north, 130, 328 ) * ( 1 - smooth( north, 2300, 3400 ) );
+				const floor = - 270 + 27 * warp + 13 * rolling - 66 * ridge - 37 * spine;
+				h = THREE.MathUtils.lerp( h, Math.min( h, floor ), channel );
+
+			}
+
+			if ( h < - 2 ) {
+
+				// Low sand waves between fractured shelves and basalt spurs.
+				const reef = smooth( rolling + warp * 0.45, 0.24, 0.91 );
+				const bedrock = reef * ( 12 + 19 * strata + 6 * grain ) - 9 * ( 1 - strata );
+				const sand = Math.sin( x * 0.82 + z * 1.47 + 8 * rolling ) * 0.13;
+				h += bedrock * smooth( - h, 12, 90 ) + ( sand + grain ) * smooth( - h, 2, 10 );
+
+			}
+
+		}
+
 		return h * ( 1 - smooth( d, reach * 0.72, reach ) );
+
+	}
+
+	// Keep the hull and its landing gear on one shelf. Leave a metre of
+	// level ground beyond the hull so the mesh can interpolate at its edge.
+	const halfWidth = 56, halfLength = 70;
+	// The outpost sits above the highest point beneath its deck. Sample its
+	// uphill edge to leave headroom for a rising path under the access ramp.
+	const approach = surface === 'earth' ? Math.max( naturalElevation( 70, - 31 ),
+		naturalElevation( 85, - 31 ), naturalElevation( 100, - 31 ) ) : Infinity;
+	const meadow = wet ? THREE.MathUtils.clamp( naturalElevation( 55, - 42 ), 6, 9 ) : 12;
+	const shelf = Math.min( meadow, approach - 0.7 );
+
+	function landingMargin( x, z ) {
+
+		return Math.max( Math.abs( x ) - halfWidth, Math.abs( z ) - halfLength );
+
+	}
+
+	function elevation( x, z ) {
+
+		const margin = landingMargin( x, z );
+		if ( margin >= 45 ) return naturalElevation( x, z );
+
+		// Blend back to the original beach to the north and the outpost
+		// deck at x = 70. Let the higher inland banks roll away gradually.
+		const width = x > 0 ? 13 + 30 * smooth( Math.abs( z + 42 ), 11, 42 ) : 43;
+		const length = wet && z < 0 ? 21 : 43;
+		const dx = Math.max( 0, Math.abs( x ) - halfWidth - 1 ) / width;
+		const dz = Math.max( 0, Math.abs( z ) - halfLength - 1 ) / length;
+		const d2 = dx * dx + dz * dz;
+		if ( d2 >= 1 ) return naturalElevation( x, z );
+
+		const level = shelf + 0.012 * noise( x * 1.7, z * 1.7 ) + 0.009 * noise( x / 3, z / 3 );
+		if ( d2 === 0 ) return level;
+		const h = THREE.MathUtils.lerp( level, naturalElevation( x, z ), smooth( Math.sqrt( d2 ), 0, 1 ) );
+		if ( surface === 'earth' && x > 57 && x < 70 && Math.abs( z + 42 ) < 6 ) {
+
+			const path = THREE.MathUtils.lerp( level, approach, ( x - 57 ) / 13 );
+			const edge = Math.max( smooth( x, 69, 70 ), smooth( Math.abs( z + 42 ), 2, 6 ) );
+			return THREE.MathUtils.lerp( Math.min( h, path ), h, edge );
+
+		}
+
+		return h;
 
 	}
 
@@ -110,7 +195,9 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 			const index = 4 * ( i + j * width );
 			const r = Math.max( 0, Math.min( 255, 112 + 38 * a + 26 * b + 38 * c +
 				42 * lattice[ j * 512 + i ] + 35 * smooth( veins, 0.03, 0.13 ) ) );
-			pixels[ index ] = pixels[ index + 1 ] = pixels[ index + 2 ] = r;
+			pixels[ index ] = r;
+			pixels[ index + 1 ] = wet ? 127 + a * 127 : r;
+			pixels[ index + 2 ] = wet ? 127 + b * 127 : r;
 			pixels[ index + 3 ] = 255;
 
 		}
@@ -135,10 +222,31 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 	material.bumpScale = 0.22;
 	if ( lava ) material.emissiveNode = TSL.vec3( 3.1, 0.33, 0.028 ).mul( TSL.smoothstep( 0.68, 0.82, weathering ) );
 
+	const clock = TSL.uniform( 0 );
+	if ( wet ) {
+
+		// Project two moving wave fields onto the seabed. Their narrow
+		// crests overlap and separate as sunlight refracts through the swells.
+		const depth = TSL.attribute( 'elevation', 'float' ).negate();
+		const transmission = TSL.smoothstep( 0, 1.3, depth ).mul( TSL.smoothstep( 0, 155, depth ).oneMinus() );
+		const drift = clock.mul( TSL.vec2( 0.017, - 0.012 ) );
+		const light = p.xz.add( depth.mul( TSL.vec2( 0.32, 0.47 ) ) );
+		const waves = TSL.texture( tile, light.mul( 0.026 ).add( drift ) ).gb;
+		const refraction = TSL.texture( tile, light.yx.mul( 0.021 ).sub( drift ).add( waves.mul( 0.036 ) ) ).gb;
+		const focus = waves.add( refraction ).sub( 1 ).abs();
+		const lines = TSL.smoothstep( TSL.vec2( 0.006 ), TSL.vec2( 0.061 ), focus ).oneMinus();
+		// Fade before the distant mip levels collapse to a uniform midtone.
+		const visible = TSL.smoothstep( 75, 265, TSL.positionView.length() ).oneMinus();
+		const caustics = lines.x.add( lines.y.mul( 0.68 ) ).mul( transmission ).mul( visible );
+		material.emissiveNode = TSL.vec3( 0.21, 0.59, 0.56 ).mul( caustics );
+
+	}
+
 	const base = new THREE.Color( wet ? 0x879346 : icy ? 0xc6e5f3 : lava ? 0x403532 : planet.color || 0xa28470 );
 	const moss = new THREE.Color( wet ? 0x374e24 : icy ? 0x6ea6c6 : lava ? 0x251c24 : desert ? 0x964629 : 0x5f595a );
 	const stone = new THREE.Color( wet ? 0x776d62 : icy ? 0x607c96 : lava ? 0x221b20 : desert ? 0x844529 : 0x655a51 );
 	const beach = new THREE.Color( 0xd6b984 ), ice = new THREE.Color( 0xf4f6fa );
+	const silt = new THREE.Color( 0x73918b ), basalt = new THREE.Color( 0x33464c );
 	const shade = new THREE.Color();
 
 	const cells = 80, row = cells + 1, count = row * row;
@@ -154,11 +262,13 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 		attribute( 'position', 3 );
 		attribute( 'color', 3 );
 		attribute( 'uv', 2 );
+		const heights = new Float32Array( count );
+		if ( wet ) geometry.setAttribute( 'elevation', new THREE.BufferAttribute( heights, 1 ) );
 		geometry.setIndex( new THREE.BufferAttribute( new Uint16Array( cells * cells * 6 ), 1 ) );
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.receiveShadow = true;
 		group.add( mesh );
-		return { mesh, heights: new Float32Array( count ), x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
+		return { mesh, heights, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
 
 	}
 
@@ -200,6 +310,7 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 			}
 
 			position.needsUpdate = uv.needsUpdate = true;
+			if ( wet ) geometry.attributes.elevation.needsUpdate = true;
 			geometry.computeBoundingSphere();
 			level.x = x;
 			level.z = z;
@@ -248,12 +359,19 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 			if ( wet ) {
 
 				shade.lerp( beach, 1 - smooth( h + m, 2.2, 5.6 ) );
+				if ( h < 0 ) {
+
+					shade.lerp( silt, smooth( - h, 2, 88 ) * ( 0.74 + m * 0.15 ) );
+					shade.lerp( basalt, smooth( - h, 8, 135 ) * smooth( m + slope * 2, - 0.26, 0.76 ) );
+
+				}
+
 				shade.lerp( stone, smooth( h, 160, 490 ) );
 				shade.lerp( ice, smooth( h + m * 58, 392, 662 ) );
 
 			}
 
-			shade.lerp( stone, crags * 0.78 ).multiplyScalar( 0.94 + 0.24 * noise( x / 6, z / 6 ) + 0.11 * m );
+			shade.lerp( wet && h < - 5 ? basalt : stone, crags * 0.78 ).multiplyScalar( 0.94 + 0.24 * noise( x / 6, z / 6 ) + 0.11 * m );
 			color.setXYZ( k, shade.r, shade.g, shade.b );
 
 		}
@@ -271,8 +389,9 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 
 	material.transparent = true;
 
-	function update( x, z, altitude ) {
+	function update( x, z, altitude, time = 0 ) {
 
+		clock.value = time;
 		let step = 0.5 * 2 ** Math.floor( Math.log2( Math.max( 1, altitude / 32 ) ) );
 		let index = 0, inner = null;
 		const far = Math.min( reach, Math.max( 110000, 6 * altitude ) );
@@ -301,6 +420,6 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 
 	}
 
-	return { setFade, update, heightAt, biomeAt, dispose };
+	return { setFade, update, heightAt, biomeAt, landingMargin, dispose };
 
 }

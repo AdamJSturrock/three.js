@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { wgslFn, uniform, texture3D, positionGeometry, uv, cameraWorldMatrix, vec3, vec4, instanceIndex, instancedArray } from 'three/tsl';
+import { mix, smoothstep, wgslFn, uniform, texture3D, positionGeometry, uv, cameraWorldMatrix, vec3, vec4, instanceIndex, instancedArray } from 'three/tsl';
 
 // A periodic 3D weather field, baked once per landing. Sampling the same
 // volume from above and below also keeps distant clouds fixed during flight.
@@ -219,6 +219,70 @@ function rainfall( weather, eye, random ) {
 
 }
 
+// Light entering the sea bends towards the local vertical. Project each
+// sample back up this direction so the light columns follow the waves.
+const scatterWater = wgslFn( `
+fn coastalShafts(ray:vec3f, up:vec3f, light:vec3f, eye:vec3f, water:vec4f) -> vec4f {
+	let d = normalize(ray);
+	let upward = dot(d,up);
+	let facing = max(0.0,dot(d,light));
+	let reach = min(25.0,water.x/max(upward,0.001));
+	let t = water.w;
+	let side = normalize(cross(up,select(vec3f(0,0,1),vec3f(1,0,0),abs(up.z)>0.93)));
+	let along = cross(side,up);
+	let slope = light/max(dot(light,up),0.5);
+	let entry = eye + water.x*slope;
+	let stepRay = d-upward*slope;
+	let uv0 = vec2f(dot(entry,side),dot(entry,along));
+	let delta = vec2f(dot(stepRay,side),dot(stepRay,along));
+	var sum = 0.0;
+	for (var i=0; i<6; i++){
+		let k = (f32(i)+0.5)/6.0;
+		let s = reach*k*k;
+		let p = uv0+s*delta;
+		let wave = sin(dot(p,vec2f(0.81,0.46))+0.74*t+sin(p.y*1.63-0.4*t)*0.73);
+		let crossWave = sin(dot(p,vec2f(-0.25,0.72))-0.49*t+0.44*wave);
+		let focus = exp(-14.0*abs(wave+crossWave*0.67));
+		let depth = max(0.0,water.x-upward*s);
+		sum += (0.034+0.40*focus)*k*exp(-0.052*s-0.033*depth);
+	}
+	let rays = sum*(reach/18.0)*(0.24+0.76*pow(facing,4.0));
+	let halo = water.z*(0.18*pow(facing,9.0)+0.43*pow(facing,95.0));
+	return vec4f(vec3f(0.31,0.85,1.0)*(rays+halo),water.y);
+}
+` );
+
+// Billboard flecks wrap in a volume around the eye. Only the boundaries
+// follow the camera; swimming past an individual mote reveals parallax.
+function plankton( water, eye, random ) {
+
+	const count = 1800;
+	const data = new Float32Array( count * 4 );
+	for ( let i = 0; i < data.length; i ++ ) data[ i ] = random();
+	const phase = instancedArray( data, 'vec4' ).toReadOnly().element( instanceIndex );
+	const drift = vec3( 0.067, 0.021, - 0.052 ).mul( water.w ).mul( phase.w.add( 0.6 ) );
+	const centre = phase.xyz.add( drift.sub( eye ).div( 18 ) ).fract().sub( 0.5 ).mul( 18 );
+	const range = centre.length();
+	const offset = cameraWorldMatrix.mul( vec4( positionGeometry, 0 ) ).xyz;
+	const size = phase.w.pow2().mul( 0.035 ).add( 0.008 );
+	const m = new THREE.MeshBasicNodeMaterial( {
+
+		fog: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+
+	} );
+	m.positionNode = centre.add( offset.mul( size ) );
+	m.colorNode = mix( vec3( 0.23, 0.83, 0.84 ), vec3( 0.83, 1, 0.63 ), phase.z );
+	const focus = smoothstep( 0.2, 1.1, range ).mul( smoothstep( 5, 9, range ).oneMinus() );
+	const glint = water.w.mul( 1.15 ).add( phase.x.mul( 19 ) ).sin().mul( 0.25 ).add( 0.58 );
+	const disc = uv().sub( 0.5 ).length().pow2().mul( - 19 ).exp();
+	m.opacityNode = disc.mul( focus ).mul( glint ).mul( water.y ).mul( water.z.mul( 0.65 ).add( 0.29 ) );
+	const mesh = new THREE.Mesh( new THREE.PlaneGeometry(), m );
+	mesh.name = 'Drifting plankton';
+	mesh.count = count;
+	return mesh;
+
+}
+
 export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 
 	let s = seed >>> 0;
@@ -240,6 +304,11 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 	const stormTint = new THREE.Color( 0x637789 );
 	const haze = uniform( pale.clone() );
 	const original = scene.fog?.clone();
+	const water = uniform( new THREE.Vector4() );
+	const waterFog = uniform( new THREE.Color() );
+	const refracted = uniform( new THREE.Vector3() );
+	const deepBlue = new THREE.Color( 0x031025 );
+	const shallows = new THREE.Color( 0x138793 );
 	const parts = [];
 	const field = hasClouds ? weatherField( random ) : null;
 	const smooth = THREE.MathUtils.smoothstep;
@@ -254,8 +323,20 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 
 	}
 
+	let shafts, motes;
 	const background = new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, depthWrite: false, fog: false } );
-	background.colorNode = air( positionGeometry, up, sunDir, tint, haze, state, weather );
+	const skyColour = air( positionGeometry, up, sunDir, tint, haze, state, weather );
+	if ( wet ) {
+
+		const lift = positionGeometry.normalize().dot( up ).mul( 0.56 ).add( 1 );
+		background.colorNode = mix( skyColour, waterFog.mul( lift ), water.y );
+
+	} else {
+
+		background.colorNode = skyColour;
+
+	}
+
 	background.transparent = true;
 	const sky = add( new THREE.Mesh( globe, background ), - 1000 );
 	sky.name = 'Atmospheric scattering';
@@ -268,6 +349,20 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 		clouds = add( new THREE.Mesh( globe, m ), 50 );
 		clouds.name = 'Cumulus and cirrus';
 		if ( wet ) rain = add( rainfall( weather, eye, random ), 51 );
+
+	}
+
+	if ( wet ) {
+
+		const glow = new THREE.MeshBasicNodeMaterial( {
+			side: THREE.BackSide, fog: false, transparent: true,
+			depthWrite: false, blending: THREE.AdditiveBlending
+		} );
+		glow.colorNode = scatterWater( positionGeometry, up, refracted, eye, water );
+		shafts = add( new THREE.Mesh( globe, glow ), 52 );
+		shafts.name = 'Refracted sunlight';
+		motes = add( plankton( water, eye, random ), 53 );
+		shafts.visible = motes.visible = false;
 
 	}
 
@@ -285,23 +380,30 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 		const rolling = smooth( Math.sin( time * 0.021 - 1.15 ), 0.55, 0.98 );
 		const target = strength === 0 ? 0 : mode === 'storm' ? 1 : mode === 'clear' ? 0 : wet ? rolling : 0;
 		storm = THREE.MathUtils.lerp( storm, target, 1 - Math.exp( - dt * 2.6 ) );
-		const localStorm = storm * ( 1 - smooth( h, 1700, 4700 ) );
+		// Altitude is clamped in the flight controller. Use the actual eye
+		// radius to follow the curved surface, including far from the landing.
+		eye.value.copy( camera.position );
+		up.value.copy( camera.position );
+		up.value.y += radius;
+		const submerged = wet ? radius - up.value.length() : - 1;
+		const depth = Math.max( 0, submerged );
+		const immersion = smooth( submerged, - 0.18, 0 );
+		const airWeight = 1 - immersion;
+		up.value.normalize();
+		const localStorm = storm * airWeight * ( 1 - smooth( h, 1700, 4700 ) );
 		const phase = time - 9 * Math.floor( time / 9 );
 		const flash = localStorm * Math.exp( - ( ( phase - 2.8 ) ** 2 ) * 45 );
 		const cover = kind === 'cloud' ? 0.17 : mode === 'clear' ? - 0.41 : - 0.076;
 		state.value.x = h;
-		weather.value.set( storm, flash, time, cover );
-		eye.value.copy( camera.position );
-		up.value.copy( camera.position );
-		up.value.y += radius;
-		up.value.normalize();
+		weather.value.set( storm * airWeight, flash, time, cover );
 		haze.value.copy( pale ).lerp( stormTint, localStorm );
 		background.opacity = 1 - smooth( h, radius * 0.51, radius * 1.43 );
 		sky.position.copy( camera.position );
 		sky.scale.setScalar( camera.far * 0.95 );
 		if ( clouds ) {
 
-			clouds.visible = h < 280000;
+			clouds.visible = h < 280000 && airWeight > 0;
+			clouds.material.opacity = airWeight;
 			clouds.position.copy( sky.position );
 			clouds.scale.setScalar( Math.max( 560, Math.abs( h - 1900 ) * 0.88, 79000 * ( 1 - smooth( h, 650, 1750 ) ) ) );
 
@@ -310,14 +412,41 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 		if ( rain ) {
 
 			rain.position.copy( camera.position );
-			rain.visible = storm > 0.08 && h < 1750;
+			rain.visible = storm > 0.08 && h < 1750 && airWeight > 0;
+
+		}
+
+		const cosine = sun.dot( up.value );
+		const daylight = 0.03 + 0.97 * smooth( cosine, - 0.16, 0.13 );
+		if ( wet ) {
+
+			// Approximate seawater's index of refraction (1.33). The wave
+			// pattern bends towards the normal as the sun nears the horizon.
+			const incidence = Math.max( 0, cosine );
+			refracted.value.copy( sun ).addScaledVector( up.value, - cosine ).multiplyScalar( 0.75 );
+			refracted.value.addScaledVector( up.value, Math.sqrt( 1 - 0.75 ** 2 * ( 1 - incidence ** 2 ) ) );
+			const transmission = Math.exp( - depth / 28 );
+			water.value.set( depth, immersion, transmission, time );
+			waterFog.value.copy( deepBlue ).lerp( shallows, transmission ).multiplyScalar( daylight );
+			shafts.position.copy( camera.position );
+			shafts.scale.setScalar( Math.max( 0.65, camera.near * 3 ) );
+			shafts.material.opacity = smooth( cosine, 0, 0.14 );
+			shafts.visible = immersion > 0 && cosine > 0 && depth < 200;
+			motes.position.copy( camera.position );
+			motes.visible = immersion > 0;
 
 		}
 
 		if ( scene.fog ) {
 
-			scene.fog.color.copy( haze.value ).multiplyScalar( 0.03 + 0.97 * smooth( sun.dot( up.value ), - 0.16, 0.13 ) );
-			if ( scene.fog.isFogExp2 ) scene.fog.density = strength * ( 0.000115 + 0.00039 * localStorm ) * Math.exp( - h / 3200 );
+			scene.fog.color.copy( haze.value ).multiplyScalar( daylight );
+			if ( wet ) scene.fog.color.lerp( waterFog.value, immersion );
+			if ( scene.fog.isFogExp2 ) {
+
+				const density = strength * ( 0.000115 + 0.00039 * localStorm ) * Math.exp( - h / 3200 );
+				scene.fog.density = THREE.MathUtils.lerp( density, 0.0028 + 0.0012 * smooth( depth, 2, 160 ), immersion );
+
+			}
 
 		}
 
