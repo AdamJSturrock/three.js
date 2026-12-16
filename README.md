@@ -1,3 +1,35 @@
+# Asteria · One million moving stars
+
+![Individual stars, fixed cells and merged lights](orbits.gif)
+
+[Save the self-contained demo](https://github.com/AdamJSturrock/three.js/raw/refs/heads/codex/lighting-comparisons/galaxy.html) and open it in a WebGPU browser. Or serve [the fork](https://github.com/AdamJSturrock/three.js/tree/b67c2d9a54f2c7ce11ed9efb5665411253202b7a) locally and open [webgpu_lights_galaxy.html](https://github.com/AdamJSturrock/three.js/blob/b67c2d9a54f2c7ce11ed9efb5665411253202b7a/examples/webgpu_lights_galaxy.html).
+
+- **Galaxy** draws the stars and their light on five translucent layers of dust.
+- **Grid** shows occupied 4-unit cubes. The lattice stays still as the galaxy turns.
+- **Merged** visualizes one emitter per occupied cell. Its position is weighted by brightness. This view hides the individual star markers after the transition.
+- **Compare** freezes time and dims the star markers. Slide across the dust to compare individual injection on the left with merged injection on the right. Both use the diffuse volume. Disable **Smooth** to isolate grouping.
+- **Fly through** blends in light from individual source positions near the camera. **H** hides the controls.
+
+The orbit is illustrative. At time zero, 8,564 of 25,088 cells contained light. The grid dispatch covers every cell, including empty ones. After one second, 864,223 of the million stars were in a different cell. That count compares the GPU positions at the two endpoints.
+
+| Sources | Lit cells at start | Median GPU time |
+|---:|---:|---:|
+| 1,000,000 | 8,564 | 14.0 ms |
+| 2,000,000 | 8,928 | 27.3 ms |
+| 4,000,000 | 9,232 | 53.9 ms |
+| 8,000,000 | 9,582 | 107.5 ms |
+
+Apple M4 MacBook Air, hardware WebGPU, Chrome 158, 1280 × 800. Overview with dust smoothing. Ten warmup frames followed by 35 timed frames for each count. The timer covers GPU work from orbit updates through bloom. It excludes frame presentation. Each count uses the same seed and scales intensity inversely with population. The [timing samples](stats-final.jsonl) are specific to this illustration. To repeat, run [scale.mjs](scale.mjs) from the fork root with Puppeteer installed and the standalone page saved as galaxy.html alongside it.
+
+## Firefly filtering
+
+[Save the updated field](https://github.com/AdamJSturrock/three.js/raw/refs/heads/codex/lighting-comparisons/firefly-smooth.html). Distant markers use a filtered footprint with additive blending. Toggle **Smooth** in merged mode to compare the receiver filter. This keeps the 6,420 bin layout, increases the probe spacing from 0.8 to 1.2, and averages four offset samples with a brightness adjustment. It softens the pattern on broad surfaces, at the expense of fine detail.
+
+| Original | Smooth |
+|---|---|
+| ![Original](ff-base.jpg) | ![Smoothed](ff-smooth.jpg) |
+
+
 # Lighting a swarm and a city with WebGPU
 
 ## One million fireflies
