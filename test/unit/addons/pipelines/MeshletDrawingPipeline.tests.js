@@ -577,6 +577,39 @@ export default QUnit.module( 'Addons', () => {
 
 			} );
 
+			QUnit.test( 'meshes sharing geometry keep their own bone reach across frames', ( assert ) => {
+
+				const pool = new MeshletSkeletonPool();
+				const { mesh, geometry } = createLimb();
+				const other = new SkinnedMesh( geometry, mesh.material );
+				other.bind( mesh.skeleton.clone(), mesh.bindMatrix.clone().makeTranslation( 3, 0, 0 ) );
+
+				mesh.skeleton.update();
+				other.skeleton.update();
+
+				const reach = ( object, frame ) => {
+
+					pool.margin( object, geometry, frame );
+					return pool.getData( object.skeleton ).merged.get( geometry );
+
+				};
+
+				const first = reach( mesh, 1 );
+				const second = reach( other, 1 );
+
+				assert.ok( second[ 0 ] > first[ 0 ], 'the two bindings have different reaches' );
+				assert.strictEqual( reach( mesh, 2 ), first, 'the original mesh avoids rescanning the vertices' );
+				assert.strictEqual( reach( other, 2 ), second, 'the other mesh also reuses its reach' );
+
+				other.bindMatrix.makeTranslation( 5, 0, 0 );
+				assert.ok( reach( other, 3 )[ 0 ] > second[ 0 ], 'a changed binding is measured again' );
+
+				pool.dispose();
+				geometry.dispose();
+				mesh.material.dispose();
+
+			} );
+
 			QUnit.test( 'a skinned mesh bound again is measured again', ( assert ) => {
 
 				const pool = new MeshletSkeletonPool();
