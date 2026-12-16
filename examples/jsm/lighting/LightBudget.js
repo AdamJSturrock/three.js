@@ -158,9 +158,10 @@ class LightBudget {
 	 *
 	 * @param {Vector3} position - Camera world position.
 	 * @param {number} dt - Elapsed seconds.
+	 * @param {Vector3} [shadowFocus=position] - World point to prioritize for shadow detail.
 	 * @return {Array<{index:number,weight:number,shadow:boolean}>} Reused until the next call.
 	 */
-	update( position, dt ) {
+	update( position, dt, shadowFocus = position ) {
 
 		const active = this._active;
 		if ( this._capacity === 0 ) return active;
@@ -194,7 +195,11 @@ class LightBudget {
 
 			const index = heap[ i ];
 			const owner = owners[ index ];
-			if ( owner !== null && ! owner.shadow ) this._scores[ index ] /= RETENTION;
+			const j = index * 4;
+			const dx = this._positions[ j ] - shadowFocus.x;
+			const dy = this._positions[ j + 1 ] - shadowFocus.y;
+			const dz = this._positions[ j + 2 ] - shadowFocus.z;
+			this._scores[ index ] = ( dx * dx + dy * dy + dz * dz ) * ( owner?.shadow ? RETENTION : 1 );
 
 		}
 

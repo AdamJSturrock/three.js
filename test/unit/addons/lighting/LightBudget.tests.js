@@ -66,6 +66,16 @@ export default QUnit.module( 'Addons', () => {
 
 			} );
 
+			QUnit.test( 'A visible subject can outrank a nearer light behind the camera for shadows', assert => {
+
+				const positions = new Float32Array( [ 0, 0, 1, 0, 0, 0, - 6, 0, 0, 0, - 9, 0 ] );
+				const pool = new LightBudget( { positions, maxLights: 2, maxShadows: 1 } );
+				const entries = pool.update( new Vector3(), 0, new Vector3( 0, 0, - 9 ) );
+				assert.strictEqual( entries.find( e => e.shadow ).index, 1, 'Prefer the forward source among the two nearest lights' );
+				assert.strictEqual( entries.find( e => ! e.shadow ).index, 0, 'Retain the nearby source for individual lighting' );
+
+			} );
+
 			QUnit.test( 'Support empty and disabled budgets and reject invalid bounds', assert => {
 
 				const positions = new Float32Array( 4 );

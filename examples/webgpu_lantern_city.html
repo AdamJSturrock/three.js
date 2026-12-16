@@ -22,12 +22,14 @@
 			<button data-view="skyline">Skyline</button>
 			<button data-view="cathedral">Cathedral</button>
 			<button data-view="street">Street</button>
+			<button data-view="torch">Torch</button>
 			<button data-view="flight">Fly through</button>
 			<select id="count" aria-label="Light count">
 				<option value="100000">100,000 lights</option>
 				<option value="1000000">1,000,000 lights</option>
 			</select>
 			<button id="hybrid">Lighting LOD</button>
+			<button id="shadows">Shadows</button>
 			<button id="bulbs">Panes & motes</button>
 			<button id="power">Local lighting</button>
 			<button id="pause">Pause</button>
@@ -79,6 +81,7 @@
 			const intensities = instancedArray( colors, 'vec4' ).toReadOnly();
 			const promoted = instancedArray( weights, 'float' ).toReadOnly();
 			const exact = [];
+			const focus = new THREE.Vector3();
 			const shadow = new THREE.PointLight( 0xffffff, 0, radius );
 			let grid, budget, bins, march, windows, view, start = 0, paused = false;
 			let next = 0, dynamicCount = 0, showBulbs = true, lod = hybrid;
@@ -256,7 +259,9 @@
 
 				if ( ! hybrid ) return;
 				weights.fill( 0 );
-				const active = lod ? budget.update( camera.position, delta ) : [];
+				// Reserve the shadow for a source near the subject in front of us.
+				camera.getWorldDirection( focus ).multiplyScalar( 6.3 ).add( camera.position );
+				const active = lod ? budget.update( camera.position, delta, focus ) : [];
 				let used = 0;
 				stats.shadows = 0;
 				stats.exactWeight = 0;
@@ -281,6 +286,7 @@
 				}
 
 				if ( ! stats.shadows ) shadow.intensity = 0;
+				if ( ! shadow.shadow.intensity || ! power.value ) stats.shadows = 0;
 				shadow.shadow.autoUpdate = stats.shadows > 0;
 				promoted.value.needsUpdate = true;
 				stats.exact = active.length;
@@ -291,6 +297,7 @@
 			const views = {
 				skyline: [ - 48, 65, 125, 12, 1, - 17 ],
 				cathedral: [ - 6, 4, - 26, 13, 12, 0 ],
+				torch: [ - 5.5, 4.2, 30, - 3, 0, 23 ],
 				street: [ - 7.1, 2.45, 30, - 1.2, 3.15, - 8 ]
 			};
 
@@ -384,7 +391,17 @@
 
 					if ( ! hybrid ) return reload( 'hybrid' );
 					lod = ! lod;
+					button( 'shadows' ).disabled = ! lod;
 					button( 'hybrid' ).setAttribute( 'aria-pressed', lod );
+
+				};
+
+				button( 'shadows' ).disabled = ! hybrid;
+				button( 'shadows' ).setAttribute( 'aria-pressed', hybrid );
+				button( 'shadows' ).onclick = () => {
+
+					shadow.shadow.intensity = 1 - shadow.shadow.intensity;
+					button( 'shadows' ).setAttribute( 'aria-pressed', !! shadow.shadow.intensity );
 
 				};
 
