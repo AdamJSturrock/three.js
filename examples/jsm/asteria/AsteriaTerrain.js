@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import * as TSL from 'three/tsl';
+import { applyDistantWater } from './AsteriaWater.js';
 
 // X and Z are tangent-plane metres. Keep one absolute height function for
 // contact, vegetation, shoreline depth and all levels of the terrain mesh.
@@ -329,6 +330,17 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	const water = wet ? applyDistantWater( material, radius, seed, clock ) : null;
+	// Dissolve the tangent patch into the parent globe well before even
+	// the nearest snapped grid edge. Keep the footprint circular and smooth
+	// when a power-of-two level is added or retired during ascent.
+	const footprint = TSL.uniform( 0 );
+	const rim = TSL.uniform( 0 );
+	const range = TSL.positionWorld.xz.sub( TSL.cameraPosition.xz ).length();
+	const edge = TSL.smoothstep( footprint.mul( 0.58 ), footprint, range );
+	material.opacityNode = TSL.materialOpacity.mul( edge.mul( rim ).oneMinus() );
+	material.alphaTest = 0.0001;
+
 	const base = new THREE.Color( wet ? 0x879346 : icy ? 0xc6e5f3 : lava ? 0x403532 : planet.color || 0xa28470 );
 	const moss = new THREE.Color( wet ? 0x374e24 : icy ? 0x6ea6c6 : lava ? 0x251c24 : desert ? 0x964629 : 0x5f595a );
 	const stone = new THREE.Color( wet ? 0x776d62 : icy ? 0x607c96 : lava ? 0x221b20 : desert ? 0x844529 : 0x655a51 );
@@ -395,6 +407,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		if ( moved ) {
 
 			const raw = level.samples;
+			let lift = 0;
 			level.weights.fill( - 1 );
 			for ( let j = 0, k = 0; j <= cells; j ++ ) {
 
@@ -404,6 +417,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 					const wx = x + ( i - cells / 2 ) * step;
 					const r2 = wx * wx + wz * wz;
 					const h = elevation( wx, wz );
+					if ( wet && - h > lift ) lift = - h;
 					const y = h - r2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - r2 ) ) );
 					raw[ k * 8 ] = y;
 					raw[ k * 8 + 1 ] = h;
@@ -421,6 +435,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			}
 
 			geometry.computeBoundingSphere();
+			// The vertex shader can lift a deep seabed to sea level.
+			// Keep the water in view even if the bed is below the frustum.
+			geometry.boundingSphere.radius += lift;
 			level.x = x;
 			level.z = z;
 			level.step = step;
@@ -487,15 +504,34 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 				}
 
-				shade.lerp( stone, smooth( h, 160, 490 ) );
-				shade.lerp( ice, smooth( h + m * 58, 392, 662 ) );
+				if ( natural ) {
+
+					// Keep foothills vegetated. The atlas supplies the local
+					// snow cover, with exposed rock and frost added higher up.
+					shade.lerp( stone, smooth( h, 1500, 2550 ) );
+
+				} else {
+
+					shade.lerp( stone, smooth( h, 160, 490 ) );
+					shade.lerp( ice, smooth( h + m * 58, 392, 662 ) );
+
+				}
 
 			}
 
 			shade.lerp( wet && h < - 5 ? basalt : stone, crags * 0.78 ).multiplyScalar( 0.94 + 0.24 * flecks + 0.11 * m );
 			if ( natural ) {
 
-				geography.tint( x, z, shade, wet ? 0.32 + 0.5 * smooth( h, - 8, 1 ) : 0.82 );
+				// Avoid bleeding kilometre-scale ocean pixels into dry sand.
+				// Modulate the land in planet-fixed patches, stable across LODs.
+				geography.tint( x, z, shade, wet ? 0.14 + 0.76 * smooth( h, 0, 12 ) : 0.82 );
+				if ( wet && h > 0 ) {
+
+					const cover = planetNoise( 1840 ) + 0.46 * planetNoise( 417 );
+					shade.multiplyScalar( 1 + 0.17 * cover * smooth( h, 1, 18 ) );
+
+				}
+
 				if ( wet && h > 2400 ) {
 
 					// Snow collects on gentle slopes. Leave the steeper faces
@@ -608,6 +644,10 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		let index = first, inner = null;
 		for ( let i = 0; i < first; i ++ ) if ( levels[ i ] ) levels[ i ].mesh.visible = false;
 		const far = Math.min( reach, Math.max( 110000, 6 * altitude ) );
+		footprint.value = far * 0.94;
+		rim.value = smooth( altitude, 2500, 5500 );
+		if ( water ) water.above.value = smooth( altitude, 0, 0.25 );
+
 		do {
 
 			const snap = step * 8;
@@ -636,9 +676,10 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		for ( const level of levels ) level?.mesh.geometry.dispose();
 		material.dispose();
 		tile.dispose();
+		water?.ripples.dispose();
 
 	}
 
-	return { setFade, update, heightAt, biomeAt, landingMargin, dispose };
+	return { setFade, update, heightAt, biomeAt, landingMargin, water, dispose };
 
 }

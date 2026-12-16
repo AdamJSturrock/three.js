@@ -452,7 +452,9 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 		haze.value.copy( pale ).lerp( stormTint, localStorm );
 		sky.visible = h < 165000;
 		sky.position.copy( camera.position );
-		sky.scale.setScalar( camera.far * 0.95 );
+		// Leave room for depth quantization at the far plane, especially
+		// with a centimetre near plane on the ground.
+		sky.scale.setScalar( Math.min( camera.far * 0.8, Math.max( 100000, camera.near * 1e6 ) ) );
 		if ( clouds ) {
 
 			clouds.visible = h < 280000 && airWeight > 0;

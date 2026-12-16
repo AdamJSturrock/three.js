@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-	attribute, cameraPosition, cameraWorldMatrix, cos, frontFacing, mix, positionGeometry,
+	attribute, cameraPosition, cameraWorldMatrix, cos, frontFacing, fwidth, materialOpacity, mix, positionGeometry,
 	positionWorld, refract, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4
 } from 'three/tsl';
 
@@ -210,15 +210,85 @@ function createSpray( scene, seed, sea, terrain, impact ) {
 
 }
 
-export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
+function oceanColour( shallows, normal, up, light, view, eye, storm ) {
 
-	if ( planet.name !== 'Earth' && planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
+	const body = mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.044, 0.36, 0.31 ), shallows );
+	const diffuse = body.mul( normal.dot( light ).max( 0 ).mul( 0.61 ).add( 0.66 ) );
+
+	// The reflected sky is analytic, with a broad aureole and much narrower
+	// sun glitter. Mip-filtered gradients keep subpixel waves from sparkling.
+	const facing = normal.dot( view ).clamp( 0, 1 );
+	const reflection = normal.mul( facing.mul( 2 ) ).sub( view );
+	const spec = reflection.dot( light ).clamp( 0, 1 );
+	const elevation = reflection.dot( up ).clamp( 0, 1 );
+	const horizon = mix( vec3( 0.39, 0.60, 0.77 ), vec3( 1.36, 0.80, 0.43 ), spec.pow( 5 ) );
+	const sky = mix( mix( horizon, vec3( 0.045, 0.21, 0.46 ), elevation.sqrt() ),
+		vec3( 0.14, 0.19, 0.25 ), storm.mul( 0.82 ) );
+	// Water-air reflectance at normal incidence. Widen and dim the
+	// solar glint as its footprint falls below the ripple mip chain.
+	const f0 = ( ( 1.333 - 1 ) / ( 1.333 + 1 ) ) ** 2;
+	const fresnel = facing.oneMinus().pow( 5 ).mul( 1 - f0 ).add( f0 );
+	const blur = smoothstep( 24, 290, eye.length() ).mul( 4 ).add( storm.mul( 1.8 ) ).add( 1 );
+	const glitter = spec.pow( blur.reciprocal().mul( 880 ) ).mul( 4.8 ).div( blur ).add( spec.pow( 88 ).mul( 0.25 ) )
+		.mul( storm.mul( 0.9 ).oneMinus() );
+
+	return mix( diffuse, sky, fresnel ).add( vec3( 1, 0.84, 0.66 ).mul( glitter ) );
+
+}
+
+// A single signed elevation interpolant defines both sides of the distant
+// coastline. At kilometre distances the depth buffer cannot reliably resolve
+// shallow banks against a second, independently triangulated water surface.
+export function applyDistantWater( material, radius, seed, clock ) {
+
+	const storm = uniform( 0 );
+	const light = uniform( new THREE.Vector3( 0, 1, 0 ) );
+	const above = uniform( 0 );
+	const depth = attribute( 'elevation', 'float' ).negate();
+	const sea = positionGeometry.add( vec3( 0, depth, 0 ) );
+	const distance = cameraPosition.sub( sea ).length();
+	// Raise only the submerged part of the rendered grid. The physical
+	// seabed remains in place for diving, collision and the nearby waves.
+	const lift = smoothstep( 240, 360, distance ).mul( above ).mul( depth.max( 0 ) );
+	material.positionNode = positionGeometry.add( vec3( 0, lift, 0 ) );
+
+	const eye = cameraPosition.sub( positionWorld );
+	const up = positionWorld.add( vec3( 0, radius, 0 ) ).normalize();
+	const sunUp = smoothstep( - 0.06, 0.21, light.dot( up ) );
+	const width = fwidth( depth ).max( 0.015 );
+	const wet = smoothstep( width.mul( - 0.5 ), width.mul( 0.5 ), depth );
+	const ocean = wet.mul( smoothstep( 240, 350, eye.length() ) ).mul( above );
+	const column = depth.max( 0 );
+	const shallows = column.mul( - 0.16 ).exp().mul( 0.68 ).add( column.mul( - 0.028 ).exp().mul( 0.32 ) );
+	// Sample larger swells beyond the wave mesh. The existing slope
+	// texture has a mip chain, so the highlights soften into the horizon.
+	const ripples = createRipples( seed >>> 0 );
+	const p = positionWorld.xz;
+	const swell = texture( ripples, p.mul( 0.00083 ).sub( clock.mul( vec2( 0.0016, 0.0051 ) ) ) ).rgb.sub( 0.502 );
+	const wind = texture( ripples, p.yx.mul( 0.0061 ).add( swell.xy.mul( 0.16 ) ).sub( clock.mul( vec2( 0.009, 0.022 ) ) ) ).rgb.sub( 0.502 );
+	const slope = swell.xy.mul( 0.11 ).add( wind.yx.mul( 0.18 ) ).mul( storm.mul( 0.5 ).add( 1 ) );
+	const normal = up.sub( vec3( slope.x, 0, slope.y ) ).normalize();
+	const water = oceanColour( shallows, normal, up, light, eye.normalize(), eye, storm );
+	// Limit the surf band on very gently shelving coasts.
+	const breaker = column.mul( 9 ).sub( clock.mul( 1.3 ) ).add( swell.z.mul( 3 ) ).add( wind.z );
+	const foam = smoothstep( 0.48, 0.94, cos( breaker ) ).mul( 0.4 ).add( 0.17 );
+	const surf = smoothstep( 0, width.mul( 2 ).clamp( 0.24, 0.8 ), column ).oneMinus().mul( foam ).div( width.mul( 4 ).add( 1 ) );
+	const colour = mix( water, vec3( 0.86, 0.96, 0.95 ), surf ).mul( sunUp.mul( 0.97 ).add( 0.03 ) );
+	material.colorNode = material.colorNode.mul( ocean.oneMinus() );
+	material.emissiveNode = mix( material.emissiveNode, colour, ocean );
+
+	return { storm, light, above, ripples };
+
+}
+
+export function createWater( { scene, radius, seed, sun, terrain } ) {
+
+	if ( ! terrain.water ) return { update() {}, dispose() {} };
 
 	const clock = uniform( 0 );
-	const storm = uniform( 0 );
+	const { storm, light, above: aerial, ripples } = terrain.water;
+	light.value.copy( sun );
 	const centre = uniform( new THREE.Vector2() );
-	const light = uniform( sun );
-	const ripples = createRipples( seed >>> 0 );
 	const impact = uniform( new THREE.Vector4( 0, 0, 12, 0 ) );
 	const seaLevel = ( x, z ) => - ( x * x + z * z ) / ( radius + Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ) );
 	const spray = createSpray( scene, seed, seaLevel, terrain, impact );
@@ -268,7 +338,7 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 
 		const x = pos.getX( i ), z = pos.getZ( i );
 		const r = Math.max( Math.abs( x ), Math.abs( z ) );
-		const scale = 184 + 150000 * r ** 20;
+		const scale = 184 + 1700 * r ** 12;
 		pos.setXYZ( i, x * scale, 0, z * scale );
 
 	}
@@ -336,27 +406,8 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const seabed = texture( shore, p.div( width * spacing ).add( 0.5 / width ) ).r.mul( 255 / 12 ).sub( 2 );
 	const depth = mix( 20, seabed.add( varying( displacement ) ), coast ).max( 0 );
 	const shallows = depth.mul( - 0.23 ).exp();
-	const body = mix( vec3( 0.005, 0.047, 0.088 ), vec3( 0.044, 0.36, 0.31 ), shallows );
 	const sunUp = smoothstep( - 0.06, 0.21, light.dot( up ) );
-	const diffuse = body.mul( normal.dot( light ).max( 0 ).mul( 0.61 ).add( 0.66 ) );
-
-	// The reflected sky is analytic, with a broad aureole and much narrower
-	// sun glitter. Mip-filtered gradients keep subpixel waves from sparkling.
-	const facing = normal.dot( view ).clamp( 0, 1 );
-	const reflection = normal.mul( facing.mul( 2 ) ).sub( view );
-	const spec = reflection.dot( light ).clamp( 0, 1 );
-	const elevation = reflection.dot( up ).clamp( 0, 1 );
-	const horizon = mix( vec3( 0.39, 0.60, 0.77 ), vec3( 1.36, 0.80, 0.43 ), spec.pow( 5 ) );
-	const sky = mix( mix( horizon, vec3( 0.045, 0.21, 0.46 ), elevation.sqrt() ),
-		vec3( 0.14, 0.19, 0.25 ), storm.mul( 0.82 ) );
-	// Water-air reflectance at normal incidence. Widen and dim the
-	// solar glint as its footprint falls below the ripple mip chain.
-	const f0 = ( ( 1.333 - 1 ) / ( 1.333 + 1 ) ) ** 2;
-	const fresnel = facing.oneMinus().pow( 5 ).mul( 1 - f0 ).add( f0 );
-	const blur = smoothstep( 24, 290, eye.length() ).mul( 4 ).add( storm.mul( 1.8 ) ).add( 1 );
-	const glitter = spec.pow( blur.reciprocal().mul( 880 ) ).mul( 4.8 ).div( blur ).add( spec.pow( 88 ).mul( 0.25 ) )
-		.mul( storm.mul( 0.9 ).oneMinus() );
-	const surface = mix( diffuse, sky, fresnel ).add( vec3( 1, 0.84, 0.66 ).mul( glitter ) );
+	const surface = oceanColour( shallows, normal, up, light, view, eye, storm );
 
 	// Move the breaker towards the beach as time advances. A second
 	// irregular strand remains at the waterline when the wave retreats.
@@ -395,13 +446,23 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const colour = frontFacing.select( above, below ).mul( sunUp.mul( 0.97 ).add( 0.03 ) );
 	material.colorNode = vec4( colour, smoothstep( 0, 0.32, depth ) );
 
+	// Fade the wave mesh into the common terrain surface. Below water
+	// retain the underside of the ocean out to the fog limit.
+	const distant = smoothstep( 360, 520, eye.length() ).mul( aerial );
+	const edge = smoothstep( 1150, 1750, p.sub( centre ).length() );
+	material.opacityNode = materialOpacity.mul( distant.oneMinus() ).mul( edge.oneMinus() );
+	material.alphaTest = 0.0001;
 	const ocean = new THREE.Mesh( geometry, material );
+	ocean.name = 'Ocean waves';
+	ocean.renderOrder = 1;
 	ocean.frustumCulled = false;
 	scene.add( ocean );
 
+	let inRange = true;
+
 	function setFade( amount ) {
 
-		ocean.visible = amount > 0;
+		ocean.visible = amount > 0 && inRange;
 		material.opacity = amount;
 
 	}
@@ -413,7 +474,8 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 		clock.value = time;
 		storm.value = weather;
 		centre.value.set( x, z );
-		if ( altitude < 900 ) updateShore( x, z );
+		inRange = altitude < 550;
+		if ( inRange ) updateShore( x, z );
 
 	}
 
@@ -423,7 +485,6 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 		ocean.removeFromParent();
 		geometry.dispose();
 		material.dispose();
-		ripples.dispose();
 		shore.dispose();
 
 	}

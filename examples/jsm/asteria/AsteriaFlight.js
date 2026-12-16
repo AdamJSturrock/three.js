@@ -179,6 +179,31 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	const eye = body.localEye.value.clone();
 	const inv = globe.quaternion.clone().invert();
+	const observer = { body, bed };
+	const subpoint = new THREE.Vector3();
+	const east = new THREE.Vector3();
+	const localNorth = new THREE.Vector3();
+
+	function observe( position, yaw, altitude ) {
+
+		// Match the tangent projection used for terrain and collision samples.
+		const { x, z } = position;
+		subpoint.set( x, Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ), z ).normalize().applyQuaternion( inv );
+		const longitude = Math.atan2( - subpoint.z, subpoint.x );
+		east.set( - Math.sin( longitude ), 0, - Math.cos( longitude ) );
+		localNorth.crossVectors( subpoint, east ).applyQuaternion( globe.quaternion );
+		observer.x = x;
+		observer.z = z;
+		observer.altitude = altitude;
+		observer.latitude = Math.asin( clamp( subpoint.y, - 1, 1 ) );
+		observer.longitude = longitude;
+		observer.northYaw = Math.atan2( localNorth.x, - localNorth.z );
+		observer.bearing = yaw - observer.northYaw;
+		return observer;
+
+	}
+
+
 	// Convert this tangent frame back into the host scene before drawing the
 	// sky behind it. Only one copy of the planet may contribute to the limb.
 	function align() {
@@ -219,7 +244,10 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		const daylight = smoothstep( elevation, - 0.13, 0.08 );
 		camera.aspect = renderer.domElement.width / renderer.domElement.height;
 		camera.near = clamp( height * 0.0009, 0.065, detached ? radius * 0.01 : 2 );
-		camera.far = altitude < 12000 && solid ? 320000 : Math.max( 480000, altitude + radius * 4 );
+		// Only the near hemisphere can be seen. Bound the depth range by
+		// the horizon, including the recessed globe under the terrain.
+		const reach = altitude + 3000;
+		camera.far = Math.max( 480000, 1.5 * Math.sqrt( reach * ( reach + 2 * radius ) ) );
 		camera.updateProjectionMatrix();
 		if ( ! detached ) {
 
@@ -248,7 +276,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		key.position.copy( key.target.position ).addScaledVector( sun, 220 );
 		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * ( scene.fog.density > 0.00019 ? 0.44 : 2.2 );
 		const cover = 1 - smoothstep( altitude, 17000, 88000 );
-		globe.visible = ! solid || altitude > 11500;
+		globe.visible = ! solid || altitude > 2000;
 		globe.scale.setScalar( radius - ( solid ? 2300 * cover : 0 ) );
 		body.localEye.value.subVectors( camera.position, globe.position ).applyQuaternion( inv ).divideScalar( radius );
 		if ( solid && cover > 0 ) {
@@ -293,7 +321,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	}
 
-	return { align, background, inverseNorth, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
+	return { align, background, observe, inverseNorth, radius, orbit, planet, solid, wet, natural, geography: options.geography, camera, ship, sky, terrain, ground, sea, bed, clearance, outpost, draw, dispose };
 
 }
 
@@ -1665,7 +1693,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => facing.clone(), get cockpit() {
+	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => facing.clone(), get surfaceObserver() {
+
+		return world ? world.observe( position, yaw, height ) : null;
+
+	}, get cockpit() {
 
 		return cockpit && rig ? rig.cabin : null;
 

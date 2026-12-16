@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three/webgpu';
 import { createGeography } from '../../examples/jsm/asteria/AsteriaGeography.js';
 import { createTerrain } from '../../examples/jsm/asteria/AsteriaTerrain.js';
+import { createWater } from '../../examples/jsm/asteria/AsteriaWater.js';
 
 const planet = { surface: 'earth', seed: 876, color: 0x688748 };
 const radius = 6371000;
@@ -18,7 +19,7 @@ function frame( quaternion, natural = true, body = planet ) {
 	const geography = createGeography( { planet: body, radius, globe: { quaternion }, albedo } );
 	const terrain = createTerrain( { planet: body, scene, radius, seed: body.seed, geography, natural } );
 	const grids = scene.getObjectByName( 'Planet terrain' ).children;
-	return { terrain, geography, grids };
+	return { scene, terrain, geography, grids };
 
 }
 
@@ -232,8 +233,23 @@ for ( const dx of [ - 52, 0, 52 ] ) {
 const dive = new THREE.Vector3( diveX, Math.sqrt( radius ** 2 - diveX ** 2 - diveZ ** 2 ), diveZ );
 const revisit = frame( new THREE.Quaternion().setFromUnitVectors( dive.normalize(), up ), true, ocean );
 assert( Math.abs( revisit.terrain.heightAt( 0, 0 ) + deep ) < 1e-5, 'Trench moved on re-entry' );
+// From altitude, only the terrain should draw the distant ocean. Its
+// culling bounds must still contain sea level above the deepest trench.
+const water = createWater( { scene: revisit.scene, radius, seed: ocean.seed, sun: up, terrain: revisit.terrain } );
+const waves = revisit.scene.getObjectByName( 'Ocean waves' );
+revisit.terrain.update( 0, 0, 2000 );
+water.update( 0, 0, 2000, 0 );
+water.setFade( 1 );
+assert.equal( waves.visible, false, 'Overlapping ocean meshes at flight altitude' );
+const inner = revisit.grids.find( mesh => mesh?.visible );
+assert( inner.geometry.boundingSphere.containsPoint( new THREE.Vector3() ), 'Sea surface outside terrain bounds' );
+
 revisit.terrain.update( 0, 0, 0 );
+water.update( 0, 0, 0, 0.1 );
+water.setFade( 1 );
+assert.equal( waves.visible, true, 'Missing waves when returning to the sea' );
 assert( Math.abs( sample( revisit.grids, 0, 0 ) + deep ) < 0.001, 'Seabed mesh and collision disagree' );
+water.dispose();
 const alternate = frame( new THREE.Quaternion(), true, { ...ocean, seed: 1987 } );
 assert.notEqual( alternate.geography.heightAt( diveX, diveZ ), sea.geography.heightAt( diveX, diveZ ), 'Planet seed ignored' );
 const earth = frame( new THREE.Quaternion() );

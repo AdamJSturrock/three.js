@@ -91,18 +91,44 @@ try {
 		const origin = g.system.origin.clone();
 		const altitude = () => 6371 * ( g.orbitalCamera.position.distanceTo( earth.mesh.position ) / earth.size - 1 );
 		const initial = altitude();
+		// The orbital distance alone misses precision loss in the shader. Track
+		// the steepest sky-to-limb gradient in a strip above the chase camera.
+		const strip = document.createElement( 'canvas' );
+		const w = strip.width = 240, h = strip.height = 80;
+		const ctx = strip.getContext( '2d', { willReadFrequently: true } );
+		const canvas = g.renderer.domElement;
+		const horizon = [];
 		for ( let i = 0; i < 20; i ++ ) {
 
 			g.frame( 0.05 );
+			ctx.drawImage( canvas, ( canvas.width - w ) / 2, Math.floor( canvas.height * 0.45 ) - h / 2, w, h, 0, 0, w, h );
+			const pixels = ctx.getImageData( 0, 0, w, h ).data;
+			const rows = new Float32Array( h );
+			for ( let j = 0; j < w * h; j ++ ) rows[ Math.floor( j / w ) ] += pixels[ j * 4 + 1 ] / w;
+			let best = 0, edge = 0;
+			for ( let j = 6; j < h - 6; j ++ ) {
+
+				const gradient = rows[ j + 4 ] - rows[ j - 4 ];
+				if ( gradient > best ) {
+
+					best = gradient;
+					edge = j;
+
+				}
+
+			}
+
+			if ( best > 10 ) horizon.push( edge );
 			if ( i % 4 === 3 ) await g.renderer.backend.device.queue.onSubmittedWorkDone();
 
 		}
 
-		return { initial, final: altitude(), drift: origin.distanceTo( g.system.origin ) };
+		return { initial, final: altitude(), drift: origin.distanceTo( g.system.origin ), horizon };
 
 	} );
 	assert( Math.abs( low.initial - 450 ) < 0.01 && Math.abs( low.final - 450 ) < 0.01, 'Open directly in a stable 450 km orbit' );
 	assert( low.drift < 1e-9, 'The galaxy time-lapse must stop in the local system' );
+	assert( low.horizon.length >= 16 && Math.max( ...low.horizon ) - Math.min( ...low.horizon ) <= 1, 'Unsteady Earth limb in pixels ' + low.horizon );
 	await page.keyboard.down( 'w' );
 	const entry = await page.evaluate( async () => {
 
@@ -129,14 +155,24 @@ try {
 	// Chart controls should stay usable even when the pilot starts in orbit.
 	await page.goto( url + '?benchmark&here&system&planet=2&loworbit' );
 	await page.waitForFunction( () => !! window.galaxy );
-	await page.waitForSelector( '#flight-projection.compact select', { visible: true } );
+	await page.waitForSelector( '#flight-projection.compact[data-chart="world"]', { visible: true, timeout: 4000 } );
+	const scope = async name => {
+
+		await page.click( '#flight-projection button[data-scope="' + name + '"]' );
+		await page.evaluate( () => window.galaxy.frame( 0.05 ) );
+		await page.waitForSelector( '#flight-projection[data-chart="' + name + '"]', { timeout: 3000 } );
+
+	};
+
+	await scope( 'local' );
+	await scope( 'world' );
+	await scope( 'system' );
 	await page.keyboard.press( 'v' );
 	await page.keyboard.press( 'i' );
 	assert.equal( await page.$eval( '#flight-vision', el => el.getAttribute( 'aria-pressed' ) ), 'true' );
 	await page.click( '#flight-vision' );
 	assert.equal( await page.$eval( '#gs-infrared', el => el.checked ), false );
-	await page.select( '#flight-projection select', 'stars' );
-	await page.evaluate( () => window.galaxy.frame( 0.05 ) );
+	await scope( 'stars' );
 	await page.keyboard.press( 'n' );
 	await page.waitForSelector( '#flight-projection .plot', { visible: true } );
 	const chosenStar = await page.$eval( '#flight-projection .target b', el => el.textContent );
@@ -191,13 +227,15 @@ try {
 		const earth = g.system.bodies[ 2 ];
 		const height = () => 6371 * ( eye.position.distanceTo( earth.mesh.position ) / earth.size - 1 );
 		const ground = height();
+		const chart = document.getElementById( 'flight-projection' ).dataset.chart;
 		key( 'keydown', 'Space' );
 		await step( 64, 0.1 );
 		key( 'keyup', 'Space' );
 		await step( 12, 0.1 );
-		return { ground, high: height(), pitch: start.angleTo( up ), drift: up.angleTo( eye.quaternion ), zoom: eye.fov - fov };
+		return { ground, chart, high: height(), pitch: start.angleTo( up ), drift: up.angleTo( eye.quaternion ), zoom: eye.fov - fov };
 
 	} );
+	assert.equal( sky.chart, 'local', 'Auto should follow the ground track at low altitude' );
 	assert( sky.ground < 10 && sky.high > 165, 'Climb from the surface to above the atmosphere' );
 	assert( sky.pitch > 0.1 && sky.drift < 0.001 && sky.zoom === 0, 'The same orbital sky must follow the pilot below and above the atmosphere' );
 

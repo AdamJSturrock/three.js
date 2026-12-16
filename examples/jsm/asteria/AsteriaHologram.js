@@ -217,57 +217,77 @@ export function createHologram( button, onVisit ) {
 	panel.className = 'compact';
 	panel.setAttribute( 'aria-label', 'Navigation projection' );
 	button.setAttribute( 'aria-controls', panel.id );
+	const icons = {
+		auto: [ 'Automatic scale', 'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0M9 15l2-4 4-2-2 4z' ],
+		world: [ 'World map', 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3C6 7 6 17 12 21c6-4 6-14 0-18' ],
+		local: [ 'Local terrain', 'M3 19 9 7l3 5 3-9 6 16ZM7 11l2 1 1-2m3 0 2 1 2-3' ],
+		system: [ 'Planetary orbits', 'M15 12a3 3 0 1 0-6 0 3 3 0 1 0 6 0M18 5c8 0 2 8-5 12S-2 18 5 11c2-2 5-4 7-5M6 9a2 2 0 1 0-4 0 2 2 0 1 0 4 0' ],
+		stars: [ 'Nearby stars', 'M9 5l1.7 6.3L17 13l-6.3 1.7L9 21l-1.7-6.3L1 13l6.3-1.7ZM18 2v7m-3.5-3.5h7M19 16v5m-2.5-2.5h5' ],
+		galaxies: [ 'Nearby galaxies', 'M2 12C2 4 15 1 18 8c3 7-9 12-11 5-1-4 5-7 7-4 2 3-1 5-3 4m11-1c0 8-13 11-16 4' ],
+		web: [ 'Cosmic web', 'M5 7l6-3 7 4-1 8-6 4-7-5ZM5 7l6 5 7-4m-7 4v8M7 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m12 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0' ]
+	};
+	const expand = 'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6';
+	const shrink = 'M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6';
+	function icon( key ) {
+
+		const [ label, path ] = icons[ key ] || [ 'Expand navigation chart (N)', expand ];
+		const action = key === 'expand' ? 'class="expand"' : 'data-scope="' + key + '"';
+		return `<button ${action} type="button" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></button>`;
+
+	}
+
 	panel.innerHTML = `
 		<style>
-			#flight-projection {position:absolute;bottom:21%;right:max(7vw,78px);width:min(39vw,422px);pointer-events:auto;user-select:none;color:#bcfff4;background:radial-gradient(ellipse,#042034ab,#0315217a 48%,transparent 72%);--dial:clamp(168px,31vh,268px)}
-			#flight-projection canvas {display:block;position:static;width:100%;height:min(var(--dial),var(--available,100vh));touch-action:none;pointer-events:auto}
-			#flight-projection select {appearance:auto;background:#031a2dc2;color:#aafff1;border:1px solid #9efcee55;font:500 12px system-ui;cursor:pointer;max-width:134px;border-radius:15px;padding:6px 7px;text-align:left}
-			#flight-projection .rail {display:flex;align-items:center;gap:4px;background:linear-gradient(95deg,#052134ef,#081a2be6);border-block:1px solid #78ffef63;padding:3px;box-shadow:0 0 20px #1dfdeb19;backdrop-filter:blur(9px);border-radius:12px}
-			#flight-projection .cap {display:flex;align-items:center;gap:8px;letter-spacing:.11em;font:600 11px ui-monospace,monospace;text-transform:uppercase;padding-left:10px;text-shadow:0 1px 4px #001018,0 1px 6px #001018;background:linear-gradient(90deg,transparent,#042233ab 30%,#062234b3)}
-			#flight-projection .cap:before {content:'';width:6px;height:6px;border-radius:50%;background:#99fef2;box-shadow:0 0 10px #52ffff}
-			#flight-projection button {color:inherit;border-radius:9px;font-size:21px;min-width:35px;padding:4px;touch-action:manipulation}
-			#flight-projection button.plot {font:600 12px system-ui;padding:10px;color:#032128;background:#a6f8ec}
-			#flight-projection button.plot:hover {background:#edfffc}
-			#flight-projection button:disabled {opacity:.4}
-			#flight-projection .target,#flight-projection .cap span {flex:1;min-width:0}
-			#flight-projection b,#flight-projection output,#flight-projection span {display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
-			#flight-projection b {color:#ffdb98;font-weight:550}
-			#flight-projection output {color:#bcdbea;font:11px ui-monospace,monospace;margin-top:2px}
-			@media (pointer:coarse) { #flight-projection button {min-width:40px;min-height:42px} }
-			@media (max-width:780px) and (orientation:portrait) {#flight-projection {width:min(410px,100vw - 22px);right:50%;transform:translateX(50%);bottom:39%;--dial:clamp(115px,24vh,250px)} #flight-lift {z-index:1} #flight-hud:has(#flight-projection:not([hidden])) #flight-deck {bottom:max(8px, env(safe-area-inset-bottom))}}
-			@media (max-height:570px) and (orientation:landscape) {#flight-projection {width:clamp(260px,43vw,345px);bottom:23%;--dial:clamp(94px,28vh,145px)}}
-			@media (max-width:600px) and (orientation:landscape) {#flight-projection {right:60px;bottom:27%}}
-			#flight-hud.cockpit #flight-projection {width:min(60vh,54vw);--dial:40vh;left:50%;right:auto;top:50%;bottom:auto!important;transform:translate(-50%,-50%);height:fit-content;background:radial-gradient(ellipse,#00121d33,transparent 80%)}
-			#flight-hud.cockpit #flight-projection canvas {height:var(--dial)}
-			@media(max-width:780px) and (orientation:portrait) {#flight-hud.cockpit #flight-projection {width:calc(100vw - 26px);--dial:min(31vh,78vw)}}
-			@media(max-height:570px) and (orientation:landscape) {#flight-hud.cockpit #flight-projection {width:clamp(266px,50vw,410px);--dial:34vh}}
-			#flight-projection.compact,#flight-hud.cockpit #flight-projection.compact {width:clamp(196px,35vh,300px);--dial:clamp(120px,20vh,195px);left:calc(50% + min(28vh,24vw));right:auto;top:56%;bottom:auto;transform:translate(-50%,-50%);height:fit-content;background:radial-gradient(ellipse,#0114214d,transparent 80%)}
-			#flight-projection.compact .rail,#flight-projection.compact .cap:before {display:none}
-			#flight-projection.compact .cap {padding-left:0;gap:2px;justify-content:center;border-radius:18px;background:#031526ad}
-			#flight-projection.compact .cap span {font-size:10px;letter-spacing:.04em;text-align:center}
-			#flight-projection.compact canvas {cursor:grab}
-			#flight-projection.compact button {font-size:16px}
-			@media (orientation:portrait) {
-				#flight-hud.cockpit #flight-projection {top:54%;--dial:min(29vh,72vw)}
-				#flight-projection.compact,#flight-hud.cockpit #flight-projection.compact {left:calc(50% - 19vw);top:56%;width:min(53vw,252px);--dial:min(18vh,37vw)}
-				#flight-projection.compact .cap span {display:none}
+			#flight-projection {position:absolute;left:50%;top:50%;width:min(65vh,55vw);transform:translate(-50%,-50%);pointer-events:none;user-select:none;color:#d0fff7;--dial:40vh;--key:34px}
+			#flight-projection.compact {left:calc(50% + min(36vh,30vw));top:55%;width:clamp(226px,36vh,316px);--dial:clamp(148px,22vh,210px)}
+			#flight-projection canvas {display:block;position:static;width:100%;height:var(--dial);touch-action:none;pointer-events:auto;cursor:grab;background:radial-gradient(ellipse,#02122433,transparent 74%)}
+			#flight-projection .scales {position:absolute;top:calc((var(--dial) + 20px)/2);transform:translateY(-50%);display:grid;gap:3px}
+			#flight-projection .port {left:0}
+			#flight-projection .starboard {right:0}
+			#flight-projection button {display:grid;place-items:center;width:var(--key);height:var(--key);cursor:pointer;border-radius:50%;pointer-events:auto;touch-action:manipulation;background:#021428bd;color:inherit;border:1px solid #80d8ed44;padding:0;font-size:20px;backdrop-filter:blur(7px)}
+			#flight-projection button svg {width:57%;height:57%}
+			#flight-projection button:hover:not(:disabled),#flight-projection button:focus-visible {outline:1px solid #cefff3;background:#073348}
+			#flight-projection button[aria-pressed=true],#flight-projection button.plot {color:#032128;background:#acf9ed;box-shadow:0 0 13px #69ffe434}
+			#flight-projection button:disabled {opacity:.36;cursor:default}
+			#flight-projection .caption {display:block;text-align:center;color:#b3f7ed;text-transform:uppercase;letter-spacing:.1em;font:600 11px/20px ui-monospace,monospace;text-shadow:0 0 3px black,0 0 6px black}
+			#flight-projection .actions {display:flex;gap:6px;align-items:center;justify-content:center;text-align:center;text-shadow:0 0 4px #000,0 0 7px #000}
+			#flight-projection.compact .actions {display:none}
+			#flight-projection .actions button {flex-shrink:0}
+			#flight-projection .actions .plot {width:auto;max-width:40%;border-radius:22px;padding-inline:11px;font:600 12px system-ui}
+			#flight-projection .actions .plot:hover {background:white}
+			#flight-projection .target {min-width:0;flex:1}
+			#flight-projection b,#flight-projection output {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+			#flight-projection b {font-size:13px;color:#ffdd93}
+			#flight-projection output {font:11px ui-monospace,monospace;margin-top:2px}
+			@media(pointer:coarse){#flight-projection {--key:40px}}
+			@media(max-width:780px) and (orientation:portrait) {
+				#flight-projection {width:calc(100vw - 24px);top:55%;--dial:min(29vh,72vw)}
+				#flight-projection.compact {width:min(70vw,278px);left:41%;top:48%;--dial:clamp(162px,22vh,204px)}
+				#flight-lift {z-index:1}
+				#flight-hud:has(#flight-projection:not(.compact)) #flight-lift {display:none}
+				#flight-hud:has(#flight-projection:not(.compact)) #flight-deck {bottom:max(8px, env(safe-area-inset-bottom))}
 			}
-			@media (max-height:570px) and (orientation:landscape) {
-				#flight-projection.compact,#flight-hud.cockpit #flight-projection.compact {left:calc(50% + 21vw);top:51%;width:164px;--dial:24vh}
-				#flight-projection.compact .cap span {display:none}
+			@media(max-height:760px) and (orientation:portrait) {
+				#flight-hud #flight-chart {display:none}
+				#flight-hud :is(#flight-help,#flight-route,#flight-vision,#nozzles) {margin-top:4px;padding-block:6px}
+				#flight-projection.compact {--dial:clamp(128px,21vh,155px);top:47%;--key:36px}
+			}
+			@media(max-height:625px) and (orientation:portrait) {
+				#flight-radius,#pilot-hint {display:none}
+				#flight-projection.compact {--dial:108px;--key:32px}
+				#flight-hud.cockpit #flight-deck {bottom:12px}
+			}
+			@media(max-height:570px) and (orientation:landscape) {
+				#flight-projection {width:min(56vw,400px);--dial:31vh;--key:35px}
+				#flight-projection.compact {left:69%;top:43%;width:min(38vw,292px);--dial:26vh}
+				#flight-projection .scales {grid-template-columns:1fr 1fr;gap:2px}
 			}
 		</style>
-		<div class="cap"><span></span>
-			<select aria-label="Chart scale">
-				<option value="auto">Auto</option>
-				<option value="system">Orbits</option>
-				<option value="stars">Nearby stars</option>
-				<option value="galaxies">Galaxies</option>
-				<option value="web">Cosmic web</option>
-			</select>
-			<button aria-label="Expand navigation projection">×</button></div>
-		<canvas aria-label="Drag to rotate the chart. Tap a destination or use the adjacent arrows."></canvas>
-		<div class="rail">
+		<span class="caption"></span>
+		<canvas aria-label="Navigation chart. Tap to expand or drag to rotate."></canvas>
+		<div class="scales port">${icon( 'auto' )}${icon( 'world' )}${icon( 'local' )}${icon( 'system' )}</div>
+		<div class="scales starboard">${icon( 'stars' )}${icon( 'galaxies' )}${icon( 'web' )}${icon( 'expand' )}</div>
+		<div class="actions">
 			<button aria-label="Previous destination">‹</button>
 			<div class="target" aria-live="polite"><b></b><output></output></div>
 			<button aria-label="Next destination">›</button>
@@ -276,10 +296,11 @@ export function createHologram( button, onVisit ) {
 	hud.append( panel );
 	const canvas = panel.querySelector( 'canvas' );
 	const ctx = canvas.getContext( '2d' );
-	const [ close, back, next, plot ] = panel.querySelectorAll( 'button' );
+	const close = panel.querySelector( '.expand' );
+	const [ back, next, plot ] = panel.querySelectorAll( '.actions button' );
 	const heading = panel.querySelector( 'span' ), name = panel.querySelector( 'b' ), detail = panel.querySelector( 'output' );
-	const scope = panel.querySelector( 'select' );
-	const bar = document.getElementById( 'flight-bar' ), instruments = document.getElementById( 'instruments' );
+	const scales = panel.querySelectorAll( '[data-scope]' );
+	let scope = 'auto', zoom = 1;
 	const projected = [];
 	const tau = Math.PI * 2;
 	let data, chosen, drag, deck, expanded = false, yaw = 0.4, tilt = 0.63, last = 0;
@@ -292,25 +313,32 @@ export function createHologram( button, onVisit ) {
 		button.setAttribute( 'aria-expanded', String( open ) );
 		button.setAttribute( 'aria-pressed', String( open ) );
 		button.textContent = open ? 'Shrink chart' : 'Expand chart';
-		close.textContent = open ? '×' : '⤢';
-		close.setAttribute( 'aria-label', open ? 'Shrink navigation projection' : 'Expand navigation projection' );
+		close.querySelector( 'path' ).setAttribute( 'd', open ? shrink : expand );
+		close.title = open ? 'Shrink navigation chart (N)' : 'Expand navigation chart (N)';
+		close.setAttribute( 'aria-label', close.title );
+		close.setAttribute( 'aria-expanded', String( open ) );
 		drag = null;
 		last = 0;
 
 	}
 
-	toggle( false );
-	scope.onchange = () => {
+	function select( key ) {
 
+		scope = key;
+		for ( const control of scales ) control.setAttribute( 'aria-pressed', String( control.dataset.scope === scope ) );
+		zoom = 1;
 		chosen = null;
 		last = 0;
-		scope.blur();
 
-	};
+	}
 
+	toggle( false );
+	select( 'auto' );
+	for ( const control of scales ) control.onclick = () => select( control.dataset.scope );
 	button.onclick = close.onclick = () => toggle( ! expanded );
 	plot.onclick = () => {
 
+		if ( data?.observer ) return select( 'system' );
 		if ( ! data?.items.some( item => item.id === chosen ) ) return;
 		const id = chosen;
 		toggle( false );
@@ -319,6 +347,14 @@ export function createHologram( button, onVisit ) {
 	};
 
 	function step( delta ) {
+
+		if ( data?.observer ) {
+
+			zoom = THREE.MathUtils.clamp( zoom * 2 ** delta, 1 / 65536, 65536 );
+			last = 0;
+			return;
+
+		}
 
 		if ( ! data?.items.length ) return;
 		const count = data.items.length;
@@ -342,7 +378,7 @@ export function createHologram( button, onVisit ) {
 		if ( drag?.id !== e.pointerId ) return;
 		const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
 		if ( Math.hypot( dx, dy ) > 4 ) drag.moved = true;
-		if ( ! drag.moved ) return;
+		if ( ! drag.moved || data?.observer ) return;
 		yaw = drag.yaw + dx * 0.012;
 		tilt = Math.max( - 1.44, Math.min( 1.44, drag.tilt - dy * 0.012 ) );
 		last = 0;
@@ -384,46 +420,55 @@ export function createHologram( button, onVisit ) {
 		}
 
 		const visible = ! hud.hidden && chart && ! document.body.classList.contains( 'clean' );
-		if ( deck ) deck.base.visible = !! visible;
+		if ( deck ) deck.base.visible = !! visible && ! chart.observer;
 		if ( ! visible ) return;
 		const now = performance.now();
-		if ( last && now - last < ( expanded ? 33 : 60 ) && chart.mode === data?.mode ) return;
+		const refreshed = chart.ground?.pixels && chart.ground.pixels !== lastImage;
+		if ( ! refreshed && last && now - last < ( expanded ? 33 : 60 ) && chart.mode === data?.mode ) return;
 		last = now;
 		if ( chart.mode !== data?.mode ) chosen = null;
 		data = chart;
 		const { items, mode, title, lines } = chart;
-		const unavailable = chart.systemAvailable === false;
-		if ( scope.options[ 1 ].disabled !== unavailable ) scope.options[ 1 ].disabled = unavailable;
-		if ( unavailable && scope.value === 'system' ) scope.value = 'auto';
+		const observer = chart.observer;
+		for ( const control of scales ) {
+
+			const key = control.dataset.scope;
+			const disabled = key === 'system' ? ! chart.systemAvailable : ( key === 'world' || key === 'local' ) && ! chart.mapAvailable;
+			if ( control.disabled !== disabled ) control.disabled = disabled;
+			if ( disabled && scope === key ) select( 'auto' );
+
+		}
+
 		const system = mode === 'system';
 		const active = items.find( item => item.id === chosen ) || items.find( item => item.selected ) || items[ 0 ];
 		chosen = active?.id;
-		const label = system ? 'Orbits' : mode === 'stars' ? 'Stars' : mode === 'galaxies' ? 'Galaxies' : 'Cosmic web';
-		const caption = expanded ? label + ' · ' + title : scope.value === 'auto' ? label : '';
+		const label = system ? 'Orbits' : mode === 'stars' ? 'Nearby stars' : mode === 'galaxies' ? 'Galaxies' : 'Cosmic web';
+		const caption = observer ? title : expanded ? label + ' · ' + title : label;
 		if ( heading.textContent !== caption ) heading.textContent = caption;
-		const target = active?.name || 'Scanning…', distance = active?.detail || '';
+		const target = observer ? title : active?.name || 'Scanning…';
+		const distance = observer ? coordinate( observer.latitude, 'N', 'S' ) + ' · ' + coordinate( observer.longitude, 'E', 'W' ) : active?.detail || '';
 		if ( name.textContent !== target ) name.textContent = target;
 		if ( detail.textContent !== distance ) detail.textContent = distance;
-		if ( plot.disabled !== ! active ) plot.disabled = ! active;
-		if ( next.disabled !== ( items.length < 2 ) ) back.disabled = next.disabled = items.length < 2;
+		if ( ! observer ) {
 
-		// Keep clear of the wrapped flight buttons on short and touch screens.
-		if ( expanded && ! deck && ( innerWidth <= 780 || innerHeight < 570 ) ) {
-
-			const top = bar.getBoundingClientRect().top;
-			const meter = instruments.getBoundingClientRect().top;
-			const edge = meter > innerHeight / 2 ? Math.min( top, meter ) : top;
-			const bottom = Math.max( 8, Math.round( innerHeight - edge ) + 8 ) + 'px';
-			const room = Math.max( 84, Math.floor( edge ) - ( innerWidth < innerHeight ? 258 : 151 ) ) + 'px';
-			if ( panel.style.bottom !== bottom ) panel.style.bottom = bottom;
-			if ( panel.style.getPropertyValue( '--available' ) !== room ) panel.style.setProperty( '--available', room );
-
-		} else if ( panel.style.bottom ) {
-
-			panel.style.removeProperty( '--available' );
-			panel.style.removeProperty( 'bottom' );
+			lastImage = lastMap = lastBed = null;
+			panel.dataset.chart = mode;
+			if ( next.disabled !== ( items.length < 2 ) || back.disabled !== next.disabled ) back.disabled = next.disabled = items.length < 2;
 
 		}
+
+		const action = observer ? 'Orbits' : 'Plot course ↗';
+		if ( action !== plot.textContent ) {
+
+			plot.textContent = action;
+			back.textContent = observer ? '−' : '‹';
+			next.textContent = observer ? '+' : '›';
+			back.setAttribute( 'aria-label', observer ? 'Zoom out' : 'Previous destination' );
+			next.setAttribute( 'aria-label', observer ? 'Zoom in' : 'Next destination' );
+
+		}
+
+		plot.disabled = ! observer && ! active;
 
 		const w = canvas.clientWidth, h = canvas.clientHeight;
 		if ( ! w || ! h ) return;
@@ -437,6 +482,14 @@ export function createHologram( button, onVisit ) {
 
 		ctx.setTransform( ratio, 0, 0, ratio, 0, 0 );
 		ctx.clearRect( 0, 0, w, h );
+		if ( observer ) {
+
+			projected.length = 0;
+			drawMap( observer, chart.ground, w, h );
+			return;
+
+		}
+
 		const amber = '#ffcf83';
 		if ( deck ) {
 
@@ -483,6 +536,190 @@ export function createHologram( button, onVisit ) {
 		}
 
 		ctx.shadowBlur = 0;
+
+	}
+
+	function coordinate( value, positive, negative ) {
+
+		return Math.abs( THREE.MathUtils.radToDeg( value ) ).toFixed( 2 ) + '°' + ( value >= 0 ? positive : negative );
+
+	}
+
+	// Orthographic, centred on the sub-ship point. Inverse projection
+	// wraps the antimeridian and keeps north up even near the poles.
+	const atlas = document.createElement( 'canvas' );
+	const terrain = atlas.getContext( '2d' );
+	let raster, lastImage, lastMap, lastLat, lastLon, lastExtent, lastBed;
+
+	function drawMap( observer, ground, w, h ) {
+
+		const { body, latitude, longitude, altitude, bearing, bed, northYaw } = observer;
+		const { planet, map } = body;
+		const radius = planet.radius * 6371000;
+		const altitudeRatio = Math.max( 0, altitude ) / radius;
+		const auto = ( Math.max( 0, altitude ) + 420 ) * 5 * ( 1 + ( altitudeRatio * 52 ) ** 2 );
+		const range = scope === 'world' ? radius : scope === 'local' ? Math.min( auto, radius * 0.05 ) : auto;
+		const extent = THREE.MathUtils.clamp( Math.min( range, radius ) / zoom, 220, radius );
+		const near = extent < radius;
+		const patch = bed && extent <= Math.min( radius * 0.12, 245000 );
+		const size = patch ? ( expanded ? 88 : 56 ) : expanded ? 220 : 128;
+		const unit = extent / radius;
+		const cx = w / 2, cy = h / 2;
+		const r = Math.min( h * 0.41, w * 0.35 );
+		if ( atlas.width !== size ) {
+
+			atlas.width = atlas.height = size;
+			raster = terrain.createImageData( size, size );
+			lastMap = null;
+
+		}
+
+		const cos = Math.cos( latitude ), sin = Math.sin( latitude );
+		const distance = Math.hypot( latitude - lastLat, cos * ( longitude - lastLon ) );
+		const geo = map.userData.geography;
+		const source = ground?.pixels ? ground : geo.ground?.pixels ? geo.ground : map.image;
+		const image = source.pixels || geo.pixels;
+		if ( image !== lastImage || map !== lastMap || lastBed !== bed || distance > unit / size || Math.abs( extent / lastExtent - 1 ) > 0.014 ) {
+
+			const { width, height } = source;
+			const wet = planet.surface === 'earth' || planet.surface === 'ocean';
+			const pixels = raster.data;
+			const east = patch ? Math.cos( northYaw ) : 0, north = patch ? Math.sin( northYaw ) : 0;
+			let previous = 0;
+			for ( let j = 0, k = 0; j < size; j ++ ) {
+
+				const v = ( 1 - ( 2 * j + 1 ) / size ) * unit;
+				for ( let i = 0; i < size; i ++, k += 4 ) {
+
+					const u = ( ( 2 * i + 1 ) / size - 1 ) * unit;
+					const z = Math.sqrt( Math.max( 0, 1 - u * u - v * v ) );
+					const lon = longitude + Math.atan2( u, z * cos - v * sin );
+					const lat = Math.asin( Math.min( 1, Math.max( - 1, z * sin + v * cos ) ) );
+					let gain = 0.76 + 0.46 * z;
+					let ocean = false, level = 0;
+					if ( patch ) {
+
+						const x = observer.x + ( u * east + v * north ) * radius;
+						const y = observer.z + ( u * north - v * east ) * radius;
+						const d2 = x * x + y * y;
+						level = bed( x, y ) + d2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - d2 ) ) );
+						ocean = wet && level < 0;
+						if ( i ) gain += THREE.MathUtils.clamp( ( level - previous ) * size / extent, - 0.34, 0.54 );
+						previous = level;
+						if ( Math.abs( level % 100 ) < 7 ) gain *= 0.79;
+
+					}
+
+					if ( ocean ) {
+
+						const depth = 1 / ( 1 - level / 250 );
+						pixels[ k ] = 7;
+						pixels[ k + 1 ] = 54 + 95 * depth;
+						pixels[ k + 2 ] = 84 + 95 * depth;
+
+					} else {
+
+						// Bilinear sampling with wrapping across the date line.
+						const tx = ( 1.5 + lon / tau ) * width - 0.5;
+						const ty = THREE.MathUtils.clamp( ( 0.5 - lat / Math.PI ) * height - 0.5, 0, height - 1 );
+						const px = Math.floor( tx ), py = Math.floor( ty );
+						const a = ( py * width + px % width ) * 4;
+						const b = ( py * width + ( px + 1 ) % width ) * 4;
+						const step = py === height - 1 ? 0 : width * 4;
+						const fx = tx - px, fy = ty - py;
+						for ( let c = 0; c < 3; c ++ ) {
+
+							const top = image[ a + c ] * ( 1 - fx ) + image[ b + c ] * fx;
+							const bottom = image[ a + step + c ] * ( 1 - fx ) + image[ b + step + c ] * fx;
+							pixels[ k + c ] = ( c === 0 ? 12 : c === 1 ? 33 : 43 ) + gain * ( top + fy * ( bottom - top ) );
+
+						}
+
+					}
+
+					pixels[ k + 3 ] = 255;
+
+				}
+
+			}
+
+			terrain.putImageData( raster, 0, 0 );
+			lastMap = map;
+			lastImage = image;
+			lastBed = bed;
+			lastLat = latitude;
+			lastLon = longitude;
+			lastExtent = extent;
+
+		}
+
+		ctx.save();
+		ctx.translate( cx, cy );
+		ctx.lineWidth = 1;
+		ctx.shadowColor = '#00101f';
+		ctx.shadowBlur = 5;
+		ctx.beginPath();
+		ctx.arc( 0, 0, r, 0, tau );
+		ctx.fillStyle = '#01192c';
+		ctx.fill();
+		ctx.save();
+		ctx.clip();
+		ctx.drawImage( atlas, - r, - r, 2 * r, 2 * r );
+		ctx.strokeStyle = '#cbfff344';
+		ctx.beginPath();
+		ctx.arc( 0, 0, r * 0.58, 0, tau );
+		ctx.stroke();
+		ctx.restore();
+		ctx.beginPath();
+		ctx.arc( 0, 0, r, 0, tau );
+		ctx.strokeStyle = '#acfff0';
+		ctx.stroke();
+		for ( let i = 0; i < 36; i ++ ) {
+
+			ctx.rotate( tau / 36 );
+			ctx.fillStyle = '#aefff5';
+			ctx.fillRect( - 0.5, r + 2, 1, i % 3 ? 2 : 4 );
+
+		}
+
+		ctx.textAlign = 'center';
+		ctx.fillStyle = '#e1fffa';
+		ctx.font = 'bold 11px ui-monospace,monospace';
+		const heading = ( Math.round( THREE.MathUtils.radToDeg( bearing ) ) + 360 ) % 360;
+		ctx.fillText( 'N', 0, - r + 13 );
+		ctx.fillText( String( heading ).padStart( 3, '0' ) + '°', 0, - r + 25 );
+		ctx.save();
+		ctx.rotate( bearing );
+		ctx.setLineDash( [ 3, 4 ] );
+		ctx.beginPath();
+		ctx.moveTo( 0, - 12 );
+		ctx.lineTo( 0, - r * 0.69 );
+		ctx.stroke();
+		ctx.setLineDash( [] );
+		ctx.beginPath();
+		ctx.moveTo( 0, - 11 );
+		ctx.lineTo( 7, 8 );
+		ctx.lineTo( 0, 5 );
+		ctx.lineTo( - 7, 8 );
+		ctx.closePath();
+		ctx.fillStyle = '#ffe291';
+		ctx.fill();
+		ctx.strokeStyle = '#472d11';
+		ctx.stroke();
+		ctx.restore();
+		const metres = radius * Math.asin( 0.34 * unit ) * 2;
+		const distanceLabel = metres >= 1000 ? Math.round( metres / 1000 ).toLocaleString( 'en-US' ) + ' km' : Math.round( metres ) + ' m';
+		ctx.fillText( distanceLabel, 0, r - 16 );
+		ctx.beginPath();
+		ctx.moveTo( - 0.34 * r, r - 14 );
+		ctx.lineTo( - 0.34 * r, r - 10 );
+		ctx.lineTo( 0.34 * r, r - 10 );
+		ctx.lineTo( 0.34 * r, r - 14 );
+		ctx.stroke();
+		ctx.restore();
+		panel.dataset.chart = near ? 'local' : 'world';
+		back.disabled = extent >= radius;
+		next.disabled = extent <= 220;
 
 	}
 
@@ -606,7 +843,7 @@ export function createHologram( button, onVisit ) {
 
 	return { update, get scope() {
 
-		return scope.value;
+		return scope;
 
 	} };
 
