@@ -1,40 +1,61 @@
-# WebGPU lighting comparisons
+# Lighting a swarm and a city with WebGPU
 
-For a handful of nearby lamps, start with ordinary point lights. When many distinct highlights matter, try clustered shading and check the peak number of lights per cluster. For dense fields where diffuse colour matters more than individual highlights, a volume trades spatial accuracy for predictable shading cost. Merging buys more speed when several sources share a cell.
+## One million fireflies
 
-## Moving lights
+The same fireflies move in both views. The only switch is whether their combined light reaches the ground. Bright dots on their own leave a dark surface. With merging enabled the swarm casts a broad pool of light that follows its colours.
 
-The same close camera sees the same terrain at time zero. The bulb meshes are hidden so the surface response is visible. Look at the edges of the coloured patches. Grid interpolation softens the boundaries. The volume has no visibility test, so light can leak through walls.
-
-| Clustered, 10,000 | Diffuse volume, 10,000 |
+| Visible dots only | Dots and merged light |
 |---|---|
-| ![Clustered shading](cluster10000.jpg) | ![Volume sampling](volume10000.jpg) |
+| ![Dots](demo-merged-off.jpg) | ![Merged lighting](demo-merged-full.jpg) |
 
-| Unmerged volume, 1,000,000 | Merged volume, 1,000,000 |
+Pause and hide **Fireflies** to isolate what merging changes. The left view adds each source to the diffuse grid separately. On the right, LightBins sums RGB intensity in each cell and uses a brightness-weighted position. Both still draw all markers when enabled. Look for differences in the boundaries of the blue and green bands.
+
+| One injection per source | One per cell, including empty cells |
 |---|---|
-| ![All sources injected separately](volume1000000.jpg) | ![Sources grouped by cell](merged1000000.jpg) |
+| ![Unmerged](demo-volume-ground.jpg) | ![Merged](demo-merged-ground.jpg) |
 
-### Measured frame time
+## A whole city
 
-| Sources | Clustered | Volume | Merged volume |
+At **Rooftops**, toggle **Firefly light**. Watch the blue tint on the sloped roofs. All 900,000 drifting markers stay visible. The city groups their light into 43,680 cells. Another 100,000 sources feed the grid individually, with up to 256 promoted to individual lights as the camera travels. Two local shadow maps serve selected lights.
+
+| Firefly light off | Firefly light on |
+|---|---|
+| ![Warm windows and dark roofs](demo-city-off.jpg) | ![Cool light on the roofs](demo-city-full.jpg) |
+
+At **Corner**, toggle **Lighting LOD**. Look along the paving below the windows and down the side street. Both views use the same merged swarm. Only the second promotes nearby lamps and enables their local shadows.
+
+| Grid only | Nearby lights |
+|---|---|
+| ![Corner with grid](demo-city-grid.jpg) | ![Corner with individual lights](demo-city-corner.jpg) |
+| ![Torch with grid](grid.jpg) | ![Torch and its local light](hybrid.jpg) |
+
+For the supplemental scenes put [firefly-field.html](firefly-field.html) and [firefly-city.html](firefly-city.html) in the examples directory of [this fork revision](https://github.com/AdamJSturrock/three.js/tree/f77a80999a44cd0c951e93a11de9ebe47242b597). Serve the checkout over localhost and open the pages in a WebGPU browser. The standalone view starts at one million. Select **1,024** to try clustered lighting. In the city select **Fly through** to cross scales. The screenshots use 960 × 540, the field at 0 seconds and the city at 0.75 seconds. The city includes the repository's Soldier model from [Mixamo](https://www.mixamo.com/).
+
+## Measurements from the upstream example
+
+| Sources | Clustered | Diffuse grid | Merged grid |
 |---:|---:|---:|---:|
-| 64 | 0.89 ms | 1.28 ms | — |
-| 1,024 | 1.25 ms | 1.81 ms | — |
-| 10,000 | 7.49 ms | 6.11 ms | — |
-| 100,000 | — | 49.9 ms | 4.8 ms |
-| 1,000,000 | — | 483.7 ms | 9.9 ms |
+| 64 | **0.99 ms** | 1.41 ms | 1.40 ms |
+| 1,024 | **1.52 ms** | 2.08 ms | 2.04 ms |
+| 10,000 | 12.63 ms | 8.41 ms | **4.58 ms** |
+| 100,000 | Over limit | 63.6 ms | **5.2 ms** |
+| 1,000,000 | Over limit | 641.8 ms | **10.6 ms** |
 
-Run `node test/e2e/many-lights.js` in [this checkout](https://github.com/AdamJSturrock/three.js/tree/1569716ec49dfd57cece9acd7e1653d1c114ec66) with hardware WebGPU. Apple M4 MacBook Air, Chrome 158, 1280 × 720, overview camera with bulbs visible. Median of nine warmed samples including JavaScript and GPU queue completion, excluding presentation. Each sample covers 30 frames through 10,000 sources and one frame above that. Compare within a row. Dashes indicate untested configurations. The clustered path uses a texture column per light and requires an adapter that supports the requested width.
+These measurements are from `webgpu_lights_many` with the original spiral layout. The supplemental scenes above use different layouts and effects. Time includes JavaScript, command submission and GPU completion. It excludes presentation and vertical sync. Each value is the median of nine warmed samples on an M4 MacBook Air in Chrome 158, 1280 × 720, overview camera, bulbs visible. Samples span 30 frames for up to 10,000 sources and one completed frame for larger counts. Compare within a row. The example lowers per-source power to 10% at 100,000 and 1% at one million, and changes the bulb geometry. A million sources project to 436,444 distinct pixel centres in the overview.
 
-At 100,000 and 1,000,000 sources the example scales per-source power by 0.1 and 0.01 respectively. Motion is vertical. The merged path reduces the input to 6,420 grid cells including empty cells. At one million, the average absolute difference across the full overview image was 2.05 levels per 8-bit RGB channel with bulbs hidden at time zero. Total absolute difference was 5.29% of the unmerged lighting signal. This measures the extra error from merging. Both paths already approximate diffuse lighting. [Raw results](results.json)
+ClusteredLighting needs one texture column per light and the adapter allowed 16,384. The example exposes merging at 100,000 and above. The [expanded harness](expanded.mjs) also enables that option at smaller counts and reports the texture limit. Save it as `test/expanded.mjs` in the [PR checkout](https://github.com/AdamJSturrock/three.js/tree/dc3e36b731937742f0073e45cffe7ccc0b1e4736) and run `node test/expanded.mjs` with hardware WebGPU. It reads the example and addon files from the pinned commit. [All samples](expanded.jsonl) · [Previous run](results.json)
 
-## Lighting LOD
+At one million, merging changes the ground image by an average absolute 2.05 levels per 8-bit RGB channel, or 5.29% of the reference signal by relative L1. At 10,000 the corresponding values are 2.59 and 6.59%. These are single overview frames with markers hidden. The reference is the unmerged diffuse grid, so the comparison measures only the extra error from merging.
 
-| Grid only | Grid plus nearby individual lights |
+| Clustered, 10,000 | Diffuse grid, 10,000 |
 |---|---|
-| ![Grid lighting](grid.jpg) | ![Nearby detail and local shadows](hybrid.jpg) |
+| ![Individual light pools](cluster10000.jpg) | ![Diffuse grid](volume10000.jpg) |
 
-In [Lantern City](https://github.com/AdamJSturrock/three.js/blob/65357d1a75f69241232acbb2830848359f6db14e/examples/webgpu_lantern_city.html), look at the front torch carrier and the pavement. Same torch camera, one million sources and 0.75 seconds of animation. Both views keep the scene’s moonlight and contact effects. The second promotes 256 lights and uses two local shadow maps. A promoted light fades out of the grid as its individual contribution grows. This separate scene is useful when the camera travels from the skyline down to street level. Its cost depends on the materials, shadows and scene geometry. The timings above apply only to the moving-light test.
+| Diffuse grid, 1,000,000 | Merged grid, 1,000,000 |
+|---|---|
+| ![Diffuse grid](volume1000000.jpg) | ![Merged grid](merged1000000.jpg) |
+
+The close camera reveals the smoothing from interpolation. Neither grid tests visibility. Light can pass through walls. Merging can shift the apparent centre of a pool, especially as sources cross cells.
 
 ## Texture detail at 64× zoom
 
