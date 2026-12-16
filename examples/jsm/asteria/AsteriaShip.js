@@ -1,4 +1,6 @@
 import * as THREE from 'three/webgpu';
+import { color, normalView, positionViewDirection, reflectVector } from 'three/tsl';
+import { createBridge } from './AsteriaCockpit.js';
 
 // A four-metre repeating sheet, generated once on the CPU. Surface detail
 // is in object space and follows the ship even when crossing sector origins.
@@ -234,7 +236,18 @@ export function createShip() {
 	const shell = () => new THREE.MeshStandardMaterial( { vertexColors: true, roughness: 0.48, metalness: 0.33 } );
 	const lamp = () => new THREE.MeshBasicMaterial( { vertexColors: true } );
 	const hull = batch( 'Ceramic armour and titanium frame', shell() );
-	const glass = batch( 'Polarised canopy', new THREE.MeshStandardMaterial( { vertexColors: true, roughness: 0.16, metalness: 0.42, emissive: 0x02212d } ) );
+	// A single outer skin. Reflect the sky band at grazing angles and let
+	// the actual sun and rim lights glint off each facet.
+	const coating = new THREE.MeshStandardNodeMaterial( {
+		vertexColors: true, roughness: 0.16, metalness: 0.18, transparent: true, depthWrite: false
+	} );
+	const grazing = normalView.dot( positionViewDirection ).abs().oneMinus().clamp().pow( 4 );
+	const horizon = reflectVector.y.abs().mul( - 12 ).exp();
+	coating.opacityNode = grazing.mul( 0.57 ).add( 0.143 );
+	coating.emissiveNode = color( 0x83d7ff ).mul( horizon.mul( 0.52 ).add( grazing.mul( 0.33 ) ) );
+	const glass = batch( 'Polarised canopy', coating );
+	const bridge = createBridge();
+	group.add( bridge );
 	const gear = batch( 'Landing struts', shell() );
 	const lights = batch( 'Navigation and cabin lights', lamp() );
 	const drive = batch( 'Ion cores', lamp() );
@@ -330,16 +343,184 @@ export function createShip() {
 	] );
 	body( hull, white, 0, [[ - 6.94, 1.59, .25, .12 ], [ - 5.05, 1.74, .87, .32 ], [ - 4.3, 1.77, .96, .34 ]] );
 	body( hull, teal, 0, [[ - 6.64, 1.68, .077, .067 ], [ - 4.74, 2, .18, .1 ]] );
-	body( glass, 0x246082, 0, [
-		[ - 4.86, 1.98, .66, .12 ], [ - 3.24, 2.32, .8, .59 ],
-		[ - 1.87, 2.38, .82, .64 ], [ - .64, 2.28, .97, .43 ]
-	] );
-	body( hull, carbon, 0, [[ - 3.29, 2.32, .82, .61 ], [ - 3.2, 2.33, .83, .62 ]] );
-	body( hull, pearl, 0, [[ - 1.97, 2.38, .85, .66 ], [ - 1.82, 2.38, .86, .66 ]] );
+	// Open sections join the windscreen to the aft bulkhead. An arch is
+	// made from narrow perimeter members, never a solid transverse cap.
+	const windows = [
+		[ - 4.7, 0.665, 2.075, 2.13 ], [ - 3.89, 0.775, 2.105, 2.642 ],
+		[ - 3.22, 0.83, 2.155, 2.945 ], [ - 1.96, 0.87, 2.218, 3.045 ],
+		[ - 1.17, 0.936, 2.27, 2.884 ]
+	].map( ( [ z, w, y, top ] ) => {
+
+		const hip = y + ( top - y ) * 0.58;
+		return [[ w, y, z ], [ 0.93 * w, hip, z ], [ 0.64 * w, top, z ],
+			[ - 0.64 * w, top, z ], [ - 0.93 * w, hip, z ], [ - w, y, z ]];
+
+	} );
+
+	function spar( finish, tint, a, b, width ) {
+
+		const direction = new THREE.Vector3().subVectors( new THREE.Vector3( ...b ), new THREE.Vector3( ...a ) ).normalize();
+		const axis = new THREE.Vector3( 0, 1, 0 );
+		if ( Math.abs( direction.y ) > 0.9 ) axis.set( 1, 0, 0 );
+		const u = axis.cross( direction ).normalize();
+		const v = new THREE.Vector3().crossVectors( direction, u );
+		loft( finish, tint, [ a, b ].map( point => Array.from( { length: 8 }, ( _, i ) => {
+
+			const angle = i * Math.PI / 4;
+			return new THREE.Vector3( ...point ).addScaledVector( u, width * Math.cos( angle ) )
+				.addScaledVector( v, width * Math.sin( angle ) ).toArray();
+
+		} ) ) );
+
+	}
+
+	for ( let j = 0; j < windows.length; j ++ ) {
+
+		const section = windows[ j ];
+		for ( let i = 0; i < section.length; i ++ ) {
+
+			const a = section[ i ], b = section[ i + 1 ];
+			if ( b && j !== 1 ) spar( hull, j === 2 ? carbon : pearl, a, b, j === 2 ? 0.023 : 0.041 );
+			if ( ! j ) continue;
+			const prev = windows[ j - 1 ];
+			if ( b ) glass.face( i === 2 ? 0x397e9b : 0x2b6989, prev[ i ], prev[ i + 1 ], b, a );
+			const sill = i === 0 || i === 5;
+			spar( hull, sill ? pearl : carbon, prev[ i ], a, sill ? 0.041 : 0.014 );
+
+		}
+
+	}
+
+	// Raised command dais, two aft workstations, lit steps and wiring
+	// trunks. The three chairs and switch banks sit on top of these levels.
+	body( hull, carbon, 0, [[ - 4.5, 2.08, 0.536, 0.052 ], [ - 4, 2.19, 0.662, 0.149 ],
+		[ - 3.18, 2.243, 0.754, 0.179 ], [ - 1.17, 2.352, 0.858, 0.141 ]] );
+	box( hull, dark, 0, 2.355, - 3.687, 0.451, 0.166, 0.55 );
+	box( hull, dark, 0, 2.455, - 2.69, 1.104, 0.201, 0.814 );
+	for ( let i = 0; i < 5; i ++ ) {
+
+		const y = 2.463 + i * 0.019;
+		const z = - 3.343 + i * 0.055;
+		box( hull, steel, 0, y - 0.026, z, 0.233, 0.051, 0.055 );
+		box( lights, ice, 0, y, z - 0.021, 0.162, 0.004, 0.006 );
+
+	}
+
+	for ( const s of [ - 1, 1 ] ) {
+
+		body( hull, steel, s * 0.505, [[ - 4.26, 2.208, 0.051, 0.031 ],
+			[ - 3.55, 2.353, 0.128, 0.102 ], [ - 3.126, 2.4, 0.132, 0.115 ]] );
+		for ( let i = 0; i < 7; i ++ ) {
+
+			const y = 2.366 + i * 0.021;
+			const z = - 3.81 + i * 0.094;
+			box( hull, carbon, s * 0.506, y, z, 0.172, 0.069, 0.078 );
+			box( lights, i % 3 ? ice : amber, s * 0.506, y + 0.035, z, 0.121, 0.004, 0.008 );
+
+		}
+
+		box( hull, dark, s * 0.622, 2.44, - 1.872, 0.207, 0.664, 1.37 );
+		box( lights, ice, s * 0.622, 2.774, - 1.874, 0.016, 0.009, 1.227 );
+		for ( let j = 0; j < 4; j ++ ) {
+
+			const z = - 1.34 - j * 0.275;
+			box( hull, steel, s * 0.61, 2.771, z, 0.153, 0.028, 0.121 );
+			box( lights, amber, s * 0.612, 2.789, z, 0.075, 0.008, 0.014 );
+
+		}
+
+		// Twin cheek fairings with recessed landing lights and vent louvres.
+		body( hull, steel, s * 0.394, [[ - 6.35, 1.562, 0.063, 0.096 ],
+			[ - 5.44, 1.673, 0.158, 0.191 ], [ - 4.74, 1.774, 0.19, 0.194 ]] );
+		box( hull, carbon, s * 0.399, 1.571, - 6.36, 0.118, 0.102, 0.038 );
+		box( lights, ice, s * 0.399, 1.58, - 6.383, 0.093, 0.034, 0.009 );
+		for ( let j = 0; j < 5; j ++ ) {
+
+			const z = - 5.64 + 0.127 * j;
+			const y = 1.959 + j * 0.024;
+			box( hull, carbon, s * 0.354, y, z, 0.225, 0.041, 0.074 );
+			box( hull, steel, s * 0.354, y + 0.024, z, 0.19, 0.015, 0.033 );
+
+		}
+
+	}
+
 	body( hull, white, 0, [[ - 1.18, 2.17, 1, .72 ], [ .46, 2.1, 1.32, .59 ], [ 3.3, 1.98, 1.44, .55 ], [ 4.95, 1.8, .97, .38 ]] );
 	body( hull, dark, 0, [[ - .93, 2.79, .28, .12 ], [ 3.68, 2.49, .51, .18 ]] );
 	body( hull, teal, 0, [[ - .72, 2.86, .19, .07 ], [ 1.24, 2.74, .28, .076 ]] );
 	for ( let j = 0; j < 8; j ++ ) box( hull, steel, 0, 2.79 - j * .013, 1.49 + j * .24, .61, .08, .12 );
+
+	// Flight deck leads through a pressure door in the aft bulkhead.
+	box( hull, dark, 0, 2.516, - 1.719, 1.061, 0.08, 1.147 );
+	for ( const offset of [ 0, - 0.29, 0.29 ] ) {
+
+		const z = offset ? - 2.84 : - 3.85;
+		const y = offset ? 2.556 : 2.438;
+		body( hull, steel, offset, [[ z - 0.069, y + 0.036, 0.122, 0.038 ],
+			[ z, y + 0.043, 0.176, 0.048 ], [ z + 0.041, y + 0.041, 0.181, 0.043 ]] );
+		body( hull, carbon, offset, [[ z - 0.059, y + 0.066, 0.128, 0.015 ],
+			[ z + 0.031, y + 0.079, 0.171, 0.014 ]] );
+		box( lights, ice, offset, y + 0.072, z - 0.061, 0.216, 0.006, 0.006 );
+		for ( const s of [ - 1, 1 ] ) {
+
+			for ( let i = 0; i < 3; i ++ ) {
+
+				box( lights, i === 2 ? amber : ice, offset + s * ( 0.047 + i * 0.028 ), y + 0.084, z - 0.044, 0.021, 0.003, 0.013 );
+
+			}
+
+		}
+
+	}
+
+	body( hull, carbon, 0, [[ - 1.315, 2.674, 0.218, 0.203 ], [ - 1.16, 2.666, 0.241, 0.215 ]] );
+	box( lights, ice, 0, 2.814, - 1.321, 0.241, 0.009, 0.008 );
+	for ( const s of [ - 1, 1 ] ) {
+
+		body( hull, steel, 0.057 * s, [[ - 1.337, 2.636, 0.055, 0.129 ], [ - 1.314, 2.636, 0.055, 0.129 ]] );
+		box( hull, carbon, s * 0.057, 2.688, - 1.339, 0.069, 0.071, 0.009 );
+		box( lights, amber, s * 0.157, 2.639, - 1.322, 0.014, 0.045, 0.012 );
+		box( hull, dark, s * 0.369, 2.708, - 1.241, 0.267, 0.376, 0.144 );
+		for ( let i = 0; i < 3; i ++ ) {
+
+			const y = 2.598 + i * 0.092;
+			box( hull, carbon, s * 0.368, y, - 1.32, 0.222, 0.086, 0.024 );
+			box( lights, i ? 0x16667b : amber, s * 0.353, y + 0.017, - 1.334, 0.123, 0.008, 0.005 );
+
+		}
+
+		// Low rails flanking the steps, equipment bays and navigation screens.
+		for ( const z of [ - 3.452, - 3.658 ] ) box( hull, pearl, s * 0.192, 2.486, z, 0.008, 0.099, 0.008 );
+		box( hull, steel, s * 0.192, 2.535, - 3.555, 0.011, 0.011, 0.221 );
+		box( lights, ice, s * 0.212, 2.439, - 3.674, 0.005, 0.003, 0.479 );
+		box( lights, ice, s * 0.521, 2.557, - 2.742, 0.005, 0.003, 0.67 );
+		for ( let k = 0; k < 3; k ++ ) {
+
+			const x = s * ( k === 0 ? 0.131 : 0.29 + ( k === 1 ? - 0.131 : 0.131 ) );
+			const y = k === 0 ? 2.537 : 2.655;
+			const z = k === 0 ? - 3.822 : - 2.812;
+			box( hull, steel, x, y - 0.044, z, 0.05, 0.081, 0.01 );
+			box( hull, steel, x, y, z - 0.008, 0.079, 0.053, 0.008 );
+			box( lights, 0x229caf, x, y - 0.008, z - 0.014, 0.052, 0.007, 0.004 );
+			box( hull, carbon, x, y, z, 0.102, 0.075, 0.012 );
+			box( lights, 0x146883, x, y, z + 0.007, 0.086, 0.056, 0.002 );
+			for ( let j = 0; j < 4; j ++ ) {
+
+				box( lights, j === 3 ? amber : ice, x, y + ( j - 1.5 ) * 0.011, z + 0.01, 0.032 + j * 0.008, 0.003, 0.002 );
+
+			}
+
+		}
+
+		for ( let j = 0; j < 5; j ++ ) {
+
+			const z = - 3.021 + j * 0.149;
+			box( hull, steel, s * 0.55, 2.491, z, 0.026, 0.091, 0.125 );
+			box( lights, j === 1 ? amber : ice, s * 0.565, 2.517, z, 0.003, 0.006, 0.085 );
+
+		}
+
+	}
 
 	// Rear service airlock.
 	body( hull, steel, 0, [[ 5.37, 1.56, .7, .47 ], [ 5.53, 1.56, .62, .42 ]] );
@@ -526,7 +707,7 @@ export function createShip() {
 		geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( positions, 3 ) );
 		geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( colors, 3 ) );
 		geometry.computeVertexNormals();
-		mesh.castShadow = mesh.receiveShadow = mesh === hull.mesh || mesh === gear.mesh || mesh === glass.mesh || mesh === rotator.mesh;
+		mesh.castShadow = mesh.receiveShadow = mesh === hull.mesh || mesh === gear.mesh || mesh === rotator.mesh;
 		positions.length = colors.length = 0;
 
 	}
@@ -584,6 +765,9 @@ export function createShip() {
 
 		group.removeFromParent();
 		blades.mesh.dispose();
+		bridge.geometry.dispose();
+		bridge.material.dispose();
+		bridge.dispose();
 		hull.mesh.material.map.dispose();
 		hull.mesh.material.normalMap.dispose();
 		hull.mesh.material.roughnessMap.dispose();

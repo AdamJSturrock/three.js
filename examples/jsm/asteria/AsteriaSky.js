@@ -59,7 +59,7 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	let scatter = state.z;
 	let alignment = clamp(dot(d,sun),-1.0,1.0);
 	let glare = max(0.0,alignment);
-	let daylight = smoothstep(-0.16,0.13,dot(up,sun));
+	let daylight = smoothstep(-0.13,0.08,dot(up,sun));
 	let eye = h+r;
 	let tangent = eye*sqrt(max(0.0,1.0-mu*mu))-r;
 	let nearest = select(h,max(0.0,tangent),mu < 0.0);
@@ -74,7 +74,7 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	let gold = mix(vec3f(1.0,0.90,0.70),vec3f(1.0,0.25,0.038),dusk);
 	sky += gold * (0.06*pow(glare,6.0)+0.19*pow(glare,32.0)+0.72*pow(glare,410.0));
 	let storm = weather.x * (1.0-smoothstep(1800.0,6500.0,h));
-	sky = mix(sky,vec3f(0.047,0.072,0.126)+vec3f(0.13,0.143,0.15)*edge,storm*0.94);
+	sky = mix(sky,(vec3f(0.047,0.072,0.126)+vec3f(0.13,0.143,0.15)*edge)*(0.035+0.965*daylight),storm*0.94);
 	sky += vec3f(0.48,0.65,1.0)*weather.y*(0.1+pow(glare,6.0));
 	// The projected star core spans a finite pixel footprint at high FOV.
 	let pixels = max(0.0003, length(fwidth(d))*0.38);
@@ -94,9 +94,29 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	let energy = smoothstep(0.982,1.0,seeds.z);
 	// Preserve energy as the camera's pixel footprint changes.
 	let variance = 1.0/110.0 + 345.0*345.0*pixels*pixels/6.0;
-	let sparkle = exp(-dot(delta,delta)/(2.0*variance))*energy*energy/(110.0*variance);
+	// Let the brightest stars span more than a pixel on dark horizons.
+	let spread = 1.0+2.9*smoothstep(0.996,1.0,seeds.z)*(1.0-daylight*scatter);
+	let sparkle = exp(-dot(delta,delta)/(2.0*variance*spread))*energy*energy/(110.0*variance);
 	let stars = mix(vec3f(0.63,0.76,1.0),vec3f(1.0,0.82,0.63),seeds.x)*sparkle;
-	return mix(stars*adaptation,sky,visible) + star;
+	// Daylight swamps the stars. At night only extinction along the ray
+	// and the cloud deck dim them, particularly near the horizon.
+	let twilight = smoothstep(-0.21,0.015,dot(up,sun));
+	let transmission = mix(exp(-0.19*optical*path),1.0-visible,twilight);
+	let starlight = stars*adaptation*transmission*(1.0-0.95*storm)*mix(6.0,2.0,twilight);
+	return sky*visible + starlight + star;
+}
+` );
+
+// Keep the depth test near the front of the cloud deck. The lower bound
+// keeps a chase camera's ship in front while flying inside the volume.
+const cloudShell = wgslFn( `
+fn coastalCloudShell(ray:vec3f, up:vec3f, state:vec4f, weather:vec4f) -> vec3f {
+	let mu = dot(ray,up);
+	let base = 1250.0-480.0*weather.x;
+	let top = 3200.0+1400.0*weather.x;
+	let gap = max(0.0,max(base-state.x,state.x-top));
+	let dist = gap/sqrt(mu*mu+0.0225+gap/state.y);
+	return ray*sqrt(340.0*340.0+dist*dist);
 }
 ` );
 
@@ -115,16 +135,23 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 	let base = 1250.0-480.0*storm;
 	let top = 3200.0+1400.0*storm;
 	let height = top-base;
-	let lower = b*b+(base-h)*(2.0*radius+base+h);
-	let upper = b*b+(top-h)*(2.0*radius+top+h);
-	let high = b*b+(8300.0-h)*(2.0*radius+8300.0+h);
+	let bottomOffset = (base-h)*(2.0*radius+base+h);
+	let topOffset = (top-h)*(2.0*radius+top+h);
+	let lower = b*b+bottomOffset;
+	let upper = b*b+topOffset;
 	let light = max(0.0,dot(sun,d));
 	let glow = pow(light,12.0);
 	let day = 0.026+0.974*smoothstep(-0.16,0.12,dot(sun,up));
 	let warm = mix(vec3f(1.45,0.48,0.2),vec3f(1.0,0.97,0.93),smoothstep(-0.01,0.44,dot(sun,up)));
-	// Two shell intersections. The eye can be inside, above, or below the deck.
-	let first = select(max(0.0,-b-sqrt(max(0.0,upper))),-b+sqrt(max(0.0,lower)),h<base);
-	let last = select(-b+sqrt(max(0.0,upper)),-b-sqrt(max(0.0,lower)),b<0.0 && lower>=0.0 && h>=base);
+	// Solve the shell intersections without subtracting planet-sized
+	// distances at the instant the camera crosses either cloud boundary.
+	let bottomRoot = max(1.0,abs(b)+sqrt(max(0.0,lower)));
+	let topRoot = max(1.0,abs(b)+sqrt(max(0.0,upper)));
+	let fromBelow = select(bottomOffset/bottomRoot,bottomRoot,b<0.0);
+	let fromAbove = select(0.0,-topOffset/topRoot,b<0.0);
+	let first = max(0.0,select(fromAbove,fromBelow,h<base));
+	let exitTop = select(topOffset/topRoot,topRoot,b<0.0);
+	let last = select(exitTop,-bottomOffset/bottomRoot,b<0.0 && lower>=0.0 && h>=base);
 	let beyond = max(0.0,h-top);
 	let rangeFade = 1.0-smoothstep(85000.0,280000.0,h);
 	let groundMask = mix(smoothstep(0.024,0.22,mu),1.0,smoothstep(500.0,base,h));
@@ -132,22 +159,21 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 	let reach = 1.0-smoothstep(31000.0,89000.0,first-beyond);
 	var total = 0.0;
 	var lit = vec3f(0.0);
-	let noiseCoord = fract(d*vec3f(173.2,97.7,207.6));
-	let jitter = fract(dot(noiseCoord,noiseCoord.zxy+vec3f(17.17))*51.3);
+	let fine = 1.0-smoothstep(26000.0,120000.0,first);
 	if(upper>0.0 && span>0.0 && reach>0.0 && groundMask>0.0){
 		let ds = span/11.0;
 		let fade = rangeFade*groundMask*reach;
-		let mid = (eye+d*(first+span*0.5)-wind)/195000.0;
-		let front = textureSampleLevel(cloud,cloudSampler,mid,0.0).r - 0.5;
-		let warp = textureSampleLevel(cloud,cloudSampler,mid.zxy+vec3f(0.3),0.0).r-0.5;
 		let density = 0.0025+0.0038*storm;
 		for(var i=0;i<11;i++){
-			let t = first + (f32(i)+0.44+0.12*jitter)*ds;
+			let t = first + (f32(i)+0.5)*ds;
 			let world = eye + d*t;
 			let delta = t*(2.0*b+t);
 			let h1 = h + delta/(radius+h+sqrt(max(0.0,(radius+h)*(radius+h)+delta)));
 			let u = clamp((h1-base)/height,0.0,1.0);
-			let coord = (world-wind)/vec3f(27200.0,14200.0,24100.0) + front*vec3f(1.7,0.18,-1.2) + warp*vec3f(-0.65,0.28,-1.5);
+			// Anchor the weather front to each sample, so entering the deck
+			// never drags the cloud shape along with the view midpoint.
+			let front = textureSampleLevel(cloud,cloudSampler,(world-wind)/195000.0,0.0).r-0.5;
+			let coord = (world-wind)/vec3f(27200.0,14200.0,24100.0) + front*vec3f(0.38,0.12,-0.28);
 			let broad = textureSampleLevel(cloud,cloudSampler,coord,0.0).r;
 			let detail = textureSampleLevel(cloud,cloudSampler,coord.zxy*3.83+vec3f(0.2,0.6,0.7),0.0).r;
 			let low = smoothstep(0.0,0.18,u);
@@ -155,7 +181,7 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 			let body = broad*0.75+detail*0.25+0.29*storm+cover+0.69*front-0.24*(1.0-envelope);
 			if(body>0.13 && envelope>0.0){
 				let erosion = textureSampleLevel(cloud,cloudSampler,coord.yzx*14.71+vec3f(0.31),0.0).r;
-				let f = smoothstep(0.405,0.71,body+0.19*(erosion-0.5))*envelope;
+				let f = smoothstep(0.405,0.71,body+0.19*fine*(erosion-0.5))*envelope;
 				let alpha = 1.0-exp(-ds*density*f);
 				let cap = textureSampleLevel(cloud,cloudSampler,coord + sun*0.044,0.0).r;
 				let direct = clamp((broad-cap)*1.8+u*0.95+0.12,0.0,1.0)*(1.0-0.68*storm);
@@ -174,14 +200,21 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 		total *= fade;
 	}
 	// Sheared high-altitude ice strands move faster than the lower cloud deck.
-	let tHigh = -b+select(sqrt(max(0.0,high)),-sqrt(max(0.0,high)),h>=8300.0);
-	if(high>0.0 && tHigh>0.0 && tHigh<max(0.0,h-8300.0)+115000.0){
+	// Integrate the visible fraction of a finite veil instead of flipping
+	// an infinitely thin plane from overhead to underfoot in a single frame.
+	let through = smoothstep(7400.0,9200.0,h);
+	let fraction = mix(1.0-through,through,smoothstep(-0.06,0.06,-mu));
+	let iceHeight = 0.5*(clamp(h,7400.0,9200.0) + mix(7400.0,9200.0,smoothstep(-0.06,0.06,mu)));
+	let iceOffset = (iceHeight-h)*(2.0*radius+iceHeight+h);
+	let high = b*b+iceOffset;
+	let tHigh = abs(iceOffset)/max(1.0,abs(b)+sqrt(max(0.0,high)));
+	if(high>0.0 && fraction>0.0 && tHigh<max(0.0,h-8300.0)+115000.0){
 		let p = (eye+d*tHigh-wind*3.6)/vec3f(83500.0,36000.0,25200.0);
 		let v = textureSampleLevel(cloud,cloudSampler,p,0.0).r;
 		let w = textureSampleLevel(cloud,cloudSampler,p*5.3+vec3f(v*0.35),0.0).r;
-		let a = smoothstep(0.48,0.92,v*0.70+w*0.30)*rangeFade*groundMask*0.41*(1.0-smoothstep(52000.0,115000.0,tHigh-max(0.0,h-8300.0)));
+		let a = smoothstep(0.48,0.92,v*0.70+w*0.30)*fraction*rangeFade*groundMask*0.41*(1.0-smoothstep(52000.0,115000.0,tHigh-max(0.0,h-8300.0)));
 		let ice = mix(horizon,vec3f(1.0,0.98,0.97),0.68)*day;
-		if(h>=8300.0){lit = mix(lit,ice,a);}else{lit += ice*a*(1.0-total);}
+		lit += (ice*(1.0-total)+through*(ice*total-lit))*a;
 		total += a*(1.0-total);
 	}
 	if(flash>0.0 && d.z < -0.3 && h < base && mu > 0.002 && mu < 0.245){
@@ -371,8 +404,10 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 
 		const m = new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, fog: false, transparent: true, depthWrite: false, depthTest: true } );
 		const volume = texture3D( field );
-		m.colorNode = vapour( positionGeometry, up, sunDir, eye, haze, state, weather, volume, volume );
-		clouds = add( new THREE.Mesh( globe, m ), 50 );
+		const shell = cloudShell( positionGeometry, up, state, weather );
+		m.positionNode = shell;
+		m.colorNode = vapour( varying( shell ), up, sunDir, eye, haze, state, weather, volume, volume );
+		clouds = add( new THREE.Mesh( new THREE.SphereGeometry( 1, 80, 56 ), m ), 50 );
 		clouds.name = 'Cumulus and cirrus';
 		if ( wet ) rain = add( rainfall( weather, eye, random ), 51 );
 
@@ -443,7 +478,6 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 			clouds.visible = h < 280000 && airWeight > 0;
 			clouds.material.opacity = airWeight;
 			clouds.position.copy( sky.position );
-			clouds.scale.setScalar( Math.max( 560, Math.abs( h - 1900 ) * 0.88, 79000 * ( 1 - smooth( h, 650, 1750 ) ) ) );
 
 		}
 
@@ -513,6 +547,13 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 
 	}
 
-	return { update, dispose, setWeather };
+	return {
+		update, dispose, setWeather,
+		get storm() {
+
+			return storm;
+
+		}
+	};
 
 }

@@ -107,11 +107,12 @@ function swimmer( ray ) {
 
 }
 
-export function createShoals( { scene, terrain, planet, seed, radius, camera } ) {
+export function createShoals( { scene, terrain, planet, seed, radius, camera, natural } ) {
 
 	if ( ! terrain || ! [ 'earth', 'ocean' ].includes( planet.surface ) ) return { update() {}, dispose() {} };
 
 	const clock = uniform( 0 );
+	const darkness = uniform( 0 );
 	const alien = planet.name !== 'Earth';
 	function batch( ray, limit ) {
 
@@ -129,7 +130,14 @@ export function createShoals( { scene, terrain, planet, seed, radius, camera } )
 		const tail = sin( beat.sub( aft.mul( 2.3 ) ) ).mul( aft.pow2() ).mul( ray ? 0.036 : 0.12 );
 		const flap = ray ? sin( beat.sub( tip.mul( 2.8 ) ) ).mul( tip.pow2() ).mul( swim.z ).mul( 0.56 ) : 0;
 		material.positionNode = positionLocal.add( vec3( tail.mul( swim.x ), flap, tail.mul( swim.y ) ) );
-		material.emissiveNode = attribute( 'color', 'vec3' ).mul( vec3( 0.046, 0.12, 0.15 ) );
+		// Photophores follow the sides of the body and the leading edges
+		// of the wings. Brightness rises as the overhead light drops away.
+		const accent = alien && ( seed & 4 ) ? vec3( 0.42, 0.35, 0.94 ) : vec3( 0.08, 0.72, 0.84 );
+		const band = ray ? smoothstep( 0.44, 0.74, tip ) :
+			smoothstep( 0.012, 0.049, positionGeometry.y.abs() ).oneMinus().mul( smoothstep( 0.027, 0.055, tip ) );
+		const pulse = sin( clock.mul( 1.3 ).add( swim.w ).add( positionGeometry.x.mul( 9 ) ) ).mul( 0.26 ).add( 0.74 );
+		material.emissiveNode = attribute( 'color', 'vec3' ).mul( vec3( 0.046, 0.12, 0.15 ) )
+			.add( accent.mul( band.mul( pulse ).mul( darkness ) ) );
 		const mesh = new THREE.InstancedMesh( geometry, material, limit );
 		mesh.name = ray ? 'Pelagic gliders' : 'Silver shoals';
 		mesh.frustumCulled = false;
@@ -161,15 +169,17 @@ export function createShoals( { scene, terrain, planet, seed, radius, camera } )
 		camera.getWorldDirection( forward );
 		const y = camera.position.y;
 		const immersion = smooth( depth, 0, 6 );
+		darkness.value = smooth( depth, 95, 560 );
 
 		// Every shoal follows a closed, world-anchored path. Re-entering a
 		// cell reproduces its fish at the current time, independent of travel.
 		function school( cx, cz, level, ray, size ) {
 
 			const mesh = ray ? rays : fish;
-			const count = ray ? 2 + Math.floor( random() * 2 ) : 14 + Math.floor( random() * 16 );
+			const deep = smooth( level, 300, 1100 );
+			const count = ray ? 2 + Math.floor( random() * 2 ) : Math.round( ( 14 + random() * 15 ) * ( 1 - 0.57 * deep ) );
 			const phase = random() * tau;
-			const rate = ( ray ? 0.112 : 0.174 ) * ( random() < 0.5 ? - 1 : 1 );
+			const rate = ( ray ? 0.112 : 0.174 ) * ( 1 - 0.36 * deep ) * ( random() < 0.5 ? - 1 : 1 );
 			const cycle = time * rate + phase;
 			const heading = cycle + Math.sign( rate ) * Math.PI / 2;
 			const dx = Math.cos( heading ), dz = Math.sin( heading );
@@ -191,7 +201,7 @@ export function createShoals( { scene, terrain, planet, seed, radius, camera } )
 				const cruise = 18 * Math.abs( rate ) - across * rate;
 				const lateral = rate * ( along + 1.9 * Math.cos( cycle + t ) );
 				const rise = 0.969 * Math.cos( time * 0.57 + t ) - 5.32 * rate * Math.cos( cycle * 1.33 );
-				const length = size * ( 0.72 + random() * 0.54 );
+				const length = size * ( 0.72 + random() * 0.54 ) * ( 1 + deep * ( ray ? 0.65 : 0.16 ) );
 				const distance = Math.hypot( px - x, py - y, pz - z );
 				let fade = immersion * smooth( distance, ray ? 11 : 4, ray ? 30 : 14 ) * ( 1 - smooth( distance, 165, 250 ) );
 				if ( craftPosition ) {
@@ -219,12 +229,17 @@ export function createShoals( { scene, terrain, planet, seed, radius, camera } )
 		}
 
 		// Two schools and a pair of gliders frame the sheltered dive channel.
-		state = seed ^ 0x91b73;
-		school( - 61, - 422, 137, false, 2.35 );
-		state = seed ^ 0x3ed21;
-		school( 74, - 467, 186, false, 3.15 );
-		state = seed ^ 0x71837;
-		school( - 72, - 486, 178, true, 7.8 );
+		if ( ! natural ) {
+
+			state = seed ^ 0x91b73;
+			school( - 61, - 422, 137, false, 2.35 );
+			state = seed ^ 0x3ed21;
+			school( 74, - 467, 186, false, 3.15 );
+			state = seed ^ 0x71837;
+			school( - 72, - 486, 178, true, 7.8 );
+
+		}
+
 		const u = Math.floor( x / 147 ), v = Math.floor( z / 147 ), w = Math.floor( depth / 127 );
 		for ( let j = v - 2; j <= v + 2; j ++ ) {
 

@@ -22,6 +22,64 @@ try {
 
 	} );
 	await page.emulateMediaFeatures( [ { name: 'prefers-reduced-motion', value: 'no-preference' } ] );
+	// An off-axis pick must rotate the ship at rest, then travel along
+	// that bearing even when the renderer rebases into the local system.
+	await page.setViewport( { width: 1100, height: 690 } );
+	await page.goto( url + '?time=0&benchmark&here' );
+	await page.waitForFunction( () => !! window.galaxy );
+	await page.evaluate( () => {
+
+		const g = window.galaxy;
+		for ( let i = 0; i < 10; i ++ ) g.frame( i < 2 ? 0 : 0.1 );
+		document.getElementById( 'pilot-space' ).click();
+		for ( let i = 0; i < 3; i ++ ) g.frame( 0.04 );
+
+	} );
+	await page.mouse.click( 739, 264 );
+	await page.waitForFunction( () => !! window.galaxy.system, { timeout: 5000 } );
+	const path = await page.evaluate( async () => {
+
+		const g = window.galaxy;
+		const camera = g.camera;
+		const origin = camera.position.clone();
+		const start = camera.quaternion.clone();
+		const forward = origin.clone(), vector = origin.clone();
+		let last = Infinity, turning = 0, moving = 0;
+		for ( let i = 0; i < 84; i ++ ) {
+
+			g.frame( 0.1 );
+			if ( i % 4 === 0 ) await g.renderer.backend.device.queue.onSubmittedWorkDone();
+			const target = vector.subVectors( g.system.center.value, camera.position );
+			const range = target.length();
+			if ( range > last * ( 1 + 1e-8 ) ) throw Error( 'Reversed during star approach' );
+			if ( ! camera.position.equals( origin ) ) {
+
+				moving ++;
+				if ( camera.getWorldDirection( forward ).dot( target.normalize() ) < 0.999999 ) throw Error( 'Off heading in transit' );
+
+			} else if ( camera.quaternion.angleTo( start ) > 0.001 ) turning ++;
+			last = range;
+
+		}
+
+		return { turning, moving, local: g.system.anchored, range: last / g.system.au };
+
+	} );
+	assert( path.turning >= 2 && path.moving > 10 && path.local && path.range > 0 );
+	await page.keyboard.press( 'v' );
+	await page.keyboard.press( 'n' );
+	await page.evaluate( () => window.galaxy.frame( 0.1 ) );
+	await page.waitForSelector( '#flight-projection .plot', { visible: true, timeout: 3000 } );
+	await page.keyboard.press( 'n' );
+	await page.mouse.click( 550, 345 );
+	const stellarRange = await page.evaluate( () => {
+
+		const g = window.galaxy;
+		for ( let i = 0; i < 80; i ++ ) g.frame( 0.1 );
+		return g.camera.position.length() / g.system.au;
+
+	} );
+	assert( stellarRange < path.range / 10, 'The central star should be approachable from the cockpit' );
 	await page.setViewport( { width: 1080, height: 680 } );
 	await page.goto( url + '?benchmark&intro' );
 	await page.waitForFunction( () => !! window.galaxy, { timeout: 30000 } );
@@ -49,7 +107,7 @@ try {
 	console.log( 'Zoom per quarter second', Math.exp( Math.min( ...steps ) ), Math.exp( Math.max( ...steps ) ) );
 	await page.goto( url + '?benchmark&system&here&planet=2' );
 	await page.waitForFunction( () => !! window.galaxy, { timeout: 30000 } );
-	const canvas = await page.evaluateHandle( () => {
+	let canvas = await page.evaluateHandle( () => {
 
 		const { renderer } = window.galaxy;
 		renderer.backend.device.addEventListener( 'uncapturederror', event => console.error( event.error.message ) );
@@ -131,19 +189,28 @@ try {
 	await page.keyboard.up( 'x' );
 	assert( Number( ( await advance( 0.3 ) ).depth ) > 30 );
 	await page.click( '#touchdown' );
-	assert.equal( ( await advance( 11 ) ).mode, 'landed' );
+	const pad = await advance( 11 );
+	assert.equal( pad.mode, 'landed' );
 
 	// One held key from the pad, through both render scales, and back.
 	// The HUD and original canvas stay attached across each handoff.
 	await page.keyboard.down( 'Space' );
-	const climb = await advance( 12.6, 0.1 );
+	const air = await advance( 6, 0.1 );
+	assert.equal( air.mode, 'flight' );
+	assert.equal( air.pitch, pad.pitch, 'Manual climb turned the ship away from the pilot heading' );
+	const climb = await advance( 6.6, 0.1 );
 	assert.equal( climb.mode, 'space' );
 	assert.equal( climb.active, true );
-	assert( Number( climb.radialFacing ) > 0.99, 'Nose should point away from Earth on ascent' );
+	assert( Math.abs( Number( climb.radialFacing ) - Math.sin( Number( pad.pitch ) ) ) < 0.001 );
+	const attitude = () => page.evaluate( () => window.galaxy.camera.quaternion.toArray() );
+	const heading = await attitude();
+	await advance( 1, 0.1 );
+	const climbing = await attitude();
+	assert( heading.every( ( n, i ) => Math.abs( n - climbing[ i ] ) < 1e-8 ), 'Manual lift steered the ship in space' );
 	assert.equal( await page.evaluate( () => window.galaxy.controls.enabled ), false );
 	const range = () => page.evaluate( () => window.galaxy.controls.getDistance() );
 	const orbit = await range();
-	await advance( 24, 0.1 );
+	await advance( 44, 0.1 );
 	await page.keyboard.up( 'Space' );
 	assert( await range() > orbit * 1e8 );
 	assert( await page.evaluate( () => document.body.classList.contains( 'universe' ) ) );
@@ -155,7 +222,7 @@ try {
 	assert( Math.abs( await range() - far ) < far * 1e-8 );
 	await page.keyboard.press( 'c' );
 	await page.keyboard.down( 'x' );
-	await advance( 37, 0.1 );
+	await advance( 61, 0.1 );
 	await page.keyboard.up( 'x' );
 	const landed = await advance( 6 );
 	assert.equal( landed.mode, 'landed' );
@@ -173,8 +240,23 @@ try {
 	assert.equal( destination.planet, 'Mars' );
 	assert.equal( destination.mode, 'flight' );
 	assert.equal( await page.$eval( '#submerge', button => button.hidden ), true );
+	// The local return keeps the pilot seated. Only the separate exit
+	// action in space hands the scene back to the explorer camera.
+	assert.equal( destination.cockpit, true );
+	assert.equal( await page.$eval( '#flight-low-orbit', button => button.hidden ), true );
 	await page.click( '#orbit' );
-	assert.equal( ( await advance( 13 ) ).active, false );
+	assert.equal( ( await advance( 1 ) ).mode, 'ascent' );
+	const returned = await advance( 13, 0.1 );
+	assert.equal( returned.active, true );
+	assert.equal( returned.mode, 'space' );
+	assert.equal( returned.planet, 'Mars' );
+	assert.equal( returned.cockpit, true );
+	assert.equal( await page.$eval( '#flight-status', el => el.textContent ), 'Circular orbit' );
+	assert.equal( await page.$eval( '#orbit', el => el.textContent ), 'Exit flight' );
+	assert.equal( await page.evaluate( () => window.galaxy.controls.enabled ), false );
+	assert( Math.abs( returned.altitude - 0.532 * 450000 ) < 100 );
+	await page.click( '#orbit' );
+	assert.equal( ( await advance( 0.25 ) ).active, false );
 	assert.equal( await page.evaluate( () => window.galaxy.controls.enabled ), true );
 	await page.click( '#system-planet-4' );
 	await advance( 5 );
@@ -183,25 +265,27 @@ try {
 	assert.equal( ( await advance( 0.5 ) ).mode, 'space' );
 	const beforeCruise = await range();
 	await page.click( '#cruise' );
-	await advance( 1.5, 0.1 );
+	const cruising = await advance( 1.5, 0.1 );
+	assert( Number( cruising.radialFacing ) > 0.99, 'Cruise autopilot should face outward' );
 	await page.click( '#cruise' );
 	assert( await range() > beforeCruise * 2 );
 	await page.keyboard.press( 'Escape' );
 	assert.equal( ( await advance( 0.25 ) ).active, false );
 	assert( await page.evaluate( () => window.galaxy.controls.enabled ) );
-	// Cross the whole Earth in one boosted step without selecting it.
+	// Head straight at Earth without selecting it. Adaptive speed slows near the surface.
 	// Only set the start pose. The pilot and normal frame loop own the rest.
 	await page.goto( url + '?here&system&time=0&benchmark' );
 	await page.waitForFunction( () => !! window.galaxy );
 	const newCanvas = await page.evaluateHandle( () => window.galaxy.renderer.domElement );
 	await page.evaluate( () => {
 
+		// Let the camera rebase into the star frame first.
+		window.galaxy.frame( 0 );
 		const { planets, camera } = window.galaxy;
 		const earth = planets[ 2 ];
-		const centre = earth.mesh.getWorldPosition( camera.position.clone() );
-		camera.position.copy( centre );
-		camera.position.y += 3.22 * earth.size;
-		camera.lookAt( centre );
+		camera.position.copy( earth.worldCenter );
+		camera.position.y += 3.22 * earth.worldSize;
+		camera.lookAt( earth.worldCenter );
 
 	} );
 	await page.click( '#pilot-space' );
@@ -210,8 +294,7 @@ try {
 	const contact = await page.evaluate( canvas => {
 
 		const g = window.galaxy;
-		g.frame( 0.1 );
-		g.frame( 0.1 );
+		for ( let i = 0; i < 5; i ++ ) g.frame( 0.1 );
 		if ( g.renderer.domElement !== canvas ) throw Error( 'Lost original canvas' );
 
 		return { ...document.querySelector( '#flight-hud' ).dataset };
@@ -222,6 +305,43 @@ try {
 	assert.equal( contact.terrain, 'geographic' );
 	assert.equal( contact.mode, 'flight' );
 	assert.equal( await page.$eval( '#flight-world', e => e.textContent ), 'Earth' );
+
+	// A return from a walk boards automatically. Wheel zoom and the O
+	// shortcut from the pad use the same flight path and retain chase view.
+	await page.emulateMediaFeatures( [ { name: 'prefers-reduced-motion', value: 'reduce' } ] );
+	for ( const control of [ 'walk', 'wheel', 'o' ] ) {
+
+		await page.goto( url + '?benchmark&system&here&land=2' );
+		await page.waitForFunction( () => !! window.galaxy );
+		canvas = await page.evaluateHandle( () => window.galaxy.renderer.domElement );
+		assert.equal( ( await advance( 1 ) ).mode, 'landed' );
+		if ( control === 'walk' ) {
+
+			await page.click( '#disembark' );
+			assert.equal( ( await advance( 0.5 ) ).mode, 'walk' );
+			await page.click( '#orbit' );
+
+		}
+
+		if ( control === 'o' ) await page.keyboard.press( 'o' );
+		if ( control === 'wheel' ) {
+
+			await page.mouse.move( 540, 340 );
+			await page.mouse.wheel( { deltaY: 120 } );
+			await page.waitForSelector( '#flight-hud[data-mode="ascent"]', { timeout: 2000 } );
+
+		}
+
+		const result = await advance( 0.25 );
+		assert.equal( result.mode, 'space', control );
+		assert.equal( result.cockpit, false );
+		assert.equal( await page.$eval( '#flight-status', el => el.textContent ), 'Circular orbit' );
+		assert( Math.abs( result.altitude - 450000 ) < 10 );
+		await page.keyboard.press( 'Escape' );
+		assert.equal( ( await advance( 0.25 ) ).active, false );
+
+	}
+
 	assert.deepEqual( errors, [] );
 	console.log( 'Passed surface, diving, cockpit, Earth to cosmic web and back, Mars transfer and unselected entry.' );
 

@@ -97,6 +97,35 @@ function colony( form, seed ) {
 		boulder( 8, - 3, 7, 8 );
 		boulder( - 7, 3, 9, 6 );
 
+	} else if ( form === 'Vent colony' ) {
+
+		// Mineral chimneys carry pale tubeworms with red feeding plumes.
+		// Bake the cluster once, including its irregular basalt footing.
+		boulder( 0, 0, 9, 5 );
+		for ( let i = 0; i < 5; i ++ ) {
+
+			const a = i * 2.4;
+			const h = i === 0 ? 28 : 7 + random() * 12;
+			const r = i === 0 ? 0 : 5 + random() * 2;
+			const at = ( t, drift ) => point( Math.cos( a ) * ( r + drift ), t * h, Math.sin( a ) * ( r + drift ) );
+			branch( [
+				[ at( - 0.28, 0 ), 3.9, 0x112532 ], [ at( 0.32, 0.7 ), 3.1, 0x233748 ],
+				[ at( 0.73, 1.6 ), 1.8, 0x466168 ], [ at( 1, 1.2 ), 1.13, 0xaa986f ],
+				[ at( 1, 1.2 ), 0.78, 0x15161f ]
+			], 7 );
+			for ( let j = 0; j < 4; j ++ ) {
+
+				const base = at( 0.17 + random() * 0.5, 1 );
+				const angle = a + j * 1.57;
+				const tip = base.clone().add( point( Math.cos( angle ) * 3.9, 2 + 4 * random(), Math.sin( angle ) * 3.9 ) );
+				branch( [[ base, 0.41, 0x503542 ], [ tip, 0.31, 0xd5dac1, 0.09 ],
+					[ tip.clone().add( point( 0, 1.1, 0 ) ), 0.79, 0xe45232, 0.63 ],
+					[ tip.clone().add( point( 0, 2, 0 ) ), 0.28, 0xff9f62, 1.12 ]], 4 );
+
+			}
+
+		}
+
 	} else if ( form === 'Antlers' ) {
 
 		function fork( root, azimuth, lean, length, depth ) {
@@ -265,6 +294,7 @@ export function createReef( { scene, terrain, planet, seed, radius, camera } ) {
 	}
 
 	const rocks = batch( 'Basalt', 0 );
+	const vents = batch( 'Vent colony', 0 );
 	const antlers = batch( 'Antlers', 0.006 );
 	const fans = batch( 'Sea fan', 0.026 );
 	const anemones = batch( 'Anemones', 0.14 );
@@ -292,6 +322,10 @@ export function createReef( { scene, terrain, planet, seed, radius, camera } ) {
 		const angle = rotation + random() * 0.9;
 		const dx = 12 * Math.cos( angle ), dz = 12 * Math.sin( angle );
 		const form = random();
+		// Contiguous gardens alternate with exposed rock. The same field
+		// groups deep colonies into vent fields along sections of the floor.
+		const garden = 0.5 + 0.27 * Math.sin( x * 0.012 + z * 0.007 + seed % 137 ) +
+			0.23 * Math.cos( z * 0.017 - x * 0.009 + seed % 401 );
 
 		function place( mesh, px, pz, factor, yaw ) {
 
@@ -301,17 +335,38 @@ export function createReef( { scene, terrain, planet, seed, radius, camera } ) {
 			const y = terrain.heightAt( px, pz );
 			const r2 = px * px + pz * pz;
 			const depth = - r2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - r2 ) ) ) - y;
-			if ( depth < 8 ) return;
+			// The visible band extends at most 85 metres above the bottom.
+			// Cull entire gardens while swimming through open water.
+			if ( depth < 8 || Math.abs( y - lastBand * 128 ) > reach + 64 + 85 ) return;
+			const twilight = THREE.MathUtils.smoothstep( depth, 105, 340 );
+			const deep = THREE.MathUtils.smoothstep( depth, 390, 1080 );
+			if ( mesh === kelp ) {
 
-			// Keep a low carpet under the main approach and reserve the
-			// tallest fronds for the shoulders of the drowned valley.
-			const lane = THREE.MathUtils.smoothstep( Math.abs( px ), 60, 120 );
+				if ( twilight >= 1 || garden < 0.29 ) return;
+				factor *= 1 - twilight;
+
+			} else if ( mesh === antlers ) {
+
+				if ( form < deep * garden * 0.47 ) mesh = vents;
+				else if ( form < deep * 0.42 ) return;
+
+			} else if ( mesh === fans ) {
+
+				if ( form > 1 - deep * 0.32 ) return;
+
+			} else if ( mesh === anemones ) {
+
+				factor *= 0.53 + garden + 0.48 * deep;
+
+			} else if ( mesh === rocks ) {
+
+				factor *= 0.6 + 1.3 * deep + 0.6 * garden;
+
+			}
+
 			const crown = mesh.geometry.boundingBox.max.y;
-			// In deep water, some buoyant kelp canopies reach up out of
-			// the abyss. Keep their holdfasts attached to the actual bottom.
-			const lift = mesh === kelp ? Math.max( 0, depth - 283 ) * THREE.MathUtils.smoothstep( Math.abs( px ), 91, 143 ) : 0;
-			const sy = Math.min( Math.min( size * factor * crown, 7 + lane * 78 ) + lift, depth - 4 ) / crown;
-			const sx = Math.min( size * factor + lift / 340, sy * 1.67 );
+			const sy = Math.min( size * factor, 85 / crown, ( depth - 4 ) / crown );
+			const sx = Math.min( size * factor, sy * 1.67 );
 			matrix.makeRotationY( yaw ).scale( scale.set( sx, sy, sx ) );
 			matrix.setPosition( px, y - 0.45, pz );
 			const index = mesh.count ++;
@@ -325,11 +380,11 @@ export function createReef( { scene, terrain, planet, seed, radius, camera } ) {
 		if ( form < 0.5 ) place( antlers, x, z, 1.08, rotation );
 		else place( fans, x, z, 1.24, Math.sin( rotation ) * 1.04 );
 		if ( vigour > 0.47 ) place( anemones, x + dx, z + dz, 0.94, - rotation );
-		if ( Math.abs( x ) > 82 && random() > ( ocean ? 0.25 : 0.46 ) ) place( kelp, x + dz, z - dx, 0.98, angle );
+		if ( random() > ( ocean ? 0.25 : 0.46 ) ) place( kelp, x + dz, z - dx, 0.98, angle );
 
 	}
 
-	let lastX = Infinity, lastZ = Infinity;
+	let lastX = Infinity, lastZ = Infinity, lastBand = Infinity;
 	function update( x, z, depth, seconds, craft = camera.position ) {
 
 		group.visible = depth > 0;
@@ -339,7 +394,9 @@ export function createReef( { scene, terrain, planet, seed, radius, camera } ) {
 		ship.value.copy( craft );
 
 		const cx = Math.round( x / stride ), cz = Math.round( z / stride );
-		if ( cx === lastX && cz === lastZ ) return;
+		const band = Math.round( camera.position.y / 128 );
+		if ( cx === lastX && cz === lastZ && band === lastBand ) return;
+		lastBand = band;
 		lastX = cx;
 		lastZ = cz;
 		for ( const mesh of batches ) mesh.count = 0;

@@ -270,7 +270,9 @@
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
 			#flight-actions button[aria-pressed=true] { background:#b8f5e8; color:#041d22 }
-			#nozzles, #flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
+			#nozzles, #flight-chart, #flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
+			#flight-chart[aria-pressed=true] { color:#062228; background:#b8f5e8 }
+			#flight-hud[data-mode=ascent] #flight-chart { display:none }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
 			#flight-hud.cockpit #pilot-hint { display:none }
 			@media(min-width:781px) { #flight-hud.cockpit #flight-bar { bottom:10px } #flight-hud.cockpit #flight-actions { justify-content:space-between; width:96%; max-width:1440px } #flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto } }
@@ -388,6 +390,50 @@
 				#sound-toggle { top:44px; width:36px; height:36px }
 			}
 			body.intro #sound-toggle,body:has(#begin:not([hidden])) #sound-toggle { top:max(14px,env(safe-area-inset-top)) }
+			#planet-scan { position:fixed; z-index:4; top:124px; right:max(3vw,env(safe-area-inset-right)); display:flex; align-items:center; gap:8px; height:42px; padding:0 12px; background:#0b1121e8; color:#b8f5e8; border:1px solid #a7ceef40; border-radius:24px }
+			#planet-scan:is(:hover,:focus-visible) { border-color:#b8f5e8 }
+			body:has(#hud-toggle[hidden]) #planet-scan,body:is(.clean,.intro,.arriving) #planet-scan,body:has(dialog[open],#begin:not([hidden]),#flight-hud[data-mode=ascent]:not([hidden])) #planet-scan { display:none }
+			#planet-scanner { background:linear-gradient(150deg,#0f2134,#060d1a 54%); color:#e5f2ff; font:14px/1.4 system-ui; width:min(535px,94vw); border:1px solid #85b3cb52; border-radius:20px; padding:0; margin:auto; overflow:hidden; color-scheme:dark }
+			#planet-scanner::backdrop { background:#01041096; backdrop-filter:blur(6px) }
+			#planet-scanner section { padding:16px 20px 12px; display:flex; flex-direction:column; max-height:90dvh; box-sizing:border-box }
+			#planet-scanner h2 { font:550 21px/1.25 system-ui; letter-spacing:-.5px; margin:0 }
+			#planet-scanner small { display:block; text-transform:none; letter-spacing:normal; color:#adc5de; font:12px/1.4 system-ui; margin-top:3px }
+			#planet-scanner .scan-bar { display:flex; align-items:center; gap:5px }
+			#planet-scanner .scan-bar > :first-child { margin-right:auto }
+			#scan-close { font-size:24px; padding:4px 12px }
+			#scan-next { background:#b8f5e8; color:#061827; font-weight:600 }
+			#scan-total { color:#b8f5e8; font:12px ui-monospace,monospace }
+			#planet-scanner :disabled { opacity:.4; cursor:default }
+			#planet-scanner .scan-fields { display:flex; margin-top:15px; gap:8px }
+			#planet-scanner :is(select,input[type=search]) { box-sizing:border-box; width:50%; min-width:0; background:#030b1777; border:1px solid #a7ceef50; text-align:left; border-radius:10px; padding:9px 10px; font:14px system-ui; color:inherit }
+			#planet-scanner .scan-checks { display:flex; align-items:center; gap:18px; font-size:13px; color:#d2e5f6 }
+			#planet-scanner label { display:flex; align-items:center; gap:6px; min-height:44px; cursor:pointer }
+			#planet-scanner input[type=checkbox] { margin:0; accent-color:#b8f5e8 }
+			#planet-scanner .scan-scroll { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; height:min(424px,51dvh); margin-bottom:12px; border-block:1px solid #a7ceef30 }
+			.scan-target { display:grid; width:100%; grid-template-columns:40px minmax(0,1fr) auto 18px; gap:10px; align-items:center; text-align:left; border-radius:8px; padding:12px 6px; border-bottom:1px solid #96bce414 }
+			.scan-target b { font-weight:550; font-size:14px; overflow-wrap:anywhere }
+			.scan-target span:nth-child(3) { text-align:right; font-variant-numeric:tabular-nums }
+			.scan-target span:last-child { color:#a3ece2; font-size:18px; text-align:center }
+			.scan-target i { background:radial-gradient(circle at 27% 27%,#ffffff6b,transparent 32%,#02081777 58%,#010511 83%),var(--tint); width:30px; height:30px; margin:auto; border-radius:50%; position:relative; box-shadow:0 0 10px color-mix(in srgb,var(--tint) 25%,transparent),inset 1px 1px #fff5 }
+			.scan-target.ringed i::after { content:""; position:absolute; inset:9px -7px; border:2px solid #d2c5adcc; border-top-color:transparent; border-radius:100%; transform:rotate(-24deg) }
+			#scan-more { width:100%; color:#a6eee5; margin-block:6px }
+			@media(max-width:900px),(max-height:650px) {
+				#planet-scan { padding:0; width:42px; justify-content:center }
+				#planet-scan span { display:none }
+			}
+			@media(max-width:720px) {
+				#planet-scan { top:96px; right:max(10px,env(safe-area-inset-right)); width:40px; height:40px }
+				#planet-scanner section { padding:12px }
+				#planet-scanner .scan-checks { gap:12px; font-size:12px }
+				.scan-target { gap:6px; grid-template-columns:32px minmax(0,1fr) auto 14px }
+				#planet-scanner .scan-bar button { padding-inline:10px }
+			}
+			@media(max-height:650px) {
+				#planet-scan { top:86px; height:36px; width:36px }
+				#planet-scanner section { padding-block:6px; max-height:94dvh }
+				#planet-scanner .scan-fields { margin-top:4px }
+				#planet-scanner .scan-scroll { margin-bottom:4px }
+			}
 		</style>
 	</head>
 	<body>
@@ -416,6 +462,7 @@
 			<div id="flight-status"></div><div id="flight-world"></div><div id="flight-radius"></div>
 			<div id="flight-map" hidden><span id="flight-bearing">↑</span> Outpost <span id="flight-distance"></span></div>
 			<select id="flight-route" aria-label="Warp to another planet"></select>
+			<button id="flight-chart" title="Navigation chart (N)" aria-keyshortcuts="N">Nav chart</button>
 			<button id="nozzles" aria-keyshortcuts="T" title="Cycle engines between automatic, down and aft (T)" hidden>Engines · Auto</button>
 			<div id="flight-lift"><button id="rise" aria-label="Climb">↑</button><button id="dive" aria-label="Descend">↓</button></div>
 			<div id="flight-deck">
@@ -444,6 +491,39 @@
 			</div>
 		</aside>
 
+		<button id="planet-scan" title="Planet scanner (P)" aria-label="Planet scanner" aria-keyshortcuts="P" aria-haspopup="dialog">
+			<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+				<circle cx="12" cy="12" r="9"/><path d="M17 12a5 5 0 1 1-5-5M12 12l6.4-6.4"/><circle cx="9" cy="15" r="1" fill="currentColor"/>
+			</svg>
+			<span>Scan planets</span>
+		</button>
+		<dialog id="planet-scanner" aria-labelledby="scan-title">
+			<section>
+				<div class="scan-bar">
+					<div><h2 id="scan-title">Planet scanner</h2><small id="scan-host"></small></div>
+					<button id="scan-close" aria-label="Close planet scanner">×</button>
+				</div>
+				<div class="scan-fields">
+					<select id="scan-type" aria-label="Planet type"></select>
+					<input id="scan-search" type="search" placeholder="Planet or star" aria-label="Planet or star" autocomplete="off">
+				</div>
+				<div class="scan-checks">
+					<label><input id="scan-local" type="checkbox">This system</label>
+					<label><input id="scan-rings" type="checkbox">Rings</label>
+					<label><input id="scan-moons" type="checkbox">Moons</label>
+				</div>
+				<div class="scan-scroll">
+					<div id="scan-results"></div>
+					<p id="scan-empty" hidden>No matches here. Try fewer filters or scan another group of stars.</p>
+					<button id="scan-more">Show more</button>
+				</div>
+				<div class="scan-bar">
+					<span id="scan-total" role="status"></span>
+					<button id="scan-clear">Reset</button>
+					<button id="scan-next">Scan next 256</button>
+				</div>
+			</section>
+		</dialog>
 		<button id="sound-toggle" type="button" aria-label="Enable sound" aria-keyshortcuts="M" aria-pressed="false" hidden>
 			<svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
 				<path d="M3 9h4l5-4v14l-5-4H3z"/>
@@ -685,6 +765,8 @@
 			import * as THREE from 'three/webgpu';
 			import { scaleSystem, positionAt, solarMoons, orbitalSpeedKmS, AU_KM } from 'three/addons/asteria/AsteriaOrbits.js';
 			import { createPhotometry } from 'three/addons/asteria/AsteriaPhotometry.js';
+			import { createHologram } from 'three/addons/asteria/AsteriaHologram.js';
+			import { createPlanetScanner } from 'three/addons/asteria/AsteriaScanner.js';
 			import { createOrbitMap } from 'three/addons/asteria/AsteriaOrbitMap.js';
 			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
@@ -3141,6 +3223,7 @@
 				for ( let index = 0; index < count * 3; ) {
 
 					let x, y, z, w, heat, light;
+					let strand, middle;
 					const kind = random();
 					if ( kind < 0.19 ) {
 
@@ -3156,6 +3239,8 @@
 
 						const e = sample( edges, edgeSum );
 						const u = random() < 0.15 ? Math.max( 0, Math.min( 1, e.knot + normal() * 0.08 ) ) : random();
+						strand = e;
+						middle = Math.abs( u - 0.5 );
 						x = e.a.x + e.dx * u;
 						y = e.a.y + e.dy * u;
 						z = e.a.z + e.dz * u;
@@ -3182,6 +3267,12 @@
 					z += normal() * w - homeZ;
 					const r2 = x * x + y * y + z * z;
 					if ( r2 > 1 || r2 < 0.0000041 ) continue;
+					if ( strand && index < ( count - 96 ) * 3 && middle < ( strand.middle ?? 1 ) ) {
+
+						strand.middle = middle;
+						strand.host = index / 3 + 1;
+
+					}
 
 					positions[ index ] = x;
 					positions[ index + 1 ] = y;
@@ -3193,7 +3284,21 @@
 
 				}
 
-				return { positions, colors, count };
+				const strands = [];
+				const home = new THREE.Vector3( homeX, homeY, homeZ );
+				for ( const [ key, edge ] of edges.entries() ) {
+
+					if ( ! edge.host ) continue;
+					const { x, y, z } = edge.a;
+					const a = new THREE.Vector3( ...warp( x, y, z ) ).sub( home );
+					const b = new THREE.Vector3( ...warp( x + edge.dx, y + edge.dy, z + edge.dz ) ).sub( home );
+					if ( a.lengthSq() > 1 || b.lengthSq() > 1 ) continue;
+					strands.push( { key, a, b, host: edge.host, weight: a.distanceTo( b ) * edge.strength } );
+
+				}
+
+				strands.sort( ( a, b ) => b.weight - a.weight );
+				return { positions, colors, count, strands: strands.slice( 0, 240 ) };
 
 			}
 
@@ -3721,7 +3826,7 @@
 					// Change only the point of interest. A subsequent orbit or wheel
 					// gesture keeps the user's offset from the moving star.
 					controls.target.copy( targetPoint() );
-					camera.lookAt( controls.target );
+					if ( ! expedition.cruising ) camera.lookAt( controls.target );
 
 				}
 
@@ -3842,12 +3947,20 @@
 				choose( 'auto' );
 				frozen = false;
 				journey = { outward, elapsed: 0, from, aim, offset, end, destination, expansion: expansion.value, duration: outward ? 14 : 9 };
+				if ( expedition.cruising && ! outward ) {
+
+					aimWarp( journey, from.clone().negate() );
+					aim.setScalar( 0 );
+
+				}
+
 				interfaceState();
 
 			}
 
 			function advanceJourney( dt ) {
 
+				if ( aligning( journey, dt ) ) return;
 				if ( ! frozen ) journey.elapsed += dt;
 				const { from, aim, offset, destination, duration } = journey;
 				const progress = Math.min( journey.elapsed / duration, 1 );
@@ -3869,6 +3982,13 @@
 					switchGalaxy( destination );
 					const ratio = scaleFactor.value / previousScale;
 					from.applyMatrix3( rotation ).multiplyScalar( ratio );
+					if ( journey.heading ) {
+
+						const q = new THREE.Quaternion().setFromRotationMatrix( new THREE.Matrix4().setFromMatrix3( rotation ) );
+						camera.quaternion.copy( journey.heading.goal.premultiply( q ) );
+
+					}
+
 					aim.applyMatrix3( rotation ).multiplyScalar( ratio );
 					offset.setScalar( 0 );
 					journey.end *= ratio;
@@ -3879,7 +3999,7 @@
 				const along = Math.pow( journey.end / distance, u );
 				camera.position.copy( from ).multiplyScalar( along ).add( offset );
 				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( progress, 0, 0.38 ) ) ).add( offset );
-				camera.lookAt( controls.target );
+				if ( ! journey.heading ) camera.lookAt( controls.target );
 				if ( progress === 1 ) {
 
 					journey = null;
@@ -5201,7 +5321,7 @@
 				} );
 				canvas.addEventListener( 'pointerup', async e => {
 
-					if ( expedition.active || ! down || e.pointerId !== down.pointerId || Math.hypot( down.clientX - e.clientX, down.clientY - e.clientY ) > 5 ) return;
+					if ( expedition.active || expedition.cruising || ! down || e.pointerId !== down.pointerId || Math.hypot( down.clientX - e.clientX, down.clientY - e.clientY ) > 5 ) return;
 					down = null;
 					await surveyAt( e.clientX, e.clientY, ++ surveyRequest );
 
@@ -5220,11 +5340,16 @@
 				}
 
 				if ( inAtlas ) return pickRegion( x, y );
-				if ( planetary && ! systemPanel.hidden ) return pickPlanet( x, y );
-				if ( planetary?.anchored ) rebaseSystem( false );
+				if ( planetary && ! systemPanel.hidden && ( pickPlanet( x, y ) || ! expedition.cruising ) ) return;
+				// Project background stars with the galactic eye, then restore the
+				// local frame before yielding for the GPU pick.
 				const instant = seconds;
-				const point = ! distant && mode === 'auto' ? await pickStar( x, y ) : null;
-				if ( stamp !== surveyRequest ) return;
+				worldView();
+				const request = ! distant && mode === 'auto' ? pickStar( x, y ) : null;
+				localView();
+				const point = await request;
+				if ( stamp !== surveyRequest || ( ! point && planetary && expedition.cruising ) ) return;
+				if ( planetary?.anchored ) rebaseSystem( false );
 				if ( ! point && surveyMesh.visible ) {
 
 					const index = pickGalaxy( camera, map.positions, webOrigin.value, webScale(), x, y, innerWidth, innerHeight );
@@ -6294,7 +6419,239 @@
 			el( 'pilot-planet' ).onclick = () => launchShip( false, true );
 			const systemPanel = el( 'system-panel' );
 			const orbitMap = createOrbitMap( el( 'orbit-map' ), moveToPlanet );
-			const systemDistance = () => ( planetary?.outerRadius || 30.08 ) * unitsPerAU() * 3.25 / Math.min( 1, camera.aspect );
+			const systemDistance = () => ( planetary?.outerRadius ?? intro?.outerRadius ?? 30.08 ) * unitsPerAU() * 3.25 / Math.min( 1, camera.aspect );
+
+			const chartButton = el( 'flight-chart' );
+			const hologram = createHologram( chartButton, plotCourse );
+			let routes, galaxyChart, filamentChart;
+			let pendingCourse = null;
+
+			function nearbyChart() {
+
+				const neighbours = [];
+				const point = new THREE.Vector3();
+				const at = webOrigin.value;
+				for ( let id = 0; id <= map.count; id ++ ) {
+
+					if ( id === currentGalaxy ) continue;
+					if ( id === 0 ) point.setScalar( 0 );
+					else point.fromArray( map.positions, ( id - 1 ) * 3 );
+					const d2 = point.distanceToSquared( at );
+					if ( neighbours.length >= 24 && neighbours[ 23 ].d2 <= d2 ) continue;
+					neighbours.push( { id, d2 } );
+					neighbours.sort( ( a, b ) => a.d2 - b.d2 );
+					if ( neighbours.length > 24 ) neighbours.pop();
+
+				}
+
+				const radius = Math.sqrt( neighbours[ 23 ].d2 );
+				const items = neighbours.map( ( { id, d2 } ) => {
+
+					const galaxy = galaxyProfile( id );
+					const distance = Math.sqrt( d2 );
+					const p = galaxyLocation( id ).sub( at ).divideScalar( Math.sqrt( distance * radius ) );
+					return { x: p.x, y: p.y, z: p.z, name: galaxy.name, id, color: galaxy.armsColor,
+						detail: galaxy.type + ' · ' + formatDistance( distance * webScale() * 1000 / scaleFactor.value ) };
+
+				} );
+				return { mode: 'galaxies', title: galaxyProfile( currentGalaxy ).name, items, lines: [] };
+
+			}
+
+			function webChart() {
+
+				const lines = [], items = [];
+				// The lines and destinations come from the same edges that placed
+				// the simulated galaxies. A course ends on a member of that strand.
+				for ( const { a, b, host, key } of map.strands ) {
+
+					lines.push( [ ...a, ...b ] );
+					if ( items.length >= 20 ) continue;
+					const h = localHash( key );
+					const name = surveyRoots[ h & 31 ] + surveyEndings[ ( h >>> 5 ) & 15 ] + ' Filament ' + surveyCode( key, 2 );
+					const point = galaxyLocation( host );
+					const span = a.distanceTo( b ) * surveyRadius * 1000 * expansion.value;
+					items.push( { id: host, name, x: point.x, y: point.y, z: point.z, color: '#99e6ff',
+						detail: formatDistance( span ) + ' · ' + galaxyProfile( host ).name } );
+
+				}
+
+				return { mode: 'web', title: 'Region ' + surveyCode( regionId, 5 ), items, lines };
+
+			}
+
+			function updateChart() {
+
+				if ( chartButton.getAttribute( 'aria-pressed' ) !== 'true' ) return;
+				if ( routes?.map !== map || routes?.galaxy !== currentGalaxy || routes?.epoch !== expansion.value ) {
+
+					routes = { map, galaxy: currentGalaxy, epoch: expansion.value };
+					galaxyChart = filamentChart = null;
+
+				}
+
+				const systemAvailable = !! planetary;
+				const scope = hologram.scope;
+				let data;
+				if ( scope === 'web' || scope !== 'galaxies' && scope !== 'system' && ( inAtlas || camera.position.length() > webScale() * 0.1 ) ) {
+
+					data = filamentChart ??= webChart();
+
+				} else if ( ! planetary || scope === 'galaxies' ) {
+
+					data = galaxyChart ??= nearbyChart();
+
+				} else {
+
+					const items = planetary.bodies.map( ( body, id ) => {
+
+						const { planet, mesh } = body;
+						const radius = 0.14 + 0.84 * ( id + 1 ) / planetary.bodies.length;
+						const { x, z } = mesh.position;
+						const scale = radius / Math.hypot( x, z );
+						return { id, name: planet.name, x: x * scale, y: 0, z: z * scale, color: planet.color,
+							detail: planet.kind + ' · ' + precision.format( planet.orbit ) + ' AU', selected: id === planetary.selected };
+
+					} );
+					data = { mode: 'system', title: planetary.star.name, items, lines: [] };
+
+				}
+
+				data.systemAvailable = systemAvailable;
+				hologram.update( data );
+
+			}
+
+			function plotCourse( scope, id ) {
+
+				if ( expedition.active ) {
+
+					scanTransfer = null;
+					transferPlanet = - 1;
+					pendingCourse = { scope, id };
+					expedition.orbit( true );
+					return;
+
+				}
+
+				if ( scope === 'system' ) {
+
+					if ( ! planetary?.bodies[ id ] ) return;
+					moveToPlanet( id );
+					systemFlight.orbit = true;
+					return;
+
+				}
+
+				if ( planetary?.anchored && camera.position.length() < 0.95 * systemDistance() ) {
+
+					moveToPlanet( - 1 );
+					systemFlight.course = { scope, id };
+					depart( galaxyLocation( id ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ) );
+					return;
+
+				}
+
+				const filament = scope === 'web' ? filamentChart?.items.find( item => item.id === id ) : null;
+				travel( false, id );
+				if ( filament ) {
+
+					journey.filament = filament.name;
+					journey.end = 0.08 * webScale();
+
+				}
+
+			}
+
+			// Search catalogue addresses without constructing meshes or planet textures.
+			function scanWorlds( offset, limit ) {
+
+				const worlds = [];
+				const origin = planetary?.anchored ? targetPoint() : controls.target;
+				const name = galaxyProfile( currentGalaxy ).name;
+				const active = pick?.id === undefined ? null : pick;
+				let systems = 0;
+
+				function add( id, child, leaf, local ) {
+
+					if ( ! local && id === active?.id && child === ( active.child || 0 ) && leaf === ( active.leaf || 0 ) ) return;
+					const host = starObject( currentGalaxy, id, child, leaf );
+					const planets = planetsFor( host );
+					orbitalFamily( host, planets );
+					const distance = local ? 0 : orbitPoint( id, seconds, child, leaf ).distanceTo( origin ) * 1000 / scaleFactor.value;
+					systems ++;
+					for ( const [ index, planet ] of planets.entries() ) {
+
+						const kind = planet.kind !== 'Rocky' ? planet.kind :
+							( { earth: 'Earth-like world', cloud: 'Cloud world', desert: 'Desert world' } )[ planet.surface ] || planet.kind;
+						const range = local ? precision.format( planet.orbit ) + ' AU' : formatDistance( distance );
+						worlds.push( { host, planet, kind, local, distance, range, id, child, leaf, index } );
+
+					}
+
+				}
+
+				if ( active ) add( active.id, active.child || 0, active.leaf || 0, true );
+				// Always include the home system inside the Milky Way. The stride
+				// visits distinct stellar anchors in an evenly dispersed order.
+				if ( ! currentGalaxy && ! regionId ) add( 0, 0, 0, false );
+				for ( let i = offset; i < Math.min( count, offset + limit ); i ++ ) {
+
+					const id = ( i * 618033 + 12347 ) % count;
+					if ( ! id && ! currentGalaxy && ! regionId ) continue;
+					add( id, 0, 0, false );
+
+				}
+
+				worlds.sort( ( a, b ) => a.distance - b.distance );
+				return { name, systems, worlds, last: offset + limit >= count };
+
+			}
+
+			let scanTransfer = null;
+			function visitWorld( result ) {
+
+				const { id, child, leaf, index } = result;
+				if ( expedition.active ) {
+
+					scanTransfer = result;
+					transferPlanet = - 1;
+					expedition.orbit( true );
+					return;
+
+				}
+
+				launchRequest = null;
+				surveyRequest ++;
+				orbitMap.close();
+				setCinema( false );
+				choose( 'auto' );
+				const same = pick?.id === id && ( pick.child || 0 ) === child && ( pick.leaf || 0 ) === leaf;
+				if ( ! same && planetary?.anchored && camera.position.distanceTo( planetary.center.value ) < 0.95 * systemDistance() ) {
+
+					// Leave the old planet before changing the local coordinate frame.
+					moveToPlanet( - 1 );
+					systemFlight.scan = result;
+					if ( expedition.cruising ) depart( orbitPoint( id, seconds, child, leaf ).sub( targetPoint() ) );
+					return;
+
+				}
+
+				if ( ! same ) {
+
+					clearTarget();
+					pick = { id, child, leaf, position: orbitPoint( id, seconds, child, leaf ), time: seconds };
+					trackTarget( { title: result.host.name, kind: 'Star', action: 'Fly closer' } );
+
+				}
+
+				enterSystem();
+				moveToPlanet( index );
+				if ( expedition.cruising ) systemFlight.orbit = true;
+
+			}
+
+			createPlanetScanner( el( 'planet-scan' ), scanWorlds, visitWorld );
 
 			const moonRoute = el( 'moon-route' );
 			moonRoute.onchange = () => {
@@ -6745,6 +7102,10 @@
 
 			}
 
+			// Keep the piloted destination when its meshes are unloaded en route
+			// to the web. Only the same picked star can resume this flight.
+			let flightTarget = null;
+
 			function disposeSystem() {
 
 				if ( ! planetary ) return;
@@ -7021,13 +7382,36 @@
 				}
 
 				const distance = camera.position.distanceTo( controls.target );
-				if ( planetary && ( planetary.source !== pick || distance > 2.4 && ! systemFlight ) ) disposeSystem();
+				if ( ! expedition.cruising || flightTarget?.source !== pick ) flightTarget = null;
+				if ( planetary && ( planetary.source !== pick || distance > 2.4 && ! systemFlight ) ) {
+
+					const { source, selected, moon } = planetary;
+					if ( expedition.cruising && source === pick && selected >= 0 ) {
+
+						flightTarget = { source, selected, moon, atSite: planetary.bodies[ selected ].atSite };
+
+					}
+
+					disposeSystem();
+
+				}
+
 				if ( ! planetary && ( distance < 2 || systemFlight ) ) {
 
 					planetary = createSystem( starObject( currentGalaxy, pick.id, pick.child || 0, pick.leaf || 0, pick.link ) );
 					planetary.source = pick;
 					planetary.days = orbitalDays;
 					planetary.center.value.copy( targetPoint() );
+					if ( flightTarget ) {
+
+						const { selected, moon, atSite } = flightTarget;
+						planetary.selected = selected;
+						planetary.moon = moon;
+						planetary.bodies[ selected ].atSite = atSite;
+						promotePlanet( planetary, selected );
+						flightTarget = null;
+
+					}
 
 				}
 
@@ -7052,7 +7436,8 @@
 				const body = selectedBody();
 				if ( ! body ) {
 
-					planetary.focus.multiplyScalar( Math.exp( - 12 * dt ) );
+					if ( cruise && planetary.component ) planetary.focus.copy( planetary.component.position ).multiplyScalar( planetary.au );
+					else planetary.focus.multiplyScalar( Math.exp( - 12 * dt ) );
 					return;
 
 				}
@@ -7133,18 +7518,67 @@
 
 			}
 
-			function moveToPlanet( index, moon = - 1 ) {
+			function moveToPlanet( index, moon = - 1, star = null ) {
 
 				launchRequest = null;
 				if ( ! planetary ) return;
 				orbitMap.close();
+				planetary.component = star;
 				planetary.selected = index;
 				planetary.moon = moon;
 				if ( index >= 0 ) promotePlanet( planetary, index );
 				describePlanet();
 				const body = selectedBody();
 				const end = body ? body.worldSize * ( body.planet?.rings ? 9.8 : 6.8 ) / Math.min( 1, camera.aspect ) : systemDistance();
-				beginDolly( end, false );
+				beginDolly( star ? 7 * star.scale.x * planetary.au : end, false );
+
+			}
+
+			// Keep the eye still while the ship takes the shortest turn onto its
+			// bearing. Preserve roll, including on headings close to the poles.
+			function aimWarp( flight, bearing ) {
+
+				const start = expedition.heading();
+				const view = camera.quaternion.clone();
+				const direction = new THREE.Vector3( 0, 0, - 1 ).applyQuaternion( start );
+				if ( bearing.lengthSq() === 0 ) bearing.copy( direction );
+				const goal = new THREE.Quaternion().setFromUnitVectors( direction, bearing.normalize() ).multiply( start );
+				const angle = Math.max( start.angleTo( goal ), view.angleTo( goal ) );
+				const duration = matchMedia( '(prefers-reduced-motion: reduce)' ).matches || angle < 0.003 ? 0 : 0.32 + angle * 0.42;
+				flight.heading = { start, view, goal, duration, elapsed: 0, turn: 0, angle };
+				expedition.resetView();
+
+			}
+
+			function aligning( flight, dt ) {
+
+				const heading = flight.heading;
+				if ( ! heading ) return false;
+				if ( heading.elapsed >= heading.duration ) {
+
+					camera.quaternion.copy( heading.goal );
+					heading.turn = 1;
+					return false;
+
+				}
+
+				heading.elapsed += dt;
+				heading.turn = THREE.MathUtils.smoothstep( heading.elapsed, 0, heading.duration );
+				expedition.turnTo( camera, heading );
+				return true;
+
+			}
+
+			// Keep the departure system visible until we have physically cleared
+			// its orbits. The next leg then starts on the same bearing.
+			function depart( bearing ) {
+
+				aimWarp( systemFlight, bearing );
+				systemFlight.end = systemDistance();
+				systemFlight.departure = camera.position.clone().sub( planetary.center.value );
+				systemFlight.direction.copy( bearing );
+				systemFlight.distance = Math.max( planetary.au * 0.00005, selectedBody()?.worldSize || 0 );
+				systemFlight.duration = systemFlight.duration ? 3.5 : 0;
 
 			}
 
@@ -7153,18 +7587,32 @@
 				const delta = camera.position.clone().sub( controls.target );
 				const distance = Math.max( delta.length(), 1e-22 );
 				const start = controls.target.clone().sub( planetary?.center.value || targetPoint() );
-				const goal = selectedBody()?.mesh.position;
+				const goal = planetary.component?.position || selectedBody()?.mesh.position;
 				const span = goal ? viewOffset.copy( goal ).multiplyScalar( planetary.au ).distanceTo( start ) : start.length();
 				const peak = Math.max( distance, end, span * 1.35 );
 				const duration = direct || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 0 :
 					THREE.MathUtils.clamp( Math.log( peak * peak / ( end * distance ) ) * 0.3, 1.25, 7 );
 				systemFlight = { direction: delta.normalize(), distance, end, peak, start, elapsed: 0, duration };
+				if ( expedition.cruising ) {
+
+					const vector = planetary.center.value.clone().sub( camera.position );
+					if ( goal ) vector.addScaledVector( goal, planetary.au );
+					const length = vector.length();
+					aimWarp( systemFlight, vector );
+					systemFlight.direction.copy( vector ).negate();
+					systemFlight.distance = Math.max( length, 1e-22 );
+					// A ship already near its destination never flies backwards to
+					// fit a distant explorer framing.
+					systemFlight.end = Math.min( systemFlight.distance, end );
+
+				}
 
 			}
 
 			function enterSystem( direct = false ) {
 
 				if ( pick?.id === undefined || document.querySelector( 'dialog[open]' ) ) return;
+				if ( planetary && planetary.source !== pick ) disposeSystem();
 				if ( planetary?.anchored ) rebaseSystem( false );
 				setScale( false );
 				setCinema( false );
@@ -7174,7 +7622,13 @@
 				const previous = controls.target.clone();
 				setLock( true );
 				controls.target.copy( previous );
-				if ( planetary ) planetary.selected = planetary.moon = - 1;
+				if ( planetary ) {
+
+					planetary.component = null;
+					planetary.selected = planetary.moon = - 1;
+
+				}
+
 				if ( ! planetary ) {
 
 					planetary = createSystem( starObject( currentGalaxy, pick.id, pick.child || 0, pick.leaf || 0, pick.link ) );
@@ -7192,12 +7646,37 @@
 			function approachSystem( dt = 0 ) {
 
 				const flight = systemFlight;
+				if ( aligning( flight, dt ) ) return;
 				flight.elapsed += dt;
 				const u = flight.duration ? THREE.MathUtils.smoothstep( flight.elapsed, 0, flight.duration ) : 1;
 				const { direction, distance, end, start, peak } = flight;
 				const body = selectedBody();
 				const offset = viewOffset.setScalar( 0 );
 				if ( body ) offset.copy( body.mesh.position ).multiplyScalar( planetary.au );
+				else if ( planetary.component ) offset.copy( planetary.component.position ).multiplyScalar( planetary.au );
+				if ( flight.heading ) {
+
+					if ( flight.departure ) {
+
+						const travel = distance * Math.expm1( u * Math.log1p( end / distance ) );
+						camera.position.copy( planetary.center.value ).add( flight.departure ).addScaledVector( direction, travel );
+						controls.target.copy( camera.position ).addScaledVector( direction, end );
+
+					} else {
+
+						const range = distance * Math.pow( end / distance, u );
+						if ( ! planetary.anchored && range < 0.02 ) rebaseSystem( true );
+						planetary.focus.copy( offset );
+						controls.target.copy( cameraTarget() );
+						camera.position.copy( controls.target ).addScaledVector( direction, range );
+
+					}
+
+					if ( u === 1 ) finishDolly( flight );
+					return;
+
+				}
+
 				// Open the view before crossing a large gap. Settle on the new
 				// centre while the target is still a point, then follow its orbit.
 				const rise = Math.log( peak / distance );
@@ -7229,14 +7708,19 @@
 
 				camera.position.copy( controls.target ).addScaledVector( view, range );
 				camera.lookAt( controls.target );
-				if ( u === 1 ) {
+				if ( u === 1 ) finishDolly( flight );
 
-					systemFlight = null;
-					if ( flight.atlas ) showUniverse();
-					else if ( flight.web ) travel( true );
-					else if ( flight.orbit ) planetary.startOrbit = true;
+			}
 
-				}
+			function finishDolly( flight ) {
+
+				systemFlight = null;
+				if ( flight.departure ) rebaseSystem( false );
+				if ( flight.course ) plotCourse( flight.course.scope, flight.course.id );
+				else if ( flight.scan ) visitWorld( flight.scan );
+				else if ( flight.atlas ) showUniverse();
+				else if ( flight.web ) travel( true );
+				else if ( flight.orbit ) planetary.startOrbit = true;
 
 			}
 
@@ -7244,14 +7728,24 @@
 
 				const ndc = new THREE.Vector2( 2 * x / innerWidth - 1, 1 - 2 * y / innerHeight );
 				const hit = planetary.photometry.pick( ndc, matchMedia( '(pointer: coarse)' ).matches ? 14 : 7 );
-				if ( hit === planetary.star || hit && hit === planetary.binary ) return moveToPlanet( - 1 );
+				if ( hit === planetary.star || hit && hit === planetary.binary ) {
+
+					moveToPlanet( - 1, - 1, expedition.cruising ? ( hit === planetary.star ? planetary.sunMesh : hit.mesh ) : null );
+					return true;
+
+				}
+
 				const bodies = planetary.bodies;
 				for ( let i = 0; i < bodies.length; i ++ ) {
 
 					const body = bodies[ i ];
-					if ( hit === body ) return moveToPlanet( i );
 					const moon = body.moons.indexOf( hit );
-					if ( moon >= 0 ) return moveToPlanet( i, moon );
+					if ( hit === body || moon >= 0 ) {
+
+						moveToPlanet( i, moon );
+						return true;
+
+					}
 
 				}
 
@@ -7260,6 +7754,7 @@
 				const rings = bodies.filter( b => b.mesh.visible && b.planet.rings ).map( b => b.mesh );
 				const ring = ray.intersectObjects( rings )[ 0 ];
 				if ( ring ) moveToPlanet( bodies.findIndex( b => b.mesh === ring.object || b.mesh === ring.object.parent ) );
+				return !! ring;
 
 			}
 
@@ -7485,7 +7980,7 @@
 
 				document.addEventListener( 'pointerdown', event => {
 
-					if ( ! event.target.closest?.( '#hud-toggle, #sound-toggle' ) ) nucleusFlight = null;
+					if ( ! event.target.closest?.( '#hud-toggle, #sound-toggle, #planet-scan, #planet-scanner' ) ) nucleusFlight = null;
 
 				}, true );
 
@@ -7717,6 +8212,22 @@
 				window.addEventListener( 'keydown', e => {
 
 					if ( document.querySelector( 'dialog[open]' ) ) return;
+					if ( e.code === 'KeyN' && ! e.ctrlKey && ! e.metaKey && ! e.altKey && ! e.repeat &&
+						! e.target.closest?.( 'input,textarea,select' ) && chartButton.getClientRects().length ) {
+
+						chartButton.click();
+						return;
+
+					}
+
+					if ( e.code === 'KeyP' && ! e.ctrlKey && ! e.metaKey && ! e.altKey && ! e.repeat &&
+						! e.target.closest?.( 'input,textarea,select' ) && el( 'planet-scan' ).getClientRects().length ) {
+
+						el( 'planet-scan' ).click();
+						return;
+
+					}
+
 					if ( nucleusFlight ) {
 
 						if ( e.key === 'Escape' ) nucleusFlight = null;
@@ -7814,11 +8325,29 @@
 				const route = journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
 				const travelProgress = route?.duration ? route.elapsed / route.duration : zooming ? zoomTime / flightDuration : 0;
 				const warp = ! frozen && ! intro && travelProgress < 1 ? Math.sin( Math.PI * travelProgress ) ** 2 : 0;
-				if ( expedition.update( dt, warp, camera ) ) return;
+				if ( expedition.update( dt, warp, camera ) ) {
+
+					updateChart();
+					return;
+
+				}
+
 				if ( piloting ) {
 
 					controls.enabled = ! expedition.cruising;
-					if ( transferPlanet >= 0 ) {
+					if ( pendingCourse ) {
+
+						const { scope, id } = pendingCourse;
+						pendingCourse = null;
+						plotCourse( scope, id );
+
+					} else if ( scanTransfer ) {
+
+						const result = scanTransfer;
+						scanTransfer = null;
+						visitWorld( result );
+
+					} else if ( transferPlanet >= 0 ) {
 
 						const index = transferPlanet;
 						transferPlanet = - 1;
@@ -7834,7 +8363,7 @@
 				if ( ! journey && ! touching && ! flying && ! zooming && pick?.galaxy !== undefined ) enterSelection();
 				if ( ! frozen && ! comparing ) {
 
-					seconds += dt * design.speed;
+					if ( ! systemFlight?.heading ) seconds += dt * design.speed;
 					flightTime += dt;
 					skyTime.value += dt;
 					orbitalDays += dt / ( expedition.cruising ? 86400 : 60 );
@@ -8085,16 +8614,18 @@
 
 					flightSky.render( renderer );
 					localView();
+					updateChart();
 					refreshRoutes();
 					const body = planetary?.bodies[ planetary.selected ];
-					const name = ! systemPanel.hidden ? body?.planet.name || el( 'system-name' ).textContent :
-						inAtlas ? 'Observable universe' : distant ? 'Cosmic web' : galaxyProfile( currentGalaxy ).name;
+					const name = journey?.filament || ( ! systemPanel.hidden ? body?.planet.name || el( 'system-name' ).textContent :
+						inAtlas ? 'Observable universe' : distant ? 'Cosmic web' : galaxyProfile( currentGalaxy ).name );
 					const label = ! systemPanel.hidden ? 'Planetary system · Physical scale' : inAtlas ? '93 billion light-years across' :
 						distant ? 'Select a galaxy' : 'Select a star';
 					const trip = systemFlight || journey || nucleusFlight;
-					const eta = trip ? trip.duration - trip.elapsed : approach ? flightDuration - zoomTime : null;
+					const eta = trip ? Math.max( 0, trip.duration - trip.elapsed ) +
+						( trip.heading ? Math.max( 0, trip.heading.duration - trip.heading.elapsed ) : 0 ) : approach ? flightDuration - zoomTime : null;
 					expedition.renderSpace( dt, camera, controls.target, scaleFactor.value, body, name, label, warp, inTransit,
-						kmPerLightYear * 1e6 / scaleFactor.value, eta, planetary );
+						kmPerLightYear * 1e6 / scaleFactor.value, eta, planetary, trip?.heading );
 
 				} else {
 
@@ -8671,7 +9202,10 @@
 			// frame where the star becomes a resolved planetary system.
 			async function prepareArrival( flight ) {
 
-				const planets = planetsFor( starObject( 0, 0, 0, 0 ) );
+				// Use Sol's final framing before any of its meshes have loaded.
+				const sol = starObject( 0, 0, 0, 0 );
+				const planets = planetsFor( sol );
+				flight.outerRadius = scaleSystem( sol, planets, orbitalFamily( sol, planets ) ).outerRadius;
 				await prepareEarth();
 				for ( const [ i, planet ] of planets.entries() ) {
 

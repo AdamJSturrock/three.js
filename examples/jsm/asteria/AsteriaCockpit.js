@@ -28,248 +28,8 @@ export function createCockpit( camera ) {
 	display.name = 'Flight instruments';
 	cabin.add( frame, display );
 
-	const black = 0x070b11, graphite = 0x1e2936, steel = 0x445568, satin = 0x8294a2;
-	const teal = 0x215066, cyan = 0x83fff3, amber = 0xffaa53;
+	const build = instrumentDeck( frame, display );
 	let aspect = 0, refresh = 0;
-
-	function build( width ) {
-
-		const xyz = [], colors = [], indices = [];
-		const col = new THREE.Color(), p = new THREE.Vector3();
-		const origin = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), front = new THREE.Vector3();
-
-		// Local mounting plane of each bank. Positive depth is towards the pilot.
-		function mount( x, y, z, yaw, pitch, roll = 0 ) {
-
-			origin.set( x, y, z );
-			const rotation = new THREE.Euler( pitch, yaw, roll, 'YXZ' );
-			right.set( 1, 0, 0 ).applyEuler( rotation );
-			up.set( 0, 1, 0 ).applyEuler( rotation );
-			front.set( 0, 0, 1 ).applyEuler( rotation );
-
-		}
-
-		function vertex( x, y, z, color, light = 1 ) {
-
-			p.copy( origin ).addScaledVector( right, x ).addScaledVector( up, y ).addScaledVector( front, z );
-			xyz.push( p.x, p.y, p.z );
-			col.set( color ).multiplyScalar( light );
-			colors.push( col.r, col.g, col.b );
-
-		}
-
-		function quad( a, b, c, d ) {
-
-			indices.push( a, b, c, a, c, d );
-
-		}
-
-		// Machined plate with an extruded edge, chamfer and a recessed seam.
-		function plate( x, y, z, w, h, depth, color, radius = 0.006, luminous = false ) {
-
-			const r = Math.min( radius, w / 2, h / 2 );
-			const bevel = Math.min( r * 0.6, depth * 0.44 );
-			const segments = r > 0.009 ? 5 : 2;
-			const n = segments * 4;
-			const start = xyz.length / 3;
-			for ( let layer = 0; layer < 3; layer ++ ) {
-
-				for ( let i = 0; i < n; i ++ ) {
-
-					const corner = Math.floor( i / segments );
-					const a = ( corner + i % segments / ( segments - 1 ) ) * Math.PI / 2;
-					const u = Math.cos( a ), v = Math.sin( a );
-					const size = layer === 2 ? r - bevel : r;
-					const dx = ( corner === 0 || corner === 3 ? 1 : - 1 ) * ( w / 2 - r ) + u * size;
-					const dy = ( corner < 2 ? 1 : - 1 ) * ( h / 2 - r ) + v * size;
-					const lit = Math.max( 0, 0.85 * v - 0.45 * u );
-					const light = layer === 0 ? 0.19 : layer === 1 ? 0.27 + lit * 2.4 : 0.82 + dy / h * 0.5;
-					vertex( x + dx, y + dy, z - ( layer === 0 ? depth : layer === 1 ? bevel : 0 ), color, luminous ? 1 : light );
-					const at = start + n * layer;
-					const j = ( i + 1 ) % n;
-					if ( layer ) quad( at + i - n, at + j - n, at + j, at + i );
-					if ( layer === 2 && i > 1 ) indices.push( at, at + i - 1, at + i );
-
-				}
-
-			}
-
-		}
-
-		function strip( x, y, z, w, h, color ) {
-
-			plate( x, y, z, w, h, 0.002, color, 0.001, true );
-
-		}
-
-		function dial( x, y, radius, color ) {
-
-			const r = radius;
-			plate( x, y, 0.009, 2.45 * r, 2.45 * r, 0.012, black, r * 1.3 );
-			plate( x, y, 0.024, 2 * r, 2 * r, 0.017, satin, r );
-			plate( x, y, 0.028, 1.66 * r, 1.66 * r, 0.009, graphite, r );
-			for ( let i = - 8; i <= 8; i ++ ) {
-
-				const a = i * 0.32;
-				strip( x + 1.11 * r * Math.sin( a ), y + 1.11 * r * Math.cos( a ), 0.01, 0.002, 0.003, i < 3 ? color : steel );
-
-			}
-
-			strip( x, y + r * 0.47, 0.029, 0.003, r * 0.55, color );
-
-		}
-
-		// Tubular canopy members follow a full 3D path past both shoulders.
-		function rail( path, r, color, luminous = false ) {
-
-			const tangent = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
-			const start = xyz.length / 3;
-			for ( let i = 0; i < path.length; i ++ ) {
-
-				const centre = path[ i ];
-				tangent.subVectors( path[ Math.min( i + 1, path.length - 1 ) ], path[ Math.max( 0, i - 1 ) ] ).normalize();
-				if ( i === 0 ) {
-
-					a.set( 0, 1, 0 );
-					if ( Math.abs( tangent.y ) > 0.95 ) a.set( 1, 0, 0 );
-
-				}
-
-				b.crossVectors( tangent, a ).normalize();
-				a.crossVectors( b, tangent );
-				for ( let k = 0; k < 12; k ++ ) {
-
-					const u = Math.cos( k * Math.PI / 6 ), v = Math.sin( k * Math.PI / 6 );
-					p.copy( centre ).addScaledVector( a, r * u ).addScaledVector( b, r * v );
-					xyz.push( p.x, p.y, p.z );
-					const key = Math.max( 0, u * a.y + v * b.y + 0.24 * ( u * a.z + v * b.z ) );
-					col.set( color ).multiplyScalar( luminous ? 1 : 0.26 + key + 1.5 * key ** 8 );
-					colors.push( col.r, col.g, col.b );
-					const j = start + 12 * i;
-					const next = ( k + 1 ) % 12;
-					if ( i ) quad( j + k - 12, j + next - 12, j + next, j + k );
-
-				}
-
-			}
-
-		}
-
-		const w = Math.min( 0.43, width * 0.56 );
-		const h = w / 4;
-		const y = - 0.682 + h * 1.16;
-		const pitch = - 0.28;
-		const rim = w + 0.061;
-		mount( 0, y, - 0.72, 0, pitch );
-		display.position.copy( origin ).addScaledVector( front, 0.002 );
-		display.rotation.x = pitch;
-		display.scale.set( 2 * w, 2 * h, 1 );
-		plate( 0, - 0.26, - 0.19, 2.34, 0.71, 0.28, graphite, 0.085 );
-		plate( 0, - 0.11, - 0.035, rim * 2 + 0.052, 2 * h + 0.31, 0.27, steel, 0.055 );
-		plate( 0, - 0.08, - 0.01, rim * 2 + 0.026, 2 * h + 0.222, 0.05, graphite, 0.028 );
-		plate( 0, 0, 0.001, w * 2 + 0.017, 2 * h + 0.02, 0.024, black, 0.009 );
-		plate( 0, h + 0.029, 0.024, 2 * rim + 0.018, 0.032, 0.128, black, 0.012 );
-		strip( 0, h + 0.022, 0.025, w * 1.87, 0.002, teal );
-		plate( 0, - h - 0.051, 0.01, 2 * w, 0.058, 0.03, black );
-		for ( let i = - 4; i <= 4; i ++ ) {
-
-			plate( i * w / 5, - h - 0.05, 0.021, w / 6, 0.036, 0.013, steel );
-			strip( i * w / 5, - h - 0.043, 0.022, w / 14, 0.003, i === 1 ? amber : cyan );
-
-		}
-
-		for ( const s of [ - 1, 1 ] ) {
-
-			mount( 0, y, - 0.72, 0, pitch );
-			dial( s * ( w + 0.032 ), 0, 0.019, cyan );
-			for ( let i = 0; i < 3; i ++ ) strip( s * ( w + 0.031 ), 0.033 + i * 0.006, - 0.007, 0.019, 0.003, i ? teal : amber );
-
-			const v = ( x, y, z ) => new THREE.Vector3( x * s, y, z );
-			const post = THREE.MathUtils.clamp( 0.88 * width, 0.48, 1.51 );
-			const arch = [
-				v( post * 0.83, - 0.68, - 0.85 ), v( post, - 0.35, - 1.01 ), v( post * 1.11, 0.32, - 1.1 ),
-				v( post * 0.95, 0.78, - 1.17 ), v( post * 0.64, 1.12, - 1.22 ), v( 0, 1.32, - 1.25 )
-			];
-			const offset = ( dx, dy, dz ) => arch.map( pt => pt.clone().add( v( dx, dy, dz ) ) );
-			rail( arch, 0.065, graphite );
-			rail( offset( - 0.045, - 0.038, - 0.021 ), 0.022, satin );
-			rail( offset( 0, 0, 0.049 ), 0.034, steel );
-			rail( offset( - 0.024, - 0.011, 0.071 ), 0.006, teal );
-			rail( offset( - 0.024, - 0.011, 0.076 ), 0.002, cyan, true );
-			const lintel = [ arch[ 3 ], v( 1.55, 0.93, - 0.67 ), v( 1.57, 1.02, 0.1 ), v( 1.36, 0.95, 0.82 ) ];
-			rail( lintel, 0.066, steel );
-			rail( lintel.map( pt => pt.clone().add( v( - 0.05, - 0.05, 0 ) ) ), 0.021, graphite );
-			rail( [ v( 1.22, - 0.56, 0.42 ), v( 1.56, 0.1, 0.32 ), lintel[ 2 ] ], 0.085, graphite );
-			rail( [ arch[ 1 ], v( 1.36, - 0.38, - 0.52 ), v( 1.38, - 0.36, 0.71 ) ], 0.081, graphite );
-			rail( [ arch[ 1 ], v( 1.35, - 0.294, - 0.52 ), v( 1.37, - 0.27, 0.71 ) ], 0.018, satin );
-
-			// Inboard angled switch panel, then the horizontal side console.
-			mount( s * ( rim + 0.275 ), - 0.52, - 0.707, - s * 0.39, - 0.51, s * 0.19 );
-			plate( 0, - 0.17, - 0.024, 0.628, 0.681, 0.26, graphite, 0.061 );
-			plate( 0, 0, - 0.004, 0.6, 0.285, 0.072, steel, 0.024 );
-			plate( 0, 0, 0, 0.583, 0.265, 0.021, graphite, 0.019 );
-			plate( 0, 0.096, 0.013, 0.602, 0.055, 0.07, black, 0.017 );
-			for ( let i = - 4; i <= 4; i ++ ) {
-
-				const x = i * 0.057;
-				const color = i === s * 3 ? amber : cyan;
-				strip( x, 0.098, 0.014, 0.042, 0.006, i % 3 ? teal : color );
-				plate( x, 0.016, 0.006, 0.049, 0.087, 0.01, black );
-				plate( x, 0.016, 0.023, 0.038, 0.068, 0.02, steel, 0.007 );
-				plate( x, 0.013, 0.025, 0.031, 0.043, 0.006, graphite );
-				strip( x, 0.008, 0.026, 0.019, 0.005, i % 3 ? color : teal );
-				if ( i % 3 === 0 ) dial( x, - 0.078, 0.029, color );
-				else for ( let j = 0; j < 5; j ++ ) strip( x, - 0.097 + j * 0.011, 0.003, 0.035, 0.006, j < 2 ? teal : black );
-
-			}
-
-			mount( 1.195 * s, - 0.876, 0, - s * Math.PI / 2, 0 );
-			plate( 0, 0, 0, 1.91, 1.08, 0.27, graphite, 0.08 );
-			mount( s * 1.016, - 0.59, - 0.025, - s * Math.PI / 2, - 1.08 );
-			plate( 0, - 0.1, - 0.037, 1.46, 0.66, 0.24, black, 0.05 );
-			for ( let bank = - 1; bank <= 1; bank ++ ) {
-
-				const x = bank * 0.44;
-				plate( x, 0, - 0.015, 0.42, 0.377, 0.08, steel, 0.027 );
-				plate( x, 0, 0, 0.402, 0.35, 0.018, graphite, 0.017 );
-				dial( x - 0.098, 0.02, 0.061, bank ? amber : cyan );
-				for ( let i = 0; i < 4; i ++ ) {
-
-					const dx = x + 0.025 + i * 0.043;
-					plate( dx, 0.025, 0.005, 0.03, 0.23, 0.01, black );
-					plate( dx, 0.055 * Math.cos( bank + i ), 0.029, 0.035, 0.053, 0.027, satin );
-					strip( dx, - 0.13, 0.004, 0.024, 0.011, i === 2 ? amber : cyan );
-
-				}
-
-			}
-
-			rail( [ v( 0.72, - 0.88, - 0.48 ), v( 0.72, - 0.67, - 0.38 ), v( 0.72, - 0.67, 0.15 ), v( 0.72, - 0.87, 0.24 ) ], 0.027, satin );
-
-		}
-
-		mount( 0, - 1.18, 0, 0, - Math.PI / 2 );
-		plate( 0, 0, 0, 2.6, 2.25, 0.13, black, 0.045 );
-		mount( 0, - 1.015, - 0.87, 0, 0 );
-		plate( 0, 0, 0, 2.27, 0.55, 0.15, black, 0.025 );
-		for ( const s of [ - 1, 1 ] ) {
-
-			mount( s * 0.21, - 1.077, - 0.644, 0, - 0.72 );
-			plate( 0, 0, 0, 0.287, 0.233, 0.084, steel, 0.031 );
-			for ( let i = - 3; i <= 3; i ++ ) plate( 0, i * 0.029, 0.009, 0.241, 0.019, 0.012, graphite );
-			mount( s * 0.807, - 0.981, 0, - s * Math.PI / 2, 0 );
-			plate( 0, 0, 0, 1.79, 0.51, 0.23, graphite, 0.035 );
-			strip( 0, 0.077, 0.002, 1.45, 0.006, teal );
-
-		}
-
-		frame.geometry.dispose();
-		frame.geometry = new THREE.BufferGeometry();
-		frame.geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( xyz, 3 ) );
-		frame.geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( colors, 3 ) );
-		frame.geometry.setIndex( indices );
-
-	}
 
 	const attitude = new THREE.Quaternion(), delta = new THREE.Quaternion();
 	const previous = new THREE.Quaternion(), look = new THREE.Euler( 0, 0, 0, 'YXZ' );
@@ -452,5 +212,343 @@ export function createCockpit( camera ) {
 	}
 
 	return { update, dispose };
+
+}
+
+// The in-cabin camera and external bridge share instrument panels, switchgear,
+// seat and controls. Outside, the ship supplies the arches and transparent roof.
+function instrumentDeck( frame, display ) {
+
+	const black = 0x070b11, graphite = 0x1e2936, steel = 0x445568, satin = 0x8294a2;
+	const teal = 0x215066, cyan = 0x83fff3, amber = 0xffaa53;
+
+	return function build( width ) {
+
+		const xyz = [], colors = [], indices = [];
+		const col = new THREE.Color(), p = new THREE.Vector3();
+		const origin = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), front = new THREE.Vector3();
+
+		// Local mounting plane of each bank. Positive depth is towards the pilot.
+		function mount( x, y, z, yaw, pitch, roll = 0 ) {
+
+			origin.set( x, y, z );
+			const rotation = new THREE.Euler( pitch, yaw, roll, 'YXZ' );
+			right.set( 1, 0, 0 ).applyEuler( rotation );
+			up.set( 0, 1, 0 ).applyEuler( rotation );
+			front.set( 0, 0, 1 ).applyEuler( rotation );
+
+		}
+
+		function vertex( x, y, z, color, light = 1 ) {
+
+			p.copy( origin ).addScaledVector( right, x ).addScaledVector( up, y ).addScaledVector( front, z );
+			xyz.push( p.x, p.y, p.z );
+			col.set( color ).multiplyScalar( light );
+			colors.push( col.r, col.g, col.b );
+
+		}
+
+		function quad( a, b, c, d ) {
+
+			indices.push( a, b, c, a, c, d );
+
+		}
+
+		// Machined plate with an extruded edge, chamfer and a recessed seam.
+		function plate( x, y, z, w, h, depth, color, radius = 0.006, luminous = false ) {
+
+			// At hull viewing distances individual switches and tick marks
+			// occupy a fraction of a pixel. Keep their illuminated faces.
+			if ( ! display && ( luminous || Math.min( w, h ) < 0.058 ) ) {
+
+				const at = xyz.length / 3;
+				vertex( x - w / 2, y - h / 2, z, color );
+				vertex( x + w / 2, y - h / 2, z, color );
+				vertex( x + w / 2, y + h / 2, z, color );
+				vertex( x - w / 2, y + h / 2, z, color );
+				quad( at, at + 1, at + 2, at + 3 );
+				return;
+
+			}
+
+			const r = Math.min( radius, w / 2, h / 2 );
+			const bevel = Math.min( r * 0.6, depth * 0.44 );
+			const segments = r > 0.009 ? 5 : 2;
+			const n = segments * 4;
+			const start = xyz.length / 3;
+			for ( let layer = 0; layer < 3; layer ++ ) {
+
+				for ( let i = 0; i < n; i ++ ) {
+
+					const corner = Math.floor( i / segments );
+					const a = ( corner + i % segments / ( segments - 1 ) ) * Math.PI / 2;
+					const u = Math.cos( a ), v = Math.sin( a );
+					const size = layer === 2 ? r - bevel : r;
+					const dx = ( corner === 0 || corner === 3 ? 1 : - 1 ) * ( w / 2 - r ) + u * size;
+					const dy = ( corner < 2 ? 1 : - 1 ) * ( h / 2 - r ) + v * size;
+					const lit = Math.max( 0, 0.85 * v - 0.45 * u );
+					const light = layer === 0 ? 0.19 : layer === 1 ? 0.27 + lit * 2.4 : 0.82 + dy / h * 0.5;
+					vertex( x + dx, y + dy, z - ( layer === 0 ? depth : layer === 1 ? bevel : 0 ), color, luminous ? 1 : light );
+					const at = start + n * layer;
+					const j = ( i + 1 ) % n;
+					if ( layer ) quad( at + i - n, at + j - n, at + j, at + i );
+					if ( layer === 2 && i > 1 ) indices.push( at, at + i - 1, at + i );
+
+				}
+
+			}
+
+		}
+
+		function strip( x, y, z, w, h, color ) {
+
+			plate( x, y, z, w, h, 0.002, color, 0.001, true );
+
+		}
+
+		function dial( x, y, radius, color ) {
+
+			const r = radius;
+			plate( x, y, 0.009, 2.45 * r, 2.45 * r, 0.012, black, r * 1.3 );
+			plate( x, y, 0.024, 2 * r, 2 * r, 0.017, satin, r );
+			plate( x, y, 0.028, 1.66 * r, 1.66 * r, 0.009, graphite, r );
+			for ( let i = - 8; i <= 8; i ++ ) {
+
+				const a = i * 0.32;
+				strip( x + 1.11 * r * Math.sin( a ), y + 1.11 * r * Math.cos( a ), 0.01, 0.002, 0.003, i < 3 ? color : steel );
+
+			}
+
+			strip( x, y + r * 0.47, 0.029, 0.003, r * 0.55, color );
+
+		}
+
+		// Tubular canopy members follow a full 3D path past both shoulders.
+		function rail( path, r, color, luminous = false ) {
+
+			const tangent = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
+			const start = xyz.length / 3;
+			for ( let i = 0; i < path.length; i ++ ) {
+
+				const centre = path[ i ];
+				tangent.subVectors( path[ Math.min( i + 1, path.length - 1 ) ], path[ Math.max( 0, i - 1 ) ] ).normalize();
+				if ( i === 0 ) {
+
+					a.set( 0, 1, 0 );
+					if ( Math.abs( tangent.y ) > 0.95 ) a.set( 1, 0, 0 );
+
+				}
+
+				b.crossVectors( tangent, a ).normalize();
+				a.crossVectors( b, tangent );
+				for ( let k = 0; k < 12; k ++ ) {
+
+					const u = Math.cos( k * Math.PI / 6 ), v = Math.sin( k * Math.PI / 6 );
+					p.copy( centre ).addScaledVector( a, r * u ).addScaledVector( b, r * v );
+					xyz.push( p.x, p.y, p.z );
+					const key = Math.max( 0, u * a.y + v * b.y + 0.24 * ( u * a.z + v * b.z ) );
+					col.set( color ).multiplyScalar( luminous ? 1 : 0.26 + key + 1.5 * key ** 8 );
+					colors.push( col.r, col.g, col.b );
+					const j = start + 12 * i;
+					const next = ( k + 1 ) % 12;
+					if ( i ) quad( j + k - 12, j + next - 12, j + next, j + k );
+
+				}
+
+			}
+
+		}
+
+		const w = Math.min( 0.43, width * 0.56 );
+		const h = w / 4;
+		const y = - 0.682 + h * 1.16;
+		const pitch = - 0.28;
+		const rim = w + 0.061;
+		mount( 0, y, - 0.72, 0, pitch );
+		if ( display ) {
+
+			display.position.copy( origin ).addScaledVector( front, 0.002 );
+			display.rotation.x = pitch;
+			display.scale.set( 2 * w, 2 * h, 1 );
+
+		} else {
+
+			// A low-detail backlit repeater at exterior viewing distances.
+			strip( 0, 0, 0.003, w * 2, h * 2, teal );
+			for ( const s of [ - 1, 1 ] ) {
+
+				for ( let i = 0; i < 3; i ++ ) strip( s * 0.263, i * 0.061 - 0.061, 0.005, 0.185 - 0.025 * i, 0.017, s < 0 ? cyan : amber );
+
+			}
+
+			dial( 0, 0, 0.082, cyan );
+
+		}
+
+		plate( 0, - 0.26, - 0.19, 2.34, 0.71, 0.28, graphite, 0.085 );
+		plate( 0, - 0.11, - 0.035, rim * 2 + 0.052, 2 * h + 0.31, 0.27, steel, 0.055 );
+		plate( 0, - 0.08, - 0.01, rim * 2 + 0.026, 2 * h + 0.222, 0.05, graphite, 0.028 );
+		plate( 0, 0, 0.001, w * 2 + 0.017, 2 * h + 0.02, 0.024, black, 0.009 );
+		plate( 0, h + 0.029, 0.024, 2 * rim + 0.018, 0.032, 0.128, black, 0.012 );
+		strip( 0, h + 0.022, 0.025, w * 1.87, 0.002, teal );
+		plate( 0, - h - 0.051, 0.01, 2 * w, 0.058, 0.03, black );
+		for ( let i = - 4; i <= 4; i ++ ) {
+
+			plate( i * w / 5, - h - 0.05, 0.021, w / 6, 0.036, 0.013, steel );
+			strip( i * w / 5, - h - 0.043, 0.022, w / 14, 0.003, i === 1 ? amber : cyan );
+
+		}
+
+		for ( const s of [ - 1, 1 ] ) {
+
+			mount( 0, y, - 0.72, 0, pitch );
+			dial( s * ( w + 0.032 ), 0, 0.019, cyan );
+			for ( let i = 0; i < 3; i ++ ) strip( s * ( w + 0.031 ), 0.033 + i * 0.006, - 0.007, 0.019, 0.003, i ? teal : amber );
+
+			const v = ( x, y, z ) => new THREE.Vector3( x * s, y, z );
+			if ( display ) {
+
+				const post = THREE.MathUtils.clamp( 0.88 * width, 0.48, 1.51 );
+				const arch = [
+					v( post * 0.83, - 0.68, - 0.85 ), v( post, - 0.35, - 1.01 ), v( post * 1.11, 0.32, - 1.1 ),
+					v( post * 0.95, 0.78, - 1.17 ), v( post * 0.64, 1.12, - 1.22 ), v( 0, 1.32, - 1.25 )
+				];
+				const offset = ( dx, dy, dz ) => arch.map( pt => pt.clone().add( v( dx, dy, dz ) ) );
+				rail( arch, 0.065, graphite );
+				rail( offset( - 0.045, - 0.038, - 0.021 ), 0.022, satin );
+				rail( offset( 0, 0, 0.049 ), 0.034, steel );
+				rail( offset( - 0.024, - 0.011, 0.071 ), 0.006, teal );
+				rail( offset( - 0.024, - 0.011, 0.076 ), 0.002, cyan, true );
+				const lintel = [ arch[ 3 ], v( 1.55, 0.93, - 0.67 ), v( 1.57, 1.02, 0.1 ), v( 1.36, 0.95, 0.82 ) ];
+				rail( lintel, 0.066, steel );
+				rail( lintel.map( pt => pt.clone().add( v( - 0.05, - 0.05, 0 ) ) ), 0.021, graphite );
+				rail( [ v( 1.22, - 0.56, 0.42 ), v( 1.56, 0.1, 0.32 ), lintel[ 2 ] ], 0.085, graphite );
+				rail( [ arch[ 1 ], v( 1.36, - 0.38, - 0.52 ), v( 1.38, - 0.36, 0.71 ) ], 0.081, graphite );
+				rail( [ arch[ 1 ], v( 1.35, - 0.294, - 0.52 ), v( 1.37, - 0.27, 0.71 ) ], 0.018, satin );
+
+			}
+
+			// Inboard angled switch panel, then the horizontal side console.
+			mount( s * ( rim + 0.275 ), - 0.52, - 0.707, - s * 0.39, - 0.51, s * 0.19 );
+			plate( 0, - 0.17, - 0.024, 0.628, 0.681, 0.26, graphite, 0.061 );
+			plate( 0, 0, - 0.004, 0.6, 0.285, 0.072, steel, 0.024 );
+			plate( 0, 0, 0, 0.583, 0.265, 0.021, graphite, 0.019 );
+			plate( 0, 0.096, 0.013, 0.602, 0.055, 0.07, black, 0.017 );
+			for ( let i = - 4; i <= 4; i ++ ) {
+
+				const x = i * 0.057;
+				const color = i === s * 3 ? amber : cyan;
+				strip( x, 0.098, 0.014, 0.042, 0.006, i % 3 ? teal : color );
+				plate( x, 0.016, 0.006, 0.049, 0.087, 0.01, black );
+				plate( x, 0.016, 0.023, 0.038, 0.068, 0.02, steel, 0.007 );
+				plate( x, 0.013, 0.025, 0.031, 0.043, 0.006, graphite );
+				strip( x, 0.008, 0.026, 0.019, 0.005, i % 3 ? color : teal );
+				if ( i % 3 === 0 ) dial( x, - 0.078, 0.029, color );
+				else for ( let j = 0; j < 5; j ++ ) strip( x, - 0.097 + j * 0.011, 0.003, 0.035, 0.006, j < 2 ? teal : black );
+
+			}
+
+			mount( 1.195 * s, - 0.876, 0, - s * Math.PI / 2, 0 );
+			plate( 0, 0, 0, 1.91, 1.08, 0.27, graphite, 0.08 );
+			mount( s * 1.016, - 0.59, - 0.025, - s * Math.PI / 2, - 1.08 );
+			plate( 0, - 0.1, - 0.037, 1.46, 0.66, 0.24, black, 0.05 );
+			for ( let bank = - 1; bank <= 1; bank ++ ) {
+
+				const x = bank * 0.44;
+				plate( x, 0, - 0.015, 0.42, 0.377, 0.08, steel, 0.027 );
+				plate( x, 0, 0, 0.402, 0.35, 0.018, graphite, 0.017 );
+				dial( x - 0.098, 0.02, 0.061, bank ? amber : cyan );
+				for ( let i = 0; i < 4; i ++ ) {
+
+					const dx = x + 0.025 + i * 0.043;
+					plate( dx, 0.025, 0.005, 0.03, 0.23, 0.01, black );
+					plate( dx, 0.055 * Math.cos( bank + i ), 0.029, 0.035, 0.053, 0.027, satin );
+					strip( dx, - 0.13, 0.004, 0.024, 0.011, i === 2 ? amber : cyan );
+
+				}
+
+			}
+
+			rail( [ v( 0.72, - 0.88, - 0.48 ), v( 0.72, - 0.67, - 0.38 ), v( 0.72, - 0.67, 0.15 ), v( 0.72, - 0.87, 0.24 ) ], 0.027, satin );
+
+		}
+
+		mount( 0, - 1.18, 0, 0, - Math.PI / 2 );
+		plate( 0, 0, 0, 2.6, 2.25, 0.13, black, 0.045 );
+		mount( 0, - 1.015, - 0.87, 0, 0 );
+		plate( 0, 0, 0, 2.27, 0.55, 0.15, black, 0.025 );
+		for ( const s of [ - 1, 1 ] ) {
+
+			mount( s * 0.21, - 1.077, - 0.644, 0, - 0.72 );
+			plate( 0, 0, 0, 0.287, 0.233, 0.084, steel, 0.031 );
+			for ( let i = - 3; i <= 3; i ++ ) plate( 0, i * 0.029, 0.009, 0.241, 0.019, 0.012, graphite );
+			mount( s * 0.807, - 0.981, 0, - s * Math.PI / 2, 0 );
+			plate( 0, 0, 0, 1.79, 0.51, 0.23, graphite, 0.035 );
+			strip( 0, 0.077, 0.002, 1.45, 0.006, teal );
+
+		}
+
+		// Upholstered bucket seat, side bolsters, harness and hand controls.
+		mount( 0, - 0.28, 0.31, Math.PI, - 0.14 );
+		plate( 0, 0, 0, 0.81, 1.08, 0.17, satin, 0.11 );
+		for ( const s of [ - 1, 1 ] ) {
+
+			plate( s * 0.349, - 0.14, 0.119, 0.122, 0.784, 0.135, 0xb46936, 0.054 );
+			plate( s * 0.349, - 0.145, 0.161, 0.101, 0.643, 0.106, graphite, 0.041 );
+
+		}
+
+		plate( 0, 0.32, 0.067, 0.54, 0.35, 0.1, 0xb46936, 0.07 );
+		plate( 0, 0.32, 0.081, 0.43, 0.245, 0.028, graphite, 0.04 );
+		for ( let i = 0; i < 5; i ++ ) plate( 0, 0.064 - i * 0.123, 0.076, 0.58, 0.117, 0.095, graphite, 0.026 );
+		mount( 0, - 0.74, - 0.09, 0, - Math.PI / 2 );
+		plate( 0, 0, 0, 0.78, 0.73, 0.47, steel, 0.095 );
+		plate( 0, 0, 0.067, 0.68, 0.68, 0.085, graphite, 0.085 );
+		for ( const s of [ - 1, 1 ] ) {
+
+			const x = s * 0.48;
+			mount( x, - 0.49, - 0.08, 0, - Math.PI / 2 );
+			plate( 0, 0, 0, 0.167, 0.67, 0.32, graphite, 0.037 );
+			plate( 0, 0.199, 0.021, 0.145, 0.212, 0.035, steel, 0.028 );
+			strip( 0, 0.116, 0.023, 0.096, 0.019, cyan );
+			const v = ( y, z ) => new THREE.Vector3( x, y, z );
+			rail( [ v( - 0.48, - 0.28 ), v( - 0.35, - 0.31 ), v( - 0.26, - 0.26 ) ], 0.042, black );
+			mount( x, - 0.266, - 0.26, 0, - 0.6 );
+			plate( 0, 0, 0, s < 0 ? 0.19 : 0.104, 0.089, 0.108, steel, 0.025 );
+			strip( 0, 0, 0.004, 0.048, 0.023, s < 0 ? amber : cyan );
+			rail( [ new THREE.Vector3( s * 0.25, - 0.102, 0.195 ),
+				new THREE.Vector3( s * 0.177, - 0.524, 0.157 ), new THREE.Vector3( s * 0.118, - 0.667, - 0.12 ) ], 0.032, 0xdd7731 );
+
+		}
+
+		frame.geometry.dispose();
+		frame.geometry = new THREE.BufferGeometry();
+		frame.geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( xyz, 3 ) );
+		frame.geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( colors, 3 ) );
+		frame.geometry.setIndex( indices );
+
+	};
+
+}
+
+// Mount each station on the same stepped deck as the ship's exterior shell.
+// The units below are the unscaled hull dimensions, ten metres per unit.
+export function createBridge() {
+
+	const material = new THREE.MeshBasicMaterial( { vertexColors: true, side: THREE.DoubleSide, toneMapped: false } );
+	const seats = new THREE.InstancedMesh( new THREE.BufferGeometry(), material, 3 );
+	seats.name = 'Bridge · pilot, navigation and engineering';
+	instrumentDeck( seats, null )( 1.6 );
+	const placement = new THREE.Matrix4();
+	for ( let index = 0; index < 3; index ++ ) {
+
+		const side = [ 0, - 1, 1 ][ index ];
+		placement.makeScale( 0.11, 0.112, 0.117 );
+		placement.setPosition( side * 0.29, side ? 2.688 : 2.57, side ? - 2.67 : - 3.68 );
+		seats.setMatrixAt( index, placement );
+
+	}
+
+	return seats;
 
 }

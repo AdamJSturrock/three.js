@@ -18,6 +18,7 @@ const element = id => document.getElementById( id );
 const range = n => n >= 1000 ? ( n / 1000 ).toLocaleString( 'en', { maximumFractionDigits: 1 } ) + ' km' : Math.round( n ) + ' m';
 const tau = Math.PI * 2;
 const hullScale = 10;
+const minimumDiveDepth = 84;
 const lightYear = 9.46073e15;
 // Keep a circular flight above the outer edge of any rendered rings.
 const orbitalHeight = ( planet, radius ) => planet.rings ? radius * 1.42 : Math.max( 150000, radius * ( 450 / 6371 ) );
@@ -74,13 +75,16 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	globe.scale.setScalar( radius );
 	scene.add( globe );
 
-	// A free descent keeps the actual illuminated hemisphere. The guided
-	// outpost visit retains a daylight approach for the landing strip.
-	const sun = natural ? body.localLight.value.clone().applyQuaternion( globe.quaternion ).normalize() :
-		new THREE.Vector3( - 0.44, 0.42, - 0.78 ).normalize();
+	// Transform the same orbital sunlight into tangent space for the sky,
+	// terrain and ship, including at guided landing sites.
+	const sun = body.localLight.value.clone().applyQuaternion( globe.quaternion ).normalize();
+	const localUp = new THREE.Vector3();
 	const key = new THREE.DirectionalLight( 0xfff0d7, 2.2 );
+	const fill = new THREE.HemisphereLight( 0xfffafa, 0x887463, 1.45 );
+	const dayTint = fill.color.clone();
+	const nightTint = new THREE.Color( 0x849bce );
 	key.position.copy( sun ).multiplyScalar( 100 );
-	scene.add( new THREE.HemisphereLight( 0xfffafa, 0x887463, 1.45 ), key );
+	scene.add( fill, key );
 	key.castShadow = true;
 	key.shadow.mapSize.setScalar( innerWidth > 750 ? 2048 : 1024 );
 	key.shadow.camera.left = key.shadow.camera.bottom = - 112;
@@ -175,10 +179,6 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 	const eye = body.localEye.value.clone();
 	const inv = globe.quaternion.clone().invert();
-	const orbitalSun = body.localLight.value.clone();
-	const localSun = sun.clone().applyQuaternion( inv );
-	const skySun = orbitalSun.clone().applyQuaternion( globe.quaternion ).normalize();
-	const midday = sun.clone();
 	// Convert this tangent frame back into the host scene before drawing the
 	// sky behind it. Only one copy of the planet may contribute to the limb.
 	function align() {
@@ -214,7 +214,9 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	function draw( renderer, time, height, dt, thrust, heat, landed, extend, hover, detached, craft, submergence ) {
 
 		const { x, y, z } = camera.position;
-		const altitude = Math.max( 0, y - sea( x, z ) );
+		const altitude = Math.max( 0, localUp.subVectors( camera.position, globe.position ).length() - radius );
+		const elevation = localUp.normalize().dot( sun );
+		const daylight = smoothstep( elevation, - 0.13, 0.08 );
 		camera.aspect = renderer.domElement.width / renderer.domElement.height;
 		camera.near = clamp( height * 0.0009, 0.065, detached ? radius * 0.01 : 2 );
 		camera.far = altitude < 12000 && solid ? 320000 : Math.max( 480000, altitude + radius * 4 );
@@ -238,23 +240,21 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 
 		}
 
-		// Fade from the orbital illuminant to the local daylight rig within
-		// the same band as the atmospheric scattering pass.
-		sun.copy( midday ).lerp( skySun, smoothstep( altitude, 18000, 68000 ) ).normalize();
 		sky.update( x, z, altitude, time );
-		key.shadow.autoUpdate = altitude < 430;
+		key.shadow.autoUpdate = altitude < 430 && elevation > - 0.015;
+		fill.color.copy( nightTint ).lerp( dayTint, daylight );
+		fill.intensity = lerp( 0.12, 1.45, daylight );
 		key.target.position.set( x, ground( x, z ), z );
 		key.position.copy( key.target.position ).addScaledVector( sun, 220 );
-		key.intensity = damp( key.intensity, scene.fog.density > 0.00019 ? 0.44 : 2.2, 3.5, dt );
+		key.intensity = smoothstep( elevation, - 0.015, 0.045 ) * ( scene.fog.density > 0.00019 ? 0.44 : 2.2 );
 		const cover = 1 - smoothstep( altitude, 17000, 88000 );
 		globe.visible = ! solid || altitude > 11500;
 		globe.scale.setScalar( radius - ( solid ? 2300 * cover : 0 ) );
 		body.localEye.value.subVectors( camera.position, globe.position ).applyQuaternion( inv ).divideScalar( radius );
-		body.localLight.value.copy( localSun ).lerp( orbitalSun, smoothstep( altitude, 18000, 68000 ) ).normalize();
 		if ( solid && cover > 0 ) {
 
 			terrain.update( x, z, altitude, time );
-			water.update( x, z, altitude, time, craft.walking ? undefined : craft );
+			water.update( x, z, altitude, time, craft.walking ? undefined : craft, sky.storm );
 			const cameraDepth = Math.max( 0, sea( x, z ) - y );
 			reef?.update( x, z, cameraDepth, time, craft.position );
 			shoals?.update( x, z, cameraDepth, time, craft.position );
@@ -290,7 +290,6 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 		globe.geometry.dispose();
 		globe.material.dispose();
 		body.localEye.value.copy( eye );
-		body.localLight.value.copy( orbitalSun );
 
 	}
 
@@ -340,6 +339,88 @@ function createRig() {
 
 }
 
+function createFlightHelp( after, onOpen ) {
+
+	const styles = document.createElement( 'style' );
+	styles.textContent = `
+		#flight-help { display:block; pointer-events:auto; margin-top:8px; padding:8px 14px; border:1px solid #c3e2f557; border-radius:20px; color:#b8f5e8; background:#07142adc }
+		#flight-help:hover { border-color:#9fffed }
+		#flight-guide { width:min(390px,94vw); max-height:90dvh; padding:0 18px 14px; border:1px solid #a7ceef55; border-radius:20px; color:#eaf3ff; background:linear-gradient(130deg,#101e32,#060c18); overscroll-behavior:contain; scrollbar-width:thin }
+		#flight-guide::backdrop { background:#01041096; backdrop-filter:blur(5px) }
+		#flight-guide h2 { margin:0; font-size:18px; font-weight:500; display:flex; align-items:center; justify-content:space-between; position:sticky; top:0; background:#0e1b2e; padding:6px 0 }
+		#flight-guide button { font-size:20px; padding:0; width:44px; height:44px; color:#b8f5e8 }
+		#flight-guide table { width:100%; font-size:13px; border-collapse:collapse }
+		#flight-guide th { text-align:left; font-weight:400 }
+		#flight-guide td { color:#b8f5e8; font:12px ui-monospace,monospace; text-align:right }
+		#flight-guide :is(th,td) { padding:6px 0; border-top:1px solid #c3e2f526 }
+		#flight-guide p { margin:2px 0 12px; font-size:13px; line-height:1.5; color:#bfd2eb }
+		#flight-guide summary { cursor:pointer; color:#b8f5e8; padding:10px 0 }
+		@media(pointer:coarse) { #flight-help { min-height:40px } }
+		@media(max-height:480px) { #flight-help { margin-top:4px; padding:5px 12px; min-height:32px } }
+	`;
+	document.head.append( styles );
+
+	const button = document.createElement( 'button' );
+	button.id = 'flight-help';
+	button.type = 'button';
+	button.textContent = 'Controls ?';
+	button.setAttribute( 'aria-haspopup', 'dialog' );
+	button.setAttribute( 'aria-controls', 'flight-guide' );
+	button.setAttribute( 'aria-keyshortcuts', 'Shift+/' );
+	after.after( button );
+
+	const dialog = document.createElement( 'dialog' );
+	dialog.id = 'flight-guide';
+	dialog.setAttribute( 'aria-labelledby', 'flight-guide-title' );
+	dialog.innerHTML = `
+		<h2><span id="flight-guide-title">Flight controls</span><button aria-label="Close controls">×</button></h2>
+		<p>Steering takes over from cruise. Use Free look to look around without changing course.</p>
+		<details><summary>Touch controls</summary>
+			<p>Drag on the left to move. Push beyond the circle to boost. Drag on the right to steer. Hold ↑ or ↓ to climb or descend.</p>
+			<p>Tap Cockpit or Chase to switch cameras. In space, tap a destination or use Scan planets.</p>
+		</details>
+		<details><summary>Keyboard and mouse</summary>
+			<table>
+				<tr><th>Steer or look</th><td>Drag or arrow keys</td></tr>
+				<tr><th>Capture mouse</th><td>Double-click</td></tr>
+				<tr><th>Fly or walk</th><td>W A S D</td></tr>
+				<tr><th>Roll or bank</th><td>Q / E</td></tr>
+				<tr><th>Climb / descend</th><td>Space / X</td></tr>
+				<tr><th>Boost or run / brake</th><td>Shift / F</td></tr>
+				<tr><th>Free look / switch camera</th><td>C / V</td></tr>
+				<tr><th>Look back in space · Chase</th><td>R</td></tr>
+				<tr><th>Hologram / scan planets</th><td>N / P</td></tr>
+				<tr><th>Low orbit / tilt engines</th><td>O / T</td></tr>
+				<tr><th>Dive or surface</th><td>B</td></tr>
+				<tr><th>Land / board or exit ship</th><td>L / E</td></tr>
+				<tr><th>Lift off or jump</th><td>Space</td></tr>
+				<tr><th>Show or hide HUD</th><td>H</td></tr>
+				<tr><th>Return to orbit or exit flight in space</th><td>Esc</td></tr>
+			</table>
+		</details>
+	`;
+	document.body.append( dialog );
+	dialog.querySelectorAll( 'details' )[ matchMedia( '(pointer: coarse)' ).matches ? 0 : 1 ].open = true;
+	dialog.querySelector( 'button' ).onclick = () => dialog.close();
+	dialog.onkeydown = event => {
+
+		event.stopPropagation();
+		if ( event.key === '?' && ! event.repeat ) dialog.close();
+
+	};
+
+	button.onclick = () => {
+
+		onOpen();
+		dialog.showModal();
+		dialog.scrollTop = 0;
+
+	};
+
+	return button;
+
+}
+
 export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit ) {
 
 	const canvas = renderer.domElement;
@@ -364,9 +445,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	let exposure, shadows, rig;
 	const craft = { position, velocity, speed: 0, dt: 0, cockpit: false, walking: false };
 	const diveFrom = new THREE.Vector3();
-	let waterCourse = null, submergence = 0, depth = 0;
+	let waterCourse = null, submergence = 0, depth = 0, aboveBed = 0;
 	let approachAssist = false;
-	let cruising = false, cruise = false, freeLook = false, held = false, transfer = false;
+	let cruising = false, cruise = false, freeLook = false, held = false;
 	let lookYaw = 0, lookPitch = 0, zoom = 1, hover = 0, throttle = 0;
 	const facing = new THREE.Quaternion(), look = new THREE.Quaternion(), delta = new THREE.Quaternion();
 	const motion = new THREE.Vector3(), radial = new THREE.Vector3(), shift = new THREE.Vector3();
@@ -375,6 +456,13 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	const axis = new THREE.Vector3(), forward = new THREE.Vector3();
 	const coordinate = new THREE.Vector2();
 	const nozzles = element( 'nozzles' );
+	const help = createFlightHelp( nozzles, () => {
+
+		pilot.reset();
+		held = false;
+		wheel = touchLift = 0;
+
+	} );
 	const settings = [ 'Auto', 'Down', 'Aft' ];
 	let nozzleMode = 0;
 	nozzles.onclick = () => {
@@ -422,6 +510,18 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
+	function resetView() {
+
+		pilot.reset();
+		held = false;
+		wheel = touchLift = lookYaw = lookPitch = 0;
+		zoom = 1;
+		look.identity();
+		setLook( false );
+		setCruise( false );
+
+	}
+
 	function readInput( dt ) {
 
 		const input = pilot.update( dt, mode === 'walk' ? 'walk' : 'flight' );
@@ -450,7 +550,10 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		}
 
 		look.setFromEuler( orientation.set( lookPitch, - lookYaw, 0 ) );
-		if ( input.brake || input.lift || held || touchLift || wheel && Math.abs( wheel ) > 0.1 || input.forward || input.strafe ) setCruise( false );
+		// Steering overrides cruise. A free look only moves the camera, so
+		// its yaw and pitch have already been consumed above.
+		if ( input.yaw || input.pitch || input.roll || input.brake || input.lift || held || touchLift ||
+			Math.abs( wheel ) > 0.1 || input.forward || input.strafe ) setCruise( false );
 		if ( input.brake ) {
 
 			input.lift = input.forward = input.strafe = wheel = 0;
@@ -464,7 +567,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	function cameraOffset( vector, aspect ) {
 
 		const narrow = Math.max( 0, 1 - aspect );
-		return vector.set( 0, 4.2 + narrow * 1.7, ( 21 + narrow * 16 ) * zoom ).multiplyScalar( hullScale );
+		return vector.set( 0, 5.75 + narrow * 2.1, ( 21 + narrow * 16 ) * zoom ).multiplyScalar( hullScale );
 
 	}
 
@@ -527,7 +630,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		waterCourse = null;
 		previous.copy( position );
 		nozzles.hidden = next !== 'flight';
-		orbitButton.hidden = next !== 'flight';
+		orbitButton.hidden = true;
 		rearButton.hidden = true;
 		if ( rearView ) setLook( false );
 		if ( next !== 'flight' ) nozzleMode = 0;
@@ -558,6 +661,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		lookButton.hidden = burn.hidden = ! flight && ! parked;
 		element( 'submerge' ).hidden = ! world.wet || ! flight && ! parked;
 		element( 'orbit' ).textContent = 'Return to orbit';
+		element( 'orbit' ).setAttribute( 'aria-keyshortcuts', 'O Escape' );
 		element( 'height-label' ).textContent = 'Altitude';
 		element( 'flight-lift' ).hidden = ! flight;
 		element( 'flight-map' ).hidden = ! world.outpost?.position || ! walk && ! flight;
@@ -575,10 +679,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( ! returning ) {
 
 			rig = createRig();
-			lookYaw = lookPitch = 0;
-			zoom = 1;
+			resetView();
 			cockpit = false;
-			setLook( false );
 
 		}
 
@@ -626,8 +728,6 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	function finish() {
 
-		world?.dispose();
-		world = null;
 		for ( const object of [ rig.jets, rig.cabin, rig.ship ] ) object.dispose();
 		rig = null;
 		cruising = held = false;
@@ -649,16 +749,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	function orbit( onward = false ) {
 
-		if ( cruising ) {
-
-			finish();
-			return;
-
-		}
-
 		if ( ! world || mode === 'ascent' ) return;
-		transfer = onward === true;
-		setCruise( false );
+		// A local ascent inserts into a circular orbit. A transfer hands
+		// the same rig straight to the destination flight.
+		if ( ! onward ) requestOrbit();
+		else setCruise( false );
 		if ( mode === 'walk' ) board();
 		const { x, y, z } = position;
 		startHeight = y - world.ground( x, z );
@@ -674,15 +769,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		if ( ! world || ! [ 'entry', 'approach', 'landing', 'landed' ].includes( mode ) ) return;
 		lift = mode === 'landed';
-		if ( lift ) {
-
-			phase = 0;
-			pitch = 0;
-
-		}
-
+		if ( lift ) phase = 0;
 		pitch = clamp( pitch, - Math.PI / 2, Math.PI / 2 );
-		setLook( false );
 		setMode( 'flight', 0.7 );
 		previous.copy( position );
 
@@ -752,7 +840,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		diveFrom.copy( position );
 		const waterline = world.sea( position.x, position.z );
 		const surface = depth > 0;
-		const local = surface || world.clearance( position.x, position.z, yaw ) < waterline - 155;
+		const column = waterline - world.clearance( position.x, position.z, yaw );
+		const local = surface || column > minimumDiveDepth;
 		if ( world.natural && ! local ) return;
 		// Plan the above-water leg high enough to clear the intervening terrain.
 		let peak = Math.max( position.y, 74 );
@@ -767,7 +856,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		}
 
-		waterCourse = { elapsed: 0, surface, local, peak, pitch, yaw: yaw % tau, duration: local ? 4 : 10 };
+		// The deepest basins take longer than a coastal dive, but the pilot
+		// can reach the seabed without holding the dive key for minutes.
+		const distance = surface ? depth : Math.max( 0, column + position.y - waterline );
+		const duration = local ? Math.max( 4, 2 + 0.1 * Math.sqrt( distance ) ) : 10;
+		waterCourse = { elapsed: 0, surface, local, peak, pitch, yaw: yaw % tau, duration };
 		velocity.setScalar( 0 );
 
 	};
@@ -788,8 +881,10 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		const waterline = world.sea( position.x, position.z );
 		const approach = route.local ? diveFrom.y : lerp( diveFrom.y, route.peak, smoothstep( t, 0, 0.16 ) );
-		const goal = route.surface ? waterline - 10 :
-			Math.max( waterline - 209, world.clearance( position.x, position.z, yaw ) + 42 );
+		// Sample under the hull, including its wings, as the route settles.
+		// Leave enough clearance for the pilot to see and explore the floor.
+		const bed = world.clearance( position.x, position.z, yaw );
+		const goal = route.surface ? waterline - 10 : bed + clamp( ( waterline - bed ) * 0.3, 42, 105 );
 		position.y = lerp( approach, goal, smoothstep( t, route.local ? 0 : 0.58, 1 ) );
 		const trim = - 0.09 * ( 1 - smoothstep( t, 0.5, 0.9 ) );
 		pitch = lerp( route.pitch, trim, smoothstep( t, 0, 0.45 ) );
@@ -805,7 +900,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	element( 'orbit' ).onclick = () => orbit();
+	element( 'orbit' ).onclick = () => cruising ? finish() : orbit();
 	burn.onclick = () => {
 
 		if ( mode === 'landed' ) manual();
@@ -854,13 +949,21 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 	window.addEventListener( 'keydown', event => {
 
 		if ( ! world && ! cruising || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.target.closest?.( 'select,input,textarea' ) ) return;
+		if ( document.querySelector( 'dialog[open]' ) ) return;
+		if ( event.key === '?' ) help.click();
 		if ( event.code === 'KeyT' && ! nozzles.hidden ) nozzles.click();
-		if ( event.code === 'KeyO' && ! orbitButton.hidden ) orbitButton.click();
+		if ( event.code === 'KeyO' ) {
+
+			if ( world ) orbit();
+			else if ( ! orbitButton.hidden ) orbitButton.click();
+
+		}
+
 		if ( event.code === 'KeyR' && ! rearButton.hidden ) rearButton.click();
 		if ( event.code === 'KeyB' && ! dive.hidden ) dive.click();
 		if ( event.code === 'KeyC' && ! lookButton.hidden ) lookButton.click();
 		if ( event.code === 'Space' && mode !== 'walk' ) held = true;
-		if ( event.code === 'Escape' && ! document.pointerLockElement ) orbit();
+		if ( event.code === 'Escape' && ! document.pointerLockElement ) element( 'orbit' ).click();
 		if ( event.code === 'KeyV' && ! element( 'flight-camera' ).hidden ) element( 'flight-camera' ).click();
 		if ( event.code === 'KeyL' && mode === 'flight' && world ) touchdown();
 		if ( event.code === 'KeyE' ) {
@@ -931,11 +1034,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		}
 
-		if ( ! walk && input.lift && ! input.pitch && height > 150 ) {
+		if ( ! walk && cruise && ! input.pitch && height > 150 ) {
 
-			// Follow the direction of travel on a vertical burn. Allow manual
-			// trim near the ground and keep free look independent of the hull.
-			const vertical = Math.sign( input.lift ) * Math.PI / 2;
+			// Only the cruise autopilot steers into the climb. Manual lift
+			// leaves pitch, heading and the pilot's view independent.
+			const vertical = Math.PI / 2;
 			pitch = damp( pitch, vertical, 2.8 * smoothstep( height, 150, 1800 ), dt );
 
 		}
@@ -946,8 +1049,12 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		direction.set( input.strafe, 0, - input.forward ).applyEuler( orientation );
 		// A level heading holds depth. Strafe is lateral even while banking.
 		const air = ( 54 + 1.38 * height ) * ( input.boost ? 2.4 : 1 );
-		const limit = walk ? input.boost ? 7.5 : 3.2 : lerp( air, input.boost ? 275 : 110, submergence );
-		if ( ! walk ) direction.y += input.lift * lerp( 1, 0.59, submergence );
+		// Speed up in open water and ease back to manoeuvring speed as
+		// either the surface or the seabed comes into range.
+		const offshore = smoothstep( Math.min( depth, aboveBed ), 190, 850 );
+		const swim = ( input.boost ? 275 : 110 ) * ( 1 + 3 * offshore );
+		const limit = walk ? input.boost ? 7.5 : 3.2 : lerp( air, swim, submergence );
+		if ( ! walk ) direction.y += input.lift * lerp( 1, 0.78 + 0.22 * offshore, submergence );
 		const forwardBurn = smoothstep( Math.max( 0, input.forward ), 0.05, 0.95 );
 		hover = ( 1 - smoothstep( height, 65, 1900 ) ) * ( 1 - forwardBurn * ( 1 - Math.max( 0, input.lift ) ) );
 		direction.clampLength( 0, 1 ).multiplyScalar( limit );
@@ -1016,7 +1123,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		}
 
 		const diving = input.lift < 0 || input.forward > 0 && pitch < - 1.15;
-		if ( ! walk && diving && ! input.pitch && ( channel || position.y <= floor ) ) {
+		if ( ! walk && ! input.lift && diving && ! input.pitch && ( channel || position.y <= floor ) ) {
 
 			// A steep dive levels out as the bow reaches the seabed.
 			const ease = channel ? 1 - smoothstep( position.y - floor, 10, 145 ) : 1;
@@ -1107,7 +1214,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 		ship.group.visible = walk || ! cockpit && height < 4000;
 		cameraOffset( camera.position, camera.aspect ).applyQuaternion( aim );
-		if ( cockpit ) camera.position.set( 0, 2.5, - 4.5 ).multiplyScalar( hullScale ).applyQuaternion( facing );
+		if ( cockpit ) camera.position.set( 0, 2.56, - 3.68 ).multiplyScalar( hullScale ).applyQuaternion( facing );
 		if ( walk ) camera.position.set( 0, 1.72 + 0.037 * Math.sin( time * 11 ) * Math.min( 1, speed / 3 ), 0 );
 		camera.position.add( position );
 		camera.quaternion.copy( aim );
@@ -1156,7 +1263,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		hud.dataset.altitude = height.toFixed( 2 );
 		hud.dataset.depth = depth.toFixed( 2 );
 		element( 'flight-status' ).textContent = waterCourse ? waterCourse.surface ? 'Surfacing' : 'Diving' :
-			depth > 0 ? 'Submerged' : submergence > 0 ? 'Waterline' : labels[ mode ];
+			depth > 0 ? 'Submerged · ' + range( aboveBed ) + ' above bed' : submergence > 0 ? 'Waterline' : labels[ mode ];
 		element( 'height-label' ).textContent = depth > 0 ? 'Depth' : 'Altitude';
 		element( 'flight-alt' ).textContent = range( depth || height );
 		dive.textContent = waterCourse ? 'Take control' : depth > 0 ? 'Surface' : 'Dive';
@@ -1164,7 +1271,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( world.natural && world.wet ) {
 
 			const shore = world.sea( x, z );
-			if ( ! waterCourse && depth === 0 && world.clearance( x, z, yaw ) >= shore - 155 ) dive.hidden = true;
+			if ( ! waterCourse && depth === 0 && world.clearance( x, z, yaw ) >= shore - minimumDiveDepth ) dive.hidden = true;
 			element( 'touchdown' ).hidden = mode !== 'flight' || world.bed( x, z ) < shore + 1;
 
 		}
@@ -1196,10 +1303,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 			shadows = renderer.shadowMap.enabled;
 			rig = createRig();
 			facing.copy( camera.quaternion );
-			look.identity();
+			resetView();
 			cockpit = false;
-			zoom = 1;
-			lookYaw = lookPitch = 0;
 			element( 'flight-camera' ).textContent = 'Cockpit';
 
 		} else {
@@ -1229,6 +1334,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		for ( const key of [ 'flight-lift', 'flight-camera', 'orbit', 'cruise', 'flight-look' ] ) element( key ).hidden = false;
 		element( 'height-label' ).textContent = 'Distance';
 		element( 'orbit' ).textContent = 'Exit flight';
+		element( 'orbit' ).setAttribute( 'aria-keyshortcuts', 'Escape' );
 		element( 'pilot-hint' ).textContent = matchMedia( '(pointer: coarse)' ).matches ?
 			'Drag left to fly · Drag right to look · Tap a destination' : 'WASD to fly · Drag to steer · Space/X to climb or dive · Shift to boost · T to tilt engines';
 		pilot.update( 0, mode );
@@ -1261,21 +1367,20 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	function lowOrbit() {
 
-		if ( circular || requested ) {
+		if ( ! cruising ) return;
+		if ( requested ) leaveOrbit();
+		else requestOrbit();
 
-			leaveOrbit();
-			return;
+	}
 
-		}
+	function requestOrbit() {
 
-		if ( ! cruising && ( ! world || mode !== 'flight' ) ) return;
 		requested = true;
 		orbitButton.textContent = 'Release orbit';
 		orbitButton.setAttribute( 'aria-pressed', 'true' );
 		setCruise( false );
 		held = false;
 		touchLift = wheel = 0;
-		if ( world ) orbit( true );
 
 	}
 
@@ -1377,10 +1482,10 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		}
 
 		facing.multiply( delta.setFromEuler( orientation.set( input.pitch, - input.yaw, - input.roll * step ) ) ).normalize();
-		if ( input.lift && ! input.pitch && ! input.yaw && radial.lengthSq() > 0 ) {
+		if ( cruise && ! input.pitch && ! input.yaw && radial.lengthSq() > 0 ) {
 
 			forward.set( 0, 0, - 1 ).applyQuaternion( facing );
-			direction.copy( radial ).normalize().multiplyScalar( Math.sign( input.lift ) );
+			direction.copy( radial ).normalize();
 			axis.crossVectors( forward, direction );
 			const angle = Math.atan2( axis.length(), forward.dot( direction ) );
 			if ( axis.lengthSq() < 1e-10 ) axis.set( 1, 0, 0 ).applyQuaternion( facing );
@@ -1410,14 +1515,33 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	function renderSpace( dt, camera, target, scale, body, title, scaleName, warp, travelling, metresPerUnit, eta, system ) {
+	function turnTo( camera, heading ) {
 
+		facing.slerpQuaternions( heading.start, heading.goal, heading.turn );
+		// Let the chase camera trail the yaw slightly, catching up
+		// before ignition. A previous free look unwinds with the turn.
+		const { turn, view, goal, angle } = heading;
+		const lag = cockpit ? 0 : Math.min( 0.8, 0.55 / angle ) * turn * ( 1 - turn );
+		camera.quaternion.slerpQuaternions( view, goal, turn - lag );
+		look.copy( facing ).invert().multiply( camera.quaternion );
+
+	}
+
+	function renderSpace( dt, camera, target, scale, body, title, scaleName, warp, travelling, metresPerUnit, eta, system, heading ) {
+
+		const turning = heading && heading.turn < 1;
 		if ( travelling ) {
 
 			if ( requested ) leaveOrbit();
-			facing.copy( camera.quaternion );
-			camera.quaternion.multiply( look );
-			throttle = 1;
+			if ( ! turning ) {
+
+				facing.copy( camera.quaternion );
+				if ( heading ) look.identity();
+				else camera.quaternion.multiply( look );
+
+			}
+
+			throttle = turning ? 0 : 1;
 
 		}
 
@@ -1442,7 +1566,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		nav.up.subVectors( camera.position, target ).normalize();
 		nav.detail = countdown || ( settled ? 'PERIOD ' + ( tau / circular.omega / 60 ).toFixed( 1 ) + ' min' : travelling ? 'IN TRANSIT' : 'FREE FLIGHT' );
 		motion.normalize().applyQuaternion( delta.copy( camera.quaternion ).invert() );
-		thrust = damp( thrust, settled ? 0 : 0.11 + 0.89 * throttle, 4.5, dt );
+		thrust = damp( thrust, settled || turning ? 0 : 0.11 + 0.89 * throttle, 4.5, dt );
 		const cruiseTrail = ! travelling && ! circular ? smoothstep( speed, 3e6, 3e8 ) * throttle * 0.4 : 0;
 		effects( dt, Math.max( warp, cruiseTrail ) );
 		drawRig( dt, true, camera.aspect );
@@ -1453,7 +1577,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		element( 'height-label' ).textContent = local ? 'Altitude' : 'Range';
 		element( 'flight-alt' ).textContent = distanceLabel( height );
 		element( 'flight-speed' ).textContent = settled ? ( speed / 1000 ).toFixed( 2 ) + ' km/s' : distanceLabel( speed ) + '/s';
-		element( 'flight-status' ).textContent = circular ? settled ? 'Circular orbit' : 'Entering orbit' : travelling ? 'In transit' : 'Space flight';
+		element( 'flight-status' ).textContent = circular ? settled ? 'Circular orbit' : 'Entering orbit' : turning ? 'Aligning' : travelling ? 'In transit' : 'Space flight';
 		element( 'flight-world' ).textContent = nav.title;
 		element( 'flight-radius' ).textContent = countdown || ( settled ? 'Orbital period · ' + ( tau / circular.omega / 60 ).toFixed( 1 ) + ' min' : scaleName );
 
@@ -1473,17 +1597,11 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( mode === 'flight' || mode === 'walk' ) steer( Math.min( 0.1, dt ), input );
 		else if ( ! course( dt ) ) {
 
-			if ( transfer ) {
-
-				transfer = false;
-				startSpace( camera );
-
-			} else {
-
-				finish();
-
-			}
-
+			// Complete the last pose even when reduced motion skips the
+			// ascent. Only an explicit exit in space disposes the ship.
+			transition = duration;
+			pose( dt );
+			startSpace( camera );
 			return false;
 
 		}
@@ -1498,7 +1616,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		// Illustrative stagnation heating. Use air speed, not the animation
 		// timer. There is no heating in a vacuum or at stationary hover.
 		const h = y - world.sea( x, z );
-		const afloat = world.wet && world.bed( x, z ) < world.sea( x, z );
+		const bed = world.wet ? world.bed( x, z ) : 0;
+		const afloat = world.wet && bed < world.sea( x, z );
+		aboveBed = afloat ? Math.max( 0, y - bed ) : 0;
 		submergence = afloat ? smoothstep( - h, 0, 36 ) : 0;
 		depth = afloat ? Math.max( 0, - h - 18 ) : 0;
 		const density = world.planet.atmosphere / 0.58 * Math.exp( - Math.max( 0, h ) / 8200 ) * ( 1 - smoothstep( h, 90000, 135000 ) );
@@ -1515,7 +1635,8 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		}
 
 		renderer.toneMappingExposure = lerp( 1, exposure, smoothstep( height, 60000, 165000 ) );
-		const blend = world.camera.position.y - world.sea( world.camera.position.x, world.camera.position.z ) > 60000;
+		const eye = world.camera.position;
+		const blend = Math.hypot( eye.x, eye.y + world.radius, eye.z ) - world.radius > 60000;
 		if ( blend ) {
 
 			world.background( renderOrbit );
@@ -1547,7 +1668,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 
 	}
 
-	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, get orbiting() {
+	return { launch, update, orbit, startSpace, navigate, renderSpace, lowOrbit, rebase, resetView, turnTo, heading: () => facing.clone(), get orbiting() {
 
 		return requested;
 

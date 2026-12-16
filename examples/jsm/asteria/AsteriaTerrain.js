@@ -290,10 +290,13 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	// Side projections keep strata legible on vertical faces. Their offset
 	// follows the weathering field instead of repeating a horizontal stripe.
 	const cliff = TSL.smoothstep( 0.18, 0.58, TSL.normalLocal.y.abs().oneMinus() );
-	const seam = p.y.mul( 0.13 ).add( weathering.mul( 0.42 ) );
-	const cutX = TSL.texture( tile, TSL.vec2( p.z.mul( 0.023 ), seam ) ).r;
-	const cutZ = TSL.texture( tile, TSL.vec2( p.x.mul( 0.023 ), seam ) ).r;
-	const rock = TSL.mix( cutZ, cutX, TSL.normalLocal.x.abs() );
+	const altitude = natural ? TSL.attribute( 'elevation', 'float' ) : p.y;
+	const seam = altitude.mul( 0.13 ).add( weathering.mul( 0.42 ) );
+	const cutX = TSL.texture( tile, TSL.vec2( ( natural ? coord.y : p.z ).mul( 0.023 ), seam ) ).r;
+	const cutZ = TSL.texture( tile, TSL.vec2( ( natural ? coord.x : p.x ).mul( 0.023 ), seam ) ).r;
+	const axis = axes.elements;
+	const facing = natural ? TSL.normalLocal.dot( TSL.vec3( axis[ 0 ], axis[ 3 ], axis[ 6 ] ) ) : TSL.normalLocal.x;
+	const rock = TSL.mix( cutZ, cutX, facing.abs() );
 	const grain = fine.mul( 0.77 ).add( gravel.mul( 0.82 ) ).add( weathering.mul( 0.44 ) ).add( 0.035 );
 	const sediment = rock.mul( 1.36 ).add( gravel.mul( 0.64 ) ).add( 0.05 );
 	const mineral = TSL.texture( tile, coord.mul( 1 / 512 ) ).r;
@@ -358,15 +361,16 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		attribute( 'color', 3 );
 		attribute( 'uv', 2 );
 		attribute( 'normal', 3 );
-		if ( wet ) attribute( 'elevation', 1 );
+		if ( wet || natural ) attribute( 'elevation', 1 );
 		// Unmorphed samples: world Y, sea-relative height, normal and colour.
 		const samples = new Float32Array( count * 8 );
+		const projected = natural ? new Float32Array( count * 2 ) : null;
 		const weights = new Float32Array( count );
 		geometry.setIndex( new THREE.BufferAttribute( new Uint16Array( cells * cells * 6 ), 1 ) );
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.receiveShadow = true;
 		group.add( mesh );
-		return { mesh, samples, weights, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
+		return { mesh, samples, projected, weights, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
 
 	}
 
@@ -404,6 +408,13 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 					raw[ k * 8 ] = y;
 					raw[ k * 8 + 1 ] = h;
 					position.setXYZ( k, wx, y, wz );
+					if ( natural ) {
+
+						// mappedElevation has already located this point on the globe.
+						level.projected[ k * 2 ] = ( point.x + point.y * 0.63 + h * 0.27 - origin.x ) / 4;
+						level.projected[ k * 2 + 1 ] = ( point.z - point.y * 0.47 - h * 0.63 - origin.y ) / 4;
+
+					}
 
 				}
 
@@ -520,6 +531,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		const { position, color, normal, uv, elevation } = level.mesh.geometry.attributes;
 		const { step, samples, weights } = level;
 		const coarse = parent ? parent.samples : samples;
+		const projected = level.projected;
+		const coarseUV = parent ? parent.projected : projected;
 		const start = parent ? parent.holeZ * row + parent.holeX : 0;
 		const vertical = clearance * ( 34 / 128 );
 		let dirty = false;
@@ -541,10 +554,11 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			position.setY( k, y );
 			if ( natural ) {
 
-				locate( wx, wz );
-				const h = samples[ a + 1 ] * t + ( coarse[ b + 1 ] + coarse[ c + 1 ] ) * w;
-				uv.setXY( k, ( point.x + point.y * 0.63 + h * 0.27 - origin.x ) / 4,
-					( point.z - point.y * 0.47 - h * 0.63 - origin.y ) / 4 );
+				// Blend the actual parent triangle's UVs. Projecting the
+				// midpoint of a spherical arc is not a linear interpolation.
+				const l = b / 4, r = c / 4;
+				uv.setXY( k, projected[ k * 2 ] * t + ( coarseUV[ l ] + coarseUV[ r ] ) * w,
+					projected[ k * 2 + 1 ] * t + ( coarseUV[ l + 1 ] + coarseUV[ r + 1 ] ) * w );
 
 			} else {
 
@@ -552,7 +566,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 			}
 
-			if ( wet ) elevation.setX( k, samples[ a + 1 ] * t + ( coarse[ b + 1 ] + coarse[ c + 1 ] ) * w );
+			if ( elevation ) elevation.setX( k, samples[ a + 1 ] * t + ( coarse[ b + 1 ] + coarse[ c + 1 ] ) * w );
 			a += 2; b += 2; c += 2;
 			normal.setXYZ( k,
 				samples[ a ] * t + ( coarse[ b ] + coarse[ c ] ) * w,
@@ -567,7 +581,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 		if ( ! dirty ) return;
 		position.needsUpdate = uv.needsUpdate = normal.needsUpdate = color.needsUpdate = true;
-		if ( wet ) elevation.needsUpdate = true;
+		if ( elevation ) elevation.needsUpdate = true;
 
 	}
 

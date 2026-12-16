@@ -215,6 +215,7 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	if ( planet.name !== 'Earth' && planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
 
 	const clock = uniform( 0 );
+	const storm = uniform( 0 );
 	const centre = uniform( new THREE.Vector2() );
 	const light = uniform( sun );
 	const ripples = createRipples( seed >>> 0 );
@@ -246,9 +247,7 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 			for ( let i = first; i < last; i ++ ) {
 
 				const px = i * spacing, pz = j * spacing;
-				const d2 = px * px + pz * pz;
-				const sea = - d2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - d2 ) ) );
-				const depth = sea - terrain.heightAt( px, pz );
+				const depth = seaLevel( px, pz ) - terrain.heightAt( px, pz );
 				depths[ row + THREE.MathUtils.euclideanModulo( i, width ) ] = ( depth + 2 ) * 12;
 
 			}
@@ -278,19 +277,32 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const point = positionGeometry.xz.add( centre );
 	const d2 = point.dot( point );
 	const sea = d2.negate().div( d2.negate().add( radius * radius ).max( 0 ).sqrt().add( radius ) );
-	const fade = smoothstep( 78, 122, positionGeometry.xz.length() ).oneMinus();
+	// The sky and collision tests use mean sea level. Let the geometry
+	// meet it beneath the eye, retaining the refractive normal at the seam.
+	const range = positionGeometry.xz.length();
+	const line = smoothstep( 2.6, 9, range );
+	const fade = smoothstep( 82, 128, range ).oneMinus();
 	const phase = ( seed >>> 0 ) / 4294967296 * Math.PI * 2;
 
-	function wave( dx, dz, wavelength ) {
+	// The wind follows the cloud layer. Store the two analytic slopes
+	// together with displacement, so changing wavelength keeps both in sync.
+	function wave( dx, dz, wavelength, amplitude, shift ) {
 
 		const k = 2 * Math.PI / wavelength;
-		return point.dot( vec2( dx * k, dz * k ) ).sub( clock.mul( Math.sqrt( 9.81 * k ) ) ).add( phase );
+		const direction = vec2( dx, dz ).mul( k / Math.hypot( dx, dz ) );
+		const angle = point.dot( direction ).sub( clock.mul( Math.sqrt( 9.81 * k ) ) ).add( phase + shift );
+		const h = sin( angle );
+		const steepness = storm.mul( 0.09 ).add( 0.1 );
+		const slope = cos( angle ).mul( h.mul( steepness ).mul( 2 ).add( 1 ) );
+		return vec3( direction.mul( slope ), h.add( h.pow2().sub( 0.5 ).mul( steepness ) ) ).mul( amplitude );
 
 	}
 
-	const a = wave( 0.36, 0.933, 19 );
-	const b = wave( - 0.55, 0.835, 10 );
-	const c = wave( 0.89, 0.456, 6 );
+	const swellFade = smoothstep( 135, 230, range ).oneMinus();
+	const waves = wave( 0.94, 0.34, 49, 0.32, 0.4 ).mul( swellFade )
+		.add( wave( 0.83, 0.56, 19, 0.19, 2.7 ).add( wave( 0.99, - 0.17, 10, 0.079, 1.4 ) )
+			.add( wave( 0.36, 0.933, 6, 0.032, 4.7 ) ).mul( fade ) )
+		.mul( storm.mul( 0.85 ).add( 1 ) );
 	// A decaying wave packet travels away from the original contact point.
 	const age = impact.z;
 	const reach = age.mul( 14 ).add( 29 );
@@ -299,22 +311,21 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const force = smoothstep( 0, 0.26, age ).mul( smoothstep( 0.52, 5.2, age ).oneMinus() ).mul( impact.w );
 	const crest = ring.mul( 0.062 ).pow2().negate().exp().mul( force );
 	const swell = cos( ring.mul( 0.28 ) ).mul( crest ).mul( 1.7 );
-	const height = sin( a ).mul( 0.19 ).add( sin( b ).mul( 0.079 ) ).add( sin( c ).mul( 0.032 ) );
-	const slope = cos( a ).mul( vec2( 0.0226, 0.0586 ) ).add( cos( b ).mul( vec2( - 0.0273, 0.0414 ) ) )
-		.add( cos( c ).mul( vec2( 0.0298, 0.0153 ) ) );
-	const displacement = height.mul( fade ).add( swell );
+	const displacement = waves.z.add( swell ).mul( line );
 	material.positionNode = vec3( point.x, sea.add( displacement ), point.y );
 
 	const p = positionWorld.xz;
 	const eye = cameraPosition.sub( positionWorld );
 	const view = eye.normalize();
-	const coarse = texture( ripples, p.mul( 0.036 ).sub( clock.mul( vec2( 0.009, 0.054 ) ) ) ).rgb.sub( 0.502 );
-	const fine = texture( ripples, p.yx.mul( 0.156 ).sub( clock.mul( vec2( 0.049, - 0.023 ) ) ).add( coarse.xy.mul( 0.047 ) ) ).rgb.sub( 0.502 );
-	const capillary = texture( ripples, p.mul( 0.57 ).add( clock.mul( vec2( 0.05, - 0.087 ) ) ) ).rg.sub( 0.502 );
-	const wind = coarse.xy.mul( 0.35 ).add( fine.yx.mul( 0.24 ) ).add( capillary.mul( 0.14 ) );
+	const coarse = texture( ripples, p.yx.mul( 0.036 ).sub( clock.mul( vec2( 0.017, 0.054 ) ) ) ).rgb.sub( 0.502 );
+	const fine = texture( ripples, p.mul( 0.156 ).sub( clock.mul( vec2( 0.069, 0.023 ) ) ).add( coarse.xy.mul( 0.047 ) ) ).rgb.sub( 0.502 );
+	const capillary = texture( ripples, p.yx.mul( 0.57 ).sub( clock.mul( vec2( - 0.05, 0.087 ) ) ) ).rg.sub( 0.502 );
+	const wind = coarse.yx.mul( 0.28 ).add( fine.xy.mul( 0.20 ) ).add( capillary.yx.mul( 0.12 ) )
+		.mul( storm.mul( 0.5 ).add( 1 ) );
 	const up = positionWorld.add( vec3( 0, radius, 0 ) ).normalize();
-	const radial = offset.div( offset.length().max( 1 ) ).mul( sin( ring.mul( 0.28 ) ) ).mul( crest ).mul( - 0.476 );
-	const tangent = varying( slope.mul( fade ).add( radial ) ).add( wind );
+	const packetSlope = sin( ring.mul( 0.28 ) ).mul( crest ).mul( - 0.476 ).sub( ring.mul( swell ).mul( 2 * 0.062 ** 2 ) );
+	const radial = offset.div( offset.length().max( 1 ) ).mul( packetSlope );
+	const tangent = varying( waves.xy.add( radial ) ).add( wind );
 	const normal = up.sub( vec3( tangent.x, 0, tangent.y ) ).normalize();
 
 	// Treat shallow sand and deeper water separately. The sample window
@@ -336,10 +347,16 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const spec = reflection.dot( light ).clamp( 0, 1 );
 	const elevation = reflection.dot( up ).clamp( 0, 1 );
 	const horizon = mix( vec3( 0.39, 0.60, 0.77 ), vec3( 1.36, 0.80, 0.43 ), spec.pow( 5 ) );
-	const sky = mix( horizon, vec3( 0.045, 0.21, 0.46 ), elevation.sqrt() );
-	const fresnel = facing.oneMinus().pow( 5 ).mul( 0.965 ).add( 0.035 );
-	const glitter = spec.pow( 1300 ).mul( 10 ).add( spec.pow( 110 ).mul( 0.41 ) );
-	const surface = mix( diffuse, sky, fresnel ).add( vec3( 1, 0.78, 0.47 ).mul( glitter ) );
+	const sky = mix( mix( horizon, vec3( 0.045, 0.21, 0.46 ), elevation.sqrt() ),
+		vec3( 0.14, 0.19, 0.25 ), storm.mul( 0.82 ) );
+	// Water-air reflectance at normal incidence. Widen and dim the
+	// solar glint as its footprint falls below the ripple mip chain.
+	const f0 = ( ( 1.333 - 1 ) / ( 1.333 + 1 ) ) ** 2;
+	const fresnel = facing.oneMinus().pow( 5 ).mul( 1 - f0 ).add( f0 );
+	const blur = smoothstep( 24, 290, eye.length() ).mul( 4 ).add( storm.mul( 1.8 ) ).add( 1 );
+	const glitter = spec.pow( blur.reciprocal().mul( 880 ) ).mul( 4.8 ).div( blur ).add( spec.pow( 88 ).mul( 0.25 ) )
+		.mul( storm.mul( 0.9 ).oneMinus() );
+	const surface = mix( diffuse, sky, fresnel ).add( vec3( 1, 0.84, 0.66 ).mul( glitter ) );
 
 	// Move the breaker towards the beach as time advances. A second
 	// irregular strand remains at the waterline when the wave retreats.
@@ -352,7 +369,11 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 	const wavefront = p.sub( impact.xy ).length().sub( reach ).add( froth.mul( 11 ) );
 	const wake = wavefront.mul( 0.096 ).pow2().negate().exp().mul( force ).mul( bubbles )
 		.mul( smoothstep( 0.1, 2, depth ) );
-	const whitewater = foam.max( wake );
+	// Wind shears foam off the tops of steep swells. Use filtered ripple
+	// heights for pockets of spray rather than a repeating line at each crest.
+	const peaks = varying( waves.z ).add( froth.mul( 0.48 ) );
+	const whitecaps = smoothstep( 0.44, 0.74, peaks ).mul( bubbles ).mul( storm.mul( 0.48 ).add( 0.27 ) );
+	const whitewater = foam.max( wake ).max( whitecaps );
 	const above = mix( surface, vec3( 0.86, 0.96, 0.95 ), whitewater );
 
 	// Snell's window: rays outside the water-to-air critical angle return
@@ -365,7 +386,12 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 		.add( vec3( 1, 0.93, 0.66 ).mul( sunlight.pow( 420 ).mul( 7 ).add( sunlight.pow( 14 ).mul( 0.66 ) ) ) );
 	const reflected = mix( vec3( 0.003, 0.066, 0.088 ), vec3( 0.055, 0.28, 0.21 ), shallows )
 		.mul( froth.mul( 0.74 ).add( 1 ) );
-	const below = mix( mix( reflected, dome, skyWindow ), vec3( 0.49, 0.89, 0.81 ), whitewater.mul( 0.53 ) );
+	// Align the underside of the window with the volume shafts. Red
+	// attenuates fastest along the path back to the submerged observer.
+	const path = eye.length();
+	const transmission = vec3( - 0.008, - 0.0022, - 0.0012 ).mul( path ).exp();
+	const refractedSky = dome.mul( transmission ).mul( storm.mul( 0.66 ).oneMinus() );
+	const below = mix( mix( reflected, refractedSky, skyWindow ), vec3( 0.49, 0.89, 0.81 ).mul( transmission ), whitewater.mul( 0.53 ) );
 	const colour = frontFacing.select( above, below ).mul( sunUp.mul( 0.97 ).add( 0.03 ) );
 	material.colorNode = vec4( colour, smoothstep( 0, 0.32, depth ) );
 
@@ -380,11 +406,12 @@ export function createWater( { scene, planet, radius, seed, sun, terrain } ) {
 
 	}
 
-	function update( x, z, altitude, time, craft ) {
+	function update( x, z, altitude, time, craft, weather = 0 ) {
 
 		const dt = THREE.MathUtils.clamp( craft?.dt ?? time - clock.value, 0, 0.1 );
 		spray.update( craft, dt );
 		clock.value = time;
+		storm.value = weather;
 		centre.value.set( x, z );
 		if ( altitude < 900 ) updateShore( x, z );
 
