@@ -40,4 +40,5 @@ import './addons/objects/GPUParticleSystem.tests.js';
 import './addons/lighting/ManyLights.tests.js';
 import './addons/tsl/TAAUNode.tests.js';
 import './addons/lighting/LightBins.tests.js';
+import './addons/lighting/ProgressiveLights.tests.js';
 import './addons/lighting/LightBudget.tests.js';

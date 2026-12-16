@@ -39,6 +39,34 @@
 				h1 { font-size:17px } small { display:none } dl { gap:18px;text-align:left } dt,#timing { font-size:10px } dd { font-size:16px }
 				footer { gap:7px; padding-bottom:10px } button { padding:8px 10px;font-size:12px } nav { max-width:440px }
 			}
+			body.clean #galaxy-settings { display:none }
+			#galaxy-settings { position:fixed; z-index:2; top:96px; left:3vw; font:500 13px system-ui,sans-serif; color:#dee9fa }
+			#galaxy-settings summary, .gs-panel { background:#0b1121ed; border:1px solid #a7ceef35; border-radius:20px; backdrop-filter:blur(18px) }
+			#galaxy-settings summary { list-style:none; width:max-content; padding:10px 15px; cursor:pointer; user-select:none }
+			#galaxy-settings summary::-webkit-details-marker { display:none }
+			#galaxy-settings summary::after { content:''; display:inline-block; width:6px; height:6px; margin:0 1px 3px 12px; border:solid #b8f5e8; border-width:0 1.5px 1.5px 0; transform:rotate(45deg) }
+			#galaxy-settings[open] summary::after { transform:rotate(225deg); margin-bottom:0 }
+			#galaxy-settings summary:hover, #galaxy-settings[open] summary { border-color:#b8f5e89c }
+			#galaxy-settings :focus-visible { outline:2px solid #b8f5e8; outline-offset:2px }
+			.gs-panel { width:min(302px,94vw); margin-top:7px; padding:16px; max-height:calc(100vh - 160px); max-height:calc(100dvh - 160px); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin }
+			.gs-panel label { display:flex; justify-content:space-between; align-items:center }
+			.gs-panel output { font-variant-numeric:tabular-nums; color:#b8f5e8 }
+			.gs-panel input[type=range] { display:block; width:100%; margin:0 0 6px; height:26px; cursor:pointer; accent-color:#b8f5e8 }
+			.gs-row { display:flex; gap:6px }
+			.gs-row > * { flex:1; min-width:0 }
+			.gs-colours, .gs-actions { margin-top:12px; border-top:1px solid #a7ceef35; padding-top:12px }
+			.gs-colours label { flex-direction:column; gap:5px; font-size:12px }
+			.gs-colours input { width:100%; height:28px; border:0; padding:0; background:none; cursor:pointer }
+			.gs-colours input::-webkit-color-swatch { border:0; border-radius:6px }
+			.gs-row button { padding:9px 4px; font-size:12px; white-space:nowrap }
+			.gs-row [data-palette]::before { content:''; display:block; height:4px; border-radius:5px; margin:0 8px 6px; background:var(--palette) }
+			#gs-copy { background:#b8f5e8; color:#05171a }
+			#gs-link { width:100%; margin-top:10px; color:inherit; background:#02040a; border:1px solid #a7ceef35; padding:6px }
+			#gs-status:not(:empty) { margin-top:10px; font-size:12px; color:#b8f5e8 }
+			@media(max-width:720px) {
+				#galaxy-settings { top:101px; left:14px }
+				.gs-panel { width:min(302px,100vw - 28px) }
+			}
 		</style>
 	</head>
 	<body>
@@ -48,6 +76,10 @@
 				<div><dt>Stars</dt><dd><select id="population" aria-label="Moving stars">
 					<option value="1">1,000,000</option><option value="2">2,000,000</option>
 					<option value="4">4,000,000</option><option value="8">8,000,000</option>
+					<optgroup label="Procedural catalogues">
+						<option value="20">20M procedural</option><option value="100">100M procedural</option>
+						<option value="1000">1B procedural</option>
+					</optgroup>
 				</select></dd></div>
 				<div><dt>Lit cells</dt><dd id="cells">…</dd></div>
 				<div><dt>Avg. per cell</dt><dd id="factor">…</dd></div>
@@ -58,18 +90,47 @@
 			<div id="caption"></div>
 			<nav>
 				<button id="pause" aria-label="Pause or resume motion">Pause</button>
-				<button id="beauty">Galaxy</button>
+				<button id="auto">Auto LOD</button>
+				<button id="beauty">Stars</button>
 				<button id="grid">Grid</button>
 				<button id="merged">Merged</button>
+				<button id="clouds">Dust only</button>
 				<button id="dust">Dust light</button>
 				<button id="smooth" aria-pressed="true">Smooth</button>
 				<button id="compare">Compare</button>
+				<button id="zoom">Zoom in</button>
 				<button id="fly">Fly through</button>
 				<button id="reset">Reset</button>
 			</nav>
 			<div id="timing">Preparing the first frame</div>
 		</footer>
 		<div role="status" id="hint">Preparing the stars…</div>
+		<details id="galaxy-settings">
+			<summary>Galaxy settings</summary>
+			<div class="gs-panel">
+				<label for="gs-arms">Spiral arms<output for="gs-arms" id="gs-arms-value"></output></label>
+				<input type="range" id="gs-arms" min="1" max="8" step="1" value="4">
+				<label for="gs-twist">Twist<output for="gs-twist" id="gs-twist-value"></output></label>
+				<input type="range" id="gs-twist" min="0.4" max="1.8" step="0.01" value="1">
+				<label for="gs-spread">Spread<output for="gs-spread" id="gs-spread-value"></output></label>
+				<input type="range" id="gs-spread" min="0.3" max="2" step="0.01" value="1">
+				<label for="gs-speed">Orbit speed<output for="gs-speed" id="gs-speed-value"></output></label>
+				<input type="range" id="gs-speed" min="-2" max="2" step="0.05" value="1">
+				<div class="gs-row gs-colours">
+					<label>Core<input type="color" id="gs-core" value="#ffb463"></label>
+					<label>Arms<input type="color" id="gs-armsColor" value="#528bff"></label>
+					<label>Knots<input type="color" id="gs-knots" value="#e975b4"></label>
+				</div>
+				<div class="gs-row" role="group" aria-label="Colour presets">
+					<button data-palette="#ffb463 #528bff #e975b4" style="--palette:linear-gradient(100deg,#ffb463,#528bff,#e975b4)">Asteria</button>
+					<button data-palette="#fff5af #50d9bf #8c7cff" style="--palette:linear-gradient(100deg,#fff5af,#50d9bf,#8c7cff)">Aurora</button>
+					<button data-palette="#fff1bc #ff7245 #e42f70" style="--palette:linear-gradient(100deg,#fff1bc,#ff7245,#e42f70)">Ember</button>
+				</div>
+				<div class="gs-row gs-actions"><button id="gs-reset">Reset settings</button><button id="gs-copy">Copy link</button></div>
+				<input type="text" readonly hidden aria-label="Galaxy link" id="gs-link">
+				<div role="status" id="gs-status"></div>
+			</div>
+		</details>
 		<script type="importmap">
 			{
 				"imports": {
@@ -84,23 +145,189 @@
 			import * as THREE from 'three/webgpu';
 			import {
 				attributeArray, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
-				instancedArray, mix, pass, positionLocal, positionWorld, screenUV, sin, smoothstep,
-				texture, texture3D, textureStore, ivec3, storage, uint, uniform, uv, varying, vec3, vec4
+				instancedArray, mix, pass, positionGeometry, positionLocal, positionWorld, screenUV, sin, smoothstep,
+				texture, texture3D, textureStore, ivec3, storage, uint, uniform, uniformArray, uv, varying, vec3, vec4
 			} from 'three/tsl';
 			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { ProgressiveLights } from 'three/addons/lighting/ProgressiveLights.js';
 			import { ManyLights } from 'three/addons/lighting/ManyLights.js';
 			import { LightBins } from 'three/addons/lighting/LightBins.js';
 			import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 
 			const query = new URLSearchParams( location.search );
 			const el = id => document.getElementById( id );
+			const design = { arms: 4, twist: 1, spread: 1, speed: 1, core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
+
+			( () => {
+
+				const panel = el( 'galaxy-settings' );
+				const defaults = { ...design };
+				const keys = Object.keys( design );
+				const status = el( 'gs-status' );
+				const link = el( 'gs-link' );
+
+				function show( key ) {
+
+					el( 'gs-' + key ).value = design[ key ];
+					const output = el( 'gs-' + key + '-value' );
+					if ( output ) output.value = key === 'arms' ? design.arms : design[ key ].toFixed( 2 ) + '×';
+
+				}
+
+				function designURL() {
+
+					const url = new URL( location.href );
+					url.search = query.toString();
+					return url.href;
+
+				}
+
+				function update() {
+
+					link.hidden = true;
+					status.textContent = '';
+					for ( const key of keys ) {
+
+						show( key );
+						if ( design[ key ] === defaults[ key ] ) query.delete( key );
+						else query.set( key, String( design[ key ] ).replace( /^#/, '' ) );
+
+					}
+
+					applyDesign();
+					// Local files and rate-limited history updates can still use Copy link.
+					try {
+
+						history.replaceState( history.state, '', designURL() );
+
+					} catch {
+
+						// The link is still available in the settings panel.
+
+					}
+
+				}
+
+				for ( const key of keys ) {
+
+					const input = el( 'gs-' + key );
+					const value = query.get( key )?.trim();
+					if ( input.type === 'range' && value && Number.isFinite( Number( value ) ) ) {
+
+						input.value = String( Number( value ) ); // Native range clamps and rounds to its step.
+						design[ key ] = input.valueAsNumber;
+
+					} else if ( input.type === 'color' && /^#?[a-f0-9]{6}$/i.test( value || '' ) ) {
+
+						design[ key ] = '#' + value.slice( - 6 ).toLowerCase();
+
+					}
+
+					show( key );
+					input.addEventListener( 'input', () => {
+
+						design[ key ] = input.type === 'range' ? input.valueAsNumber : input.value;
+						update();
+
+					} );
+
+				}
+
+				for ( const button of panel.querySelectorAll( '[data-palette]' ) ) {
+
+					button.addEventListener( 'click', () => {
+
+						[ design.core, design.armsColor, design.knots ] = button.dataset.palette.split( ' ' );
+						update();
+
+					} );
+
+				}
+
+				el( 'gs-reset' ).addEventListener( 'click', () => {
+
+					Object.assign( design, defaults );
+					update();
+
+				} );
+
+				el( 'gs-copy' ).addEventListener( 'click', async () => {
+
+					const url = designURL();
+					const local = location.protocol === 'file:' ? ' This link needs the same local file.' : '';
+					let copied = false;
+					try {
+
+						await navigator.clipboard.writeText( url );
+						copied = true;
+
+					} catch {
+
+						link.value = url;
+						link.hidden = false;
+						link.select();
+						try {
+
+							copied = document.execCommand( 'copy' );
+
+						} catch {
+
+							// The link is still available in the settings panel.
+
+						}
+
+						if ( copied ) el( 'gs-copy' ).focus();
+
+					}
+
+					link.hidden = copied;
+					status.textContent = ( copied ? 'Link copied.' : 'Copy the selected link.' ) + local;
+
+				} );
+
+				document.addEventListener( 'pointerdown', event => {
+
+					if ( ! panel.contains( event.target ) ) panel.open = false;
+
+				} );
+				document.addEventListener( 'keydown', event => {
+
+					if ( panel.open && event.key === 'Escape' ) {
+
+						event.stopPropagation();
+						panel.open = false;
+						panel.querySelector( 'summary' ).focus();
+
+					}
+
+				}, true );
+
+			} )();
+
 			const population = el( 'population' );
-			population.value = [ '1', '2', '4', '8' ].includes( query.get( 'millions' ) ) ? query.get( 'millions' ) : '1';
-			const count = Number( population.value ) * 1000000;
+			population.value = [ '1', '2', '4', '8', '20', '100', '1000' ].includes( query.get( 'millions' ) ) ? query.get( 'millions' ) : '1';
+			const catalogueSize = Number( population.value ) * 1000000;
+			const procedural = catalogueSize > 8000000;
+			const count = procedural ? 1000000 : catalogueSize;
+			const members = catalogueSize / count;
+
+			if ( procedural ) {
+
+				el( 'factor' ).previousElementSibling.textContent = 'Groups / cell';
+				el( 'beauty' ).textContent = 'Seeds';
+				el( 'zoom' ).title = 'Resolve stars inside a procedural group';
+
+			}
+
 			const gain = 1000000 / count;
 			population.onchange = () => {
 
 				query.set( 'millions', population.value );
+				query.set( 'view', mode );
+				query.set( 'smooth', smoothing.value ? '1' : '0' );
+				query.delete( 'fly' );
+				query.delete( 'compare' );
+				query.delete( 'zoom' );
 				location.search = query.toString();
 
 			};
@@ -113,7 +340,7 @@
 			scene.background = new THREE.Color( 0x03050d );
 			const controls = new OrbitControls( camera, renderer.domElement );
 			controls.minDistance = 1;
-			controls.maxDistance = 680;
+			controls.maxDistance = 1250;
 			controls.enableDamping = true;
 			const timer = new THREE.GPUTimer( renderer );
 			const time = uniform( 0 ), focal = uniform( 1 ), opacity = uniform( 1 );
@@ -150,30 +377,33 @@
 				const bulge = component < 0.105;
 				const field = component > 0.785;
 				const u = random(), v = random();
-				const r = bulge ? 0.24 + 22 * u ** 1.17 : 6 + 101 * ( 0.15 * u + 0.85 * ( u + v ) * 0.5 );
-				const arm = Math.floor( random() * 4 );
+				// A Gaussian bulge has finite density on the axis. A uniform radial
+				// distribution creates an artificial vertical column at the centre.
+				const r = bulge ? 7.2 * Math.sqrt( - 2 * Math.log( 1 - 0.99 * u ) ) : 6 + 101 * ( 0.15 * u + 0.85 * ( u + v ) * 0.5 );
+				const sector = random();
+				const arm = Math.floor( sector * 4 );
 				const braid = Math.sin( r * 0.137 + arm * 8.2 ) * 0.114 + Math.sin( r * 0.5 + arm ) * 0.036 + Math.sin( r * 1.35 ) * 0.009;
 				const lane = random() < 0.24;
 				const spread = noise() * ( 0.18 + 1.4 / r ) * ( lane ? 0.38 : 1 );
-				const phase = arm * half / 2 + 3.7 * Math.log( 1 + r / 14 ) + braid + spread + ( lane ? 0.36 + Math.cos( r * 0.24 + arm ) * 0.08 : 0 );
+				const phase = braid + spread + ( lane ? 0.36 + Math.cos( r * 0.24 + arm ) * 0.08 : 0 );
 				const theta = bulge || field ? random() * turn : phase;
-				const h = noise() * ( bulge ? 3.8 : field ? 4.5 : 0.86 + 0.014 * r );
+				const h = noise() * ( bulge ? 4.7 : field ? 4.5 : 0.86 + 0.014 * r );
 				const hot = random(), spark = random() ** 14;
 				const knot = Math.sin( r * 0.31 + arm * 6.8 ) + Math.sin( r * 1.21 - 2 * arm ) * 0.45;
 				const warm = bulge || r < 18 + 21 * random() || lane && random() < 0.34;
 				const index = warm ? ( hot < 0.46 ? 0 : hot < 0.78 ? 1 : 2 ) :
 					knot > 0.86 && hot < 0.56 ? 6 : ( hot < 0.18 ? 7 : hot < 0.37 ? 3 : hot < 0.76 ? 4 : 5 );
-				const tint = palette[ index ];
+
 				const energy = gain * ( 0.084 + 0.43 * random() ** 3 + 1.28 * spark ) *
-					( field ? 0.32 : bulge ? 0.33 : 0.63 + 0.36 * knot );
+					( field ? 0.32 : bulge ? 0.26 : 0.63 + 0.36 * knot );
 				const j = i * 4;
 				orbits[ j ] = r;
 				orbits[ j + 1 ] = theta;
 				orbits[ j + 2 ] = h;
 				orbits[ j + 3 ] = random() * turn;
-				colours[ j ] = tint.r * energy;
-				colours[ j + 1 ] = tint.g * energy;
-				colours[ j + 2 ] = tint.b * energy;
+				colours[ j ] = energy;
+				colours[ j + 1 ] = index;
+				colours[ j + 2 ] = bulge || field ? - 1 : sector;
 				colours[ j + 3 ] = spark;
 
 			}
@@ -182,19 +412,65 @@
 			const colorData = instancedArray( colours, 'vec4' ).toReadOnly();
 			const moved = attributeArray( count, 'vec4' );
 			const positions = storage( moved.value, 'vec4', count ).toReadOnly();
+			const armCount = uniform( 4 ), twist = uniform( 1 ), spread = uniform( 1 );
+			const tints = uniformArray( palette, 'color' );
+			const restFrame = uniform( 0 );
+			let rebuild = true;
+
+			function applyDesign() {
+
+				armCount.value = design.arms;
+				twist.value = design.twist;
+				spread.value = design.spread;
+				const white = new THREE.Color( 0xffffff );
+				palette[ 0 ].set( design.core );
+				palette[ 1 ].copy( palette[ 0 ] ).lerp( white, 0.46 );
+				palette[ 2 ].copy( palette[ 0 ] ).lerp( white, 0.76 );
+				palette[ 4 ].set( design.armsColor );
+				palette[ 3 ].copy( palette[ 4 ] ).lerp( white, 0.22 );
+				palette[ 5 ].copy( palette[ 4 ] ).lerp( white, 0.48 );
+				palette[ 6 ].set( design.knots );
+				palette[ 7 ].copy( palette[ 4 ] ).lerp( palette[ 6 ], 0.33 );
+				rebuild = true;
+
+			}
+
+			applyDesign();
+			const winding = time.div( time.abs().add( 32 ) ).mul( 1.6 );
+			const turnAt = r => time.mul( 0.062 ).add( winding.mul( r.div( 108 ).oneMinus() ) );
 			const advance = Fn( () => {
 
 				const p = seedData.element( instanceIndex ).toVar();
-				// Outer arms wind toward increasing angles. Rotate the other way so they trail.
-				// Bound the extra inner rotation to keep the illustration readable over time.
-				const shear = time.div( time.add( 32 ) ).mul( 1.6 );
-				const angle = p.y.sub( time.mul( 0.062 ) ).sub( shear.mul( p.x.div( 108 ).oneMinus() ) );
-				const y = p.z.add( sin( time.mul( 0.21 ).add( p.w ) ).mul( 0.42 ) );
-				moved.element( instanceIndex ).assign( vec4( cos( angle ).mul( p.x ), y, sin( angle ).mul( p.x ), 1 ) );
+				const sector = colorData.element( instanceIndex ).z;
+				const base = sector.mul( armCount ).floor().mul( turn ).div( armCount );
+				const spiral = base.add( p.x.div( 14 ).add( 1 ).log().mul( 3.7 ).mul( twist ) ).add( p.y.mul( spread ) );
+				const angle = sector.lessThan( 0 ).select( p.y, spiral ).sub( turnAt( p.x ).mul( restFrame.oneMinus() ) );
+				const y = p.z.add( sin( time.mul( 0.21 ).mul( restFrame.oneMinus() ).add( p.w ) ).mul( 0.42 ) );
+				moved.element( instanceIndex ).assign( vec4( cos( angle ).mul( p.x ), y, sin( angle ).mul( p.x ), p.x ) );
 
 			} )().compute( count ).setName( 'Stellar orbits' );
 
-			const star = i => ( { position: positions.element( i ).xyz, intensity: colorData.element( i ).rgb } );
+			const radiance = i => {
+
+				const c = colorData.element( i );
+				return tints.element( uint( c.y ) ).rgb.mul( c.x );
+
+			};
+
+			const star = i => ( { position: positions.element( i ).xyz, intensity: radiance( i ) } );
+
+			// Auto LOD keeps the lighting volume in the rotating disc's coordinates.
+			// All stars contribute once per layout. Only visible sprites need detail.
+			const orbiting = i => {
+
+				const p = positions.element( i );
+				const angle = turnAt( p.w );
+				const position = vec3( cos( angle ).mul( p.x ).add( sin( angle ).mul( p.z ) ), p.y,
+					cos( angle ).mul( p.z ).sub( sin( angle ).mul( p.x ) ) );
+				return { position, intensity: radiance( i ) };
+
+			};
+
 			const bins = new LightBins( { min, max, count, emitter: star, spacing: binSize, maxIntensity: 2.1 * gain } );
 			const settings = { min, max, spacing: 2.5, radius: 5 };
 			const grid = new ManyLights( { ...settings, count: bins.count, emitter: bins.emitter, maxIntensity: 640 } );
@@ -224,15 +500,16 @@
 			triangle.setAttribute( 'uv', new THREE.Float32BufferAttribute( [ - 1.732051, - 1, 1.732051, - 1, 0, 2 ], 2 ) );
 
 
-			function lights( amount, center, rgb, radius, rays = false ) {
+			function lights( amount, center, rgb, radius, rays = false, geometry = triangle ) {
 
 				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
 				const pixel = cameraViewMatrix.mul( vec4( center, 1 ) ).z.negate().max( 0.001 ).div( focal );
-				const size = radius.div( pixel ).min( rays ? 8 : 5 );
+				const size = radius.div( pixel ).min( geometry !== triangle ? 9 : rays ? 8 : 5 );
 				const area = size.pow2().add( 0.64 );
 				const offset = cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz;
 				mat.positionNode = center.add( offset.mul( pixel.mul( area.sqrt() ).mul( rays ? 9 : 2.8 ) ) );
-				const energy = varying( rgb.mul( size.pow2().div( area ) ) );
+				const boost = geometry === triangle ? float( 1 ) : smoothstep( 2, 7, size ).mul( 1.6 / Math.sqrt( gain ) ).add( 1 );
+				const energy = varying( rgb.mul( size.pow2().div( area ) ).mul( boost ) );
 				const d = uv().dot( uv() );
 				let profile = d.mul( rays ? - 81 : - 7.84 ).exp();
 
@@ -243,13 +520,68 @@
 
 				}
 
+				if ( geometry !== triangle ) {
+
+					// Keep a resolved core inside the halo, with the same profile integral.
+					const core = d.mul( - 155 ).exp().mul( 9.2 );
+					const halo = profile.mul( 0.43 ).add( d.mul( - 1.5 ).exp().mul( 0.02 ) );
+					profile = mix( profile, core.add( halo ), smoothstep( 2, 6, varying( size ) ) );
+
+				}
+
 				mat.colorNode = energy.mul( profile );
-				const mesh = new THREE.Mesh( triangle, mat );
+				const mesh = new THREE.Mesh( geometry, mat );
 				mesh.count = amount;
 				mesh.frustumCulled = false;
 				scene.add( mesh );
 
 				return mesh;
+
+			}
+
+			let hierarchy, automatic;
+			let quality = 1;
+
+			function createHierarchy() {
+
+				// Members are addressed by integer ID, independent of draw order or
+				// camera pose. The light grid uses the integrated group at its anchor.
+				const member = ( seedId, child, parent ) => {
+
+					const key = seedId.mul( uint( members ) ).add( child );
+					const offset = k => hash( key.mul( uint( 7 ) ).add( k ) );
+					const delta = vec3( offset( 1 ), offset( 2 ), offset( 3 ) ).add(
+						vec3( offset( 4 ), offset( 5 ), offset( 6 ) ) ).sub( 1 ).mul( 0.36 );
+					const angle = turnAt( positions.element( seedId ).w );
+					const shifted = vec3( cos( angle ).mul( delta.x ).add( sin( angle ).mul( delta.z ) ), delta.y,
+						cos( angle ).mul( delta.z ).sub( sin( angle ).mul( delta.x ) ) );
+					const position = child.equal( 0 ).select( parent.position, parent.position.add( shifted ) );
+					return { position, intensity: parent.intensity };
+
+				};
+
+				hierarchy = new ProgressiveLights( {
+					count, emitter: orbiting, spacing: 0.29 * gain, budget: count === 1000000 ? count : 600000,
+					members, member, detail: 0.009, radius: procedural ? 0.63 : 0
+				} );
+				const resolved = hierarchy.emitter( instanceIndex );
+				const spark = colorData.element( resolved.id ).w;
+				const radius = spark.mul( 0.103 ).add( 0.043 );
+				let light = resolved.intensity;
+				if ( procedural ) {
+
+					// Exposure for the visible stars only. Keep the anchor legible
+					// and give newly resolved companions a range of magnitudes.
+					const depth = cameraViewMatrix.mul( vec4( orbiting( resolved.id ).position, 1 ) ).z.negate().max( 0.001 );
+					const area = focal.mul( 0.009 ).div( depth ).pow2().clamp( 1, members );
+					const magnitude = hash( resolved.id.mul( uint( members ) ).add( resolved.child ) ).pow( 10 );
+					const lift = area.sqrt().mul( magnitude.mul( 4.5 ).add( 0.32 ) );
+					light = light.mul( resolved.child.equal( 0 ).select( area.mul( 0.65 ).add( 0.35 ), lift ) );
+
+				}
+
+				const geometry = triangle.clone().setIndirect( hierarchy.indirect );
+				automatic = lights( count, resolved.position, light.mul( 0.6 ), radius, false, geometry );
 
 			}
 
@@ -266,7 +598,8 @@
 			const markers = lights( bins.count, beacon.position, beacon.intensity.div( strength.add( 0.001 ) ).mul( tracers ).mul( 2.1 ),
 				strength.add( 1 ).log2().mul( 0.085 ).add( 0.1 ) );
 			const brightId = instanceIndex.mul( 353 );
-			const glints = lights( Math.floor( count / 353 ), star( brightId ).position, star( brightId ).intensity.mul( 4.1 ).mul( opacity ), float( 0.24 ), true );
+			const glint = mix( star( brightId ).position, orbiting( brightId ).position, restFrame );
+			const glints = lights( Math.floor( count / 353 ), glint, radiance( brightId ).mul( 4.1 ).mul( opacity ), float( 0.24 ), true );
 			// A tiling, multi-octave density field. Independent of the light sources,
 			// so switching between the two injections leaves the dust in place.
 			function clouds() {
@@ -323,11 +656,20 @@
 			dust.count = 5;
 			dust.frustumCulled = false;
 			const level = float( instanceIndex ).sub( 2 );
-			gas.positionNode = positionLocal.add( vec3( 0, level.mul( 1.45 ), 0 ) );
-			const st = positionWorld.xz.mul( 0.017 ).add( positionWorld.y.mul( 0.029 ) );
+			// Carry each dust layer around the disc with the same angular law
+			// as the stars. The cached field follows the disc. Diagnostic modes use world space.
+			const rest = positionGeometry.add( vec3( 0, level.mul( 1.45 ), 0 ) );
+			const orbit = turnAt( rest.xz.length() );
+			gas.positionNode = vec3(
+				cos( orbit ).mul( rest.x ).add( sin( orbit ).mul( rest.z ) ),
+				rest.y,
+				cos( orbit ).mul( rest.z ).sub( sin( orbit ).mul( rest.x ) )
+			);
+			const st = varying( rest.xz.mul( 0.017 ).add( rest.y.mul( 0.029 ) ) );
 			const cloud = texture( noiseMap, st ).r.mul( 0.68 ).add( texture( noiseMap, st.mul( 3.8 ) ).r.mul( 0.26 ) );
 			const density = cloud.pow( 3.3 ).mul( varying( level.abs().mul( - 0.26 ).add( 1 ) ) ).mul( dustPower );
-			const diffuse = volume => volume.irradiance( positionWorld, vec3( 0 ) );
+			const samplePosition = mix( positionWorld, varying( rest ), restFrame );
+			const diffuse = volume => volume.irradiance( samplePosition, vec3( 0 ) );
 			// Filter at probe resolution, independent of viewport size and the number of
 			// dust layers. Four half-texel offsets give a separable tent in the disc.
 			const size = max.clone().sub( min ).divideScalar( settings.spacing ).ceil().addScalar( 1 );
@@ -345,9 +687,10 @@
 				textureStore( filtered, pixel, vec4( tent, 1 ) );
 
 			} )().compute( size.x * size.y * size.z ).setName( 'Dust smoothing' );
-			const coords = positionWorld.sub( vec3( min ) ).div( settings.spacing ).add( 0.5 ).div( vec3( size ) );
+			const coords = samplePosition.sub( vec3( min ) ).div( settings.spacing ).add( 0.5 ).div( vec3( size ) );
 			const dustLight = mix( diffuse( grid ), texture3D( filtered, coords, 0 ).rgb, smoothing );
-			const tint = density.mul( 0.12 );
+			const clearCore = smoothstep( 1, 18, samplePosition.xz.length() ).mul( 0.45 ).add( 0.55 );
+			const tint = density.mul( 0.12 ).mul( clearCore );
 			const near = smoothstep( 7, 17, positionWorld.distance( eye ) ).oneMinus().mul( useLocal );
 			const mergedGas = mix( dustLight, diffuse( local ), near ).mul( tint );
 			gas.colorNode = mergedGas;
@@ -367,12 +710,14 @@
 			const beauty = pass( scene, camera ).getTextureNode();
 			pipeline.outputNode = beauty.add( bloom( beauty, 0.52, 0.52, 0.28 ) );
 
-			let mode = 'beauty', frozen = false, comparing = false, flying = false, dustOn = true;
+			let mode = 'auto', zooming = false, zoomTime = 0, frozen = matchMedia( '(prefers-reduced-motion: reduce)' ).matches, comparing = false, flying = false, dustOn = true;
 			let seconds = 0, flightTime = 0, amount = 0, raw, dirty = true;
 			const lastEye = new THREE.Vector3( Infinity, 0, 0 );
-			let running = false, nextCount = 0, reading = false, occupied = 0;
+			let pending = 0, nextCount = 0, reading = false, occupied = 0;
 			const info = {
-				beauty: 'Drag to orbit · Scroll to zoom · H hides controls',
+				clouds: 'Dust only · The spiral arms carry the clouds through the light field.',
+				auto: procedural ? 'One million groups · Zoom in to reveal up to ' + members + ' stars per group' : 'Zoom in to reveal individual stars along the spiral arms.',
+				beauty: procedural ? 'One anchor per group · Select Auto LOD to resolve the stars' : 'Drag to orbit · Scroll to zoom · H hides controls',
 				grid: 'The cells stay still as the stars cross their boundaries.',
 				merged: 'One point per lit cell, placed by brightness and sized by combined intensity.'
 			};
@@ -384,6 +729,20 @@
 				camera.aspect = innerWidth / innerHeight;
 				camera.updateProjectionMatrix();
 				focal.value = renderer.domElement.height * camera.projectionMatrix.elements[ 5 ] / 2;
+
+			}
+
+			// A persistent star in a spiral arm. Track its actual orbit during the
+			// approach so it stays centred even when its neighbours move.
+			let focus = 0;
+			for ( let j = 0; j < orbits.length; j += 4 ) {
+
+				if ( orbits[ j ] > 56 && orbits[ j ] < 65 && Math.abs( orbits[ j + 2 ] ) < 1 && colours[ j + 3 ] > 0.85 ) {
+
+					focus = j;
+					break;
+
+				}
 
 			}
 
@@ -402,7 +761,10 @@
 				el( 'pause' ).textContent = frozen || comparing ? 'Play' : 'Pause';
 				el( 'smooth' ).setAttribute( 'aria-pressed', !! smoothing.value );
 				el( 'smooth' ).disabled = ! dustOn;
+				el( 'dust' ).disabled = mode === 'clouds';
 				el( 'dust' ).setAttribute( 'aria-pressed', dustOn );
+				el( 'zoom' ).setAttribute( 'aria-pressed', zooming );
+				el( 'zoom' ).textContent = zooming ? ( zoomTime >= 13 ? 'Release star' : 'Stop zoom' ) : 'Zoom in';
 				el( 'fly' ).setAttribute( 'aria-pressed', flying );
 				el( 'compare' ).setAttribute( 'aria-pressed', comparing );
 				el( 'divide' ).hidden = ! comparing;
@@ -417,6 +779,7 @@
 				comparing = active;
 				if ( comparing ) {
 
+					zooming = false;
 					mode = 'beauty';
 					flying = false;
 					dustOn = true;
@@ -439,7 +802,17 @@
 			function choose( value ) {
 
 				compare( false );
+				zooming = false;
 				mode = value;
+				if ( mode === 'clouds' ) {
+
+					rebuild = true;
+
+					dustOn = true;
+					dirty = true;
+
+				}
+
 				interfaceState();
 
 			}
@@ -451,7 +824,7 @@
 				seconds = 0;
 				dirty = true;
 				frozen = false;
-				choose( 'beauty' );
+				choose( 'auto' );
 				home();
 
 			}
@@ -460,6 +833,16 @@
 
 				for ( const id of Object.keys( info ) ) el( id ).onclick = () => choose( id );
 				el( 'reset' ).onclick = reset;
+				controls.addEventListener( 'start', () => {
+
+					if ( zooming ) {
+
+						zooming = false;
+						interfaceState();
+
+					}
+
+				} );
 				el( 'compare' ).onclick = () => compare( ! comparing );
 				el( 'pause' ).onclick = () => {
 
@@ -490,6 +873,7 @@
 
 					compare( false );
 					dustOn = ! dustOn;
+					rebuild = true;
 					dirty = true;
 					interfaceState();
 
@@ -502,7 +886,27 @@
 
 				};
 
+				el( 'zoom' ).onclick = () => {
+
+					const start = ! zooming;
+					choose( 'auto' );
+					flying = false;
+					zooming = start;
+					if ( start ) {
+
+						zoomTime = 0;
+						frozen = false;
+						home();
+
+					}
+
+					interfaceState();
+
+				};
+
 				el( 'fly' ).onclick = () => {
+
+					zooming = false;
 
 					compare( false );
 					flying = ! flying;
@@ -550,13 +954,33 @@
 
 				if ( ! frozen && ! comparing ) {
 
-					seconds += dt;
+					seconds += dt * design.speed;
 					flightTime += dt;
 					dirty = true;
 
 				}
 
-				if ( flying ) {
+				if ( zooming ) {
+
+					const approaching = zoomTime < 13;
+					if ( ! frozen ) zoomTime += dt;
+					const p = Math.min( zoomTime / 13, 1 );
+					const u = THREE.MathUtils.smoothstep( p, 0, 1 );
+					const start = Math.min( 1100, Math.max( 510, 540 / camera.aspect ) );
+					const distance = start * Math.pow( ( procedural ? 1.4 : 2.8 ) / start, u );
+					const r = orbits[ focus ];
+					const sector = colours[ focus + 2 ];
+					const phase = sector < 0 ? orbits[ focus + 1 ] : Math.floor( sector * design.arms ) * turn / design.arms +
+						3.7 * Math.log( 1 + r / 14 ) * design.twist + orbits[ focus + 1 ] * design.spread;
+					const angle = phase - 0.062 * seconds - 1.6 * seconds / ( Math.abs( seconds ) + 32 ) * ( 1 - r / 108 );
+					const y = orbits[ focus + 2 ] + 0.42 * Math.sin( orbits[ focus + 3 ] );
+					const track = THREE.MathUtils.smoothstep( p, 0, 0.66 );
+					controls.target.set( r * Math.cos( angle ), y, r * Math.sin( angle ) ).multiplyScalar( track );
+					camera.position.set( 0.09, 0.64 + 0.24 * u, 0.77 ).setLength( distance ).add( controls.target );
+					camera.lookAt( controls.target );
+					if ( p === 1 && approaching ) interfaceState();
+
+				} else if ( flying ) {
 
 					const p = Math.min( 1, flightTime / 26 );
 					const k = Math.sin( half * p ) ** 2;
@@ -579,18 +1003,30 @@
 				}
 
 				const goal = mode === 'merged' ? 1 : 0;
+				if ( mode === 'auto' || mode === 'clouds' ) amount = 0;
 				amount += Math.sign( goal - amount ) * Math.min( Math.abs( goal - amount ), dt * 1.4 );
 				collapse.value = THREE.MathUtils.smoothstep( amount, 0, 1 );
 				opacity.value = ( 1 - THREE.MathUtils.smoothstep( amount, 0.32, 0.95 ) ) * ( comparing ? 0.045 : mode === 'grid' ? 0.46 : 1 );
 				tracers.value = mode === 'grid' ? 0.48 : THREE.MathUtils.smoothstep( amount, 0.45, 1 );
-				points.visible = glints.visible = opacity.value > 0;
+				const auto = mode === 'auto';
+				if ( auto && ! hierarchy ) createHierarchy();
+				if ( automatic ) automatic.visible = auto;
+				points.visible = ! auto && mode !== 'clouds' && opacity.value > 0;
+				glints.visible = points.visible || auto;
 				markers.visible = tracers.value > 0;
 				boxes.visible = mode === 'grid';
 				dustPower.value = comparing ? 1.5 : mode === 'grid' ? 0.16 : 1 - 0.82 * amount;
 				dust.visible = dustOn;
-				if ( dirty ) {
+				const altitude = Math.abs( camera.position.y );
+				const exposure = THREE.MathUtils.smoothstep( altitude, 1, 88 );
+				renderer.toneMappingExposure = auto || mode === 'clouds' ? 0.17 + 0.83 * exposure : 1;
+				time.value = seconds;
+				const cached = auto || mode === 'clouds';
+				const refresh = rebuild || restFrame.value !== Number( cached ) || ( dirty && ! cached );
+				if ( refresh ) {
 
-					time.value = seconds;
+					restFrame.value = Number( cached );
+					rebuild = false;
 					renderer.compute( advance );
 					bins.update( renderer );
 					if ( dustOn ) {
@@ -605,9 +1041,15 @@
 
 				}
 
-				const active = ! comparing && dustOn && Math.abs( camera.position.y ) < 34 && camera.position.length() < 130;
+				if ( auto ) {
+
+					hierarchy.update( renderer, camera, renderer.domElement.height, quality );
+
+				}
+
+				const active = ! cached && ! comparing && dustOn && Math.abs( camera.position.y ) < 34 && camera.position.length() < 130;
 				useLocal.value = active ? 1 : 0;
-				if ( active && ( ! frozen || ! lastEye.equals( camera.position ) ) ) {
+				if ( active && ( ! frozen || ! lastEye.equals( camera.position ) || refresh ) ) {
 
 					eye.value.copy( camera.position );
 					lastEye.copy( camera.position );
@@ -623,11 +1065,12 @@
 
 				if ( ! navigator.gpu || ! await navigator.gpu.requestAdapter() ) throw new Error( 'Hardware WebGPU is required. Open in a WebGPU browser.' );
 				await renderer.init();
+				if ( ! renderer.backend.isWebGPUBackend ) throw new Error( 'WebGPU is required.' );
 				document.body.appendChild( renderer.domElement );
 				resize();
 				home();
 				actions();
-				choose( Object.hasOwn( info, query.get( 'view' ) ) ? query.get( 'view' ) : 'beauty' );
+				choose( Object.hasOwn( info, query.get( 'view' ) ) ? query.get( 'view' ) : 'auto' );
 				if ( query.has( 'clean' ) ) document.body.classList.add( 'clean' );
 				if ( query.has( 'time' ) ) {
 
@@ -636,6 +1079,9 @@
 
 				}
 
+				if ( query.has( 'zoom' ) && ! frozen ) el( 'zoom' ).click();
+				if ( query.has( 'fly' ) && ! frozen ) el( 'fly' ).click();
+				if ( query.has( 'compare' ) ) compare( true );
 				amount = mode === 'merged' ? 1 : 0;
 				interfaceState();
 				frame( 0 );
@@ -645,7 +1091,12 @@
 				if ( query.has( 'benchmark' ) ) {
 
 					window.galaxy = {
-						renderer, timer, frame, countBins, camera, controls, bins, positions, colorData, count, smoothing,
+						renderer, timer, frame, countBins, camera, controls, bins, positions, colorData, count, catalogueSize, smoothing,
+						get hierarchy() {
+
+							return hierarchy;
+
+						},
 						get nearby() {
 
 							return useLocal.value;
@@ -667,13 +1118,24 @@
 				}
 
 				let last = performance.now(), mark = last, frames = 0, sum = 0, samples = 0;
-				renderer.setAnimationLoop( async () => {
+				let smoothed = 1 / 60;
+				renderer.setAnimationLoop( () => {
 
-					if ( running ) return;
-					running = true;
+					// Overlap CPU work with the GPU, without building a long input queue.
+					if ( pending >= 2 || document.hidden ) return;
+					pending ++;
 					const now = performance.now();
 					const dt = Math.min( 0.05, ( now - last ) / 1000 );
 					last = now;
+					if ( mode === 'auto' && ! frozen ) {
+
+						smoothed += ( dt - smoothed ) * 0.08;
+						// A dead band and slow recovery prevent oscillation at the target.
+						if ( smoothed > 0.027 ) quality = Math.max( 0.32, quality - dt * 0.65 );
+						if ( smoothed < 0.021 ) quality = Math.min( 1, quality + dt * 0.12 );
+
+					}
+
 					const measure = frames % 8 === 0;
 					if ( measure ) timer.begin();
 					frame( dt );
@@ -688,9 +1150,9 @@
 
 					} );
 
-					if ( now >= nextCount && ! reading && ! comparing && ! frozen ) {
+					if ( now >= nextCount && ! reading && ! comparing && ( ! frozen || restFrame.value ) ) {
 
-						nextCount = now + 750;
+						nextCount = now + ( restFrame.value ? 2400 : 750 );
 						countBins();
 
 					}
@@ -698,15 +1160,29 @@
 					frames ++;
 					if ( now - mark >= 900 ) {
 
+						if ( mode === 'auto' ) {
+
+							renderer.getArrayBufferAsync( hierarchy.indirect ).then( data => {
+
+								if ( mode !== 'auto' ) return;
+								const sprites = new Uint32Array( data )[ 1 ].toLocaleString( 'en-US' );
+								const label = zooming && zoomTime >= 13 ? 'Following one star · Drag to release' :
+									'Zoom in to reveal nearby stars';
+								const detail = procedural ? ' · ' + members + ' stars per group' : '';
+								el( 'caption' ).textContent = sprites + ' points drawn' + detail + ' · ' + label;
+
+							} );
+
+						}
+
 						el( 'timing' ).textContent = Math.round( frames * 1000 / ( now - mark ) ) + ' FPS' +
-							( samples ? ' · ' + ( sum / samples ).toFixed( 1 ) + ' ms GPU' : '' ) + ( comparing || frozen ? ' · Frozen' : useLocal.value ? ' · Nearby detail' : ' · Merged light' );
+							( samples ? ' · ' + ( sum / samples ).toFixed( 1 ) + ' ms GPU' : '' ) + ( comparing || frozen ? ' · Frozen' : useLocal.value ? ' · Nearby detail' : restFrame.value ? ' · Orbiting dust' : ' · Merged light' );
 						mark = now;
 						frames = sum = samples = 0;
 
 					}
 
-					await renderer.backend.device.queue.onSubmittedWorkDone();
-					running = false;
+					renderer.backend.device.queue.onSubmittedWorkDone().then( () => pending -- );
 
 				} );
 
