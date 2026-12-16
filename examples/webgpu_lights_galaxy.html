@@ -154,6 +154,7 @@
 				<button id="dust">Dust light</button>
 				<button id="smooth" aria-pressed="true">Smooth</button>
 				<button id="compare">Compare</button>
+				<button id="focus" type="button" hidden aria-keyshortcuts="F" title="Centre the selection without moving the camera (F)">Focus selected</button>
 				<button id="zoom">Zoom in</button>
 				<button id="cinematic" title="Orbit the tracked object or the current view centre">Cinematic</button>
 				<button id="fly">Fly through</button>
@@ -431,6 +432,7 @@
 
 			function trackTarget( data ) {
 
+				el( 'focus' ).hidden = ! data || ! pick;
 				if ( data && pick ) rememberVisit( data );
 
 				if ( ! data ) {
@@ -690,6 +692,11 @@
 				switchGalaxy = index => {
 
 					currentGalaxy = index;
+					worldToDisc.value.copy( discFrame( index ) ).transpose();
+					camera.up.copy( north ).applyMatrix3( worldToDisc.value );
+					controls.dispose();
+					controls = createControls();
+					seconds = skyTime.value * galaxyProfile( index ).speed;
 					webScale = surveyRadius * 216 / diameterOf( index );
 					scaleFactor.value = webScale / surveyRadius;
 					const next = galaxyProfile( index );
@@ -885,15 +892,53 @@
 
 			const scene = new THREE.Scene();
 			const camera = new THREE.PerspectiveCamera( 41, 1, 0.02, 14000000 );
-			camera.up.set( 0.24, 1, 0 ).normalize();
+			const north = new THREE.Vector3( 0.24, 1, 0 ).normalize();
+			const surveyView = new THREE.Vector3( 0.09, 0.64, 0.77 ).normalize();
+			const surveyRight = new THREE.Vector3().crossVectors( north, surveyView ).normalize();
+			const surveyUp = new THREE.Vector3().crossVectors( surveyView, surveyRight );
+			const worldToDisc = uniform( new THREE.Matrix3() );
+
+			// A catalogue orientation is constant in space. Both the preview and
+			// the local stars use X and Z in the disc and Y along its normal.
+			function discFrame( id ) {
+
+				const frame = new THREE.Matrix3();
+				if ( id === 0 ) return frame;
+				const seed = surveyHash( id );
+				const angle = ( seed & 255 ) * 2 * Math.PI / 256;
+				const tilt = 0.23 + ( ( seed >>> 16 ) % 256 ) / 256 * 0.76;
+				const x = surveyRight.clone().multiplyScalar( Math.cos( angle ) ).addScaledVector( surveyUp, Math.sin( angle ) );
+				const y = surveyView.clone().multiplyScalar( tilt ).addScaledVector(
+					new THREE.Vector3().crossVectors( surveyView, x ), Math.sqrt( 1 - tilt * tilt ) );
+				const z = new THREE.Vector3().crossVectors( x, y );
+				return frame.set( x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z );
+
+			}
+
+			worldToDisc.value.copy( discFrame( currentGalaxy ) ).transpose();
+			camera.up.copy( north ).applyMatrix3( worldToDisc.value );
 			const renderer = new THREE.WebGPURenderer();
 			renderer.toneMapping = THREE.ACESFilmicToneMapping;
 			scene.background = new THREE.Color( 0x03050d );
-			const controls = new OrbitControls( camera, renderer.domElement );
-			controls.minDistance = deep ? 0.08 : 0.4;
-			controls.maxDistance = 8500000;
-			controls.zoomSpeed = 2.2;
-			controls.enableDamping = true;
+			let controls = createControls();
+
+			function createControls() {
+
+				const controls = new OrbitControls( camera, renderer.domElement );
+				controls.minDistance = deep ? 0.08 : 0.4;
+				controls.maxDistance = 8500000;
+				controls.zoomSpeed = 2.2;
+				controls.enableDamping = true;
+				controls.addEventListener( 'start', startInteraction );
+				controls.addEventListener( 'end', () => {
+
+					touching = false;
+
+				} );
+				return controls;
+
+			}
+
 			const timer = new THREE.GPUTimer( renderer );
 			const time = uniform( 0 ), focal = uniform( 1 ), opacity = uniform( 1 );
 			const collapse = uniform( 0 ), tracers = uniform( 0 );
@@ -1632,7 +1677,7 @@
 					else point.fromArray( positions, i );
 					if ( point.x === ox && point.y === oy && point.z === oz ) continue;
 
-					point.sub( origin ).multiplyScalar( scale ).applyMatrix4( view );
+					point.sub( origin ).applyMatrix3( worldToDisc.value ).multiplyScalar( scale ).applyMatrix4( view );
 					const depth = - point.z;
 					if ( depth <= 0 || depth < camera.near || depth > camera.far ) continue;
 					const distanceSq = point.lengthSq();
@@ -1699,6 +1744,11 @@
 				const centres = new Float32Array( length * 4 );
 				const colours = new Float32Array( length * 4 );
 				const styles = new Float32Array( length * 4 );
+				const bases = new Float32Array( length * 3 );
+				const normals = new Float32Array( length * 3 );
+				const armTints = new Float32Array( length * 3 );
+				const coreTints = new Float32Array( length * 3 );
+				const colour = new THREE.Color();
 				for ( let i = 0; i < length; i ++ ) {
 
 					const g = galaxyProfile( i ), j = i * 4, k = ( i - 1 ) * 3;
@@ -1718,49 +1768,62 @@
 					colours[ j + 3 ] = g.type === 'Spiral' ? g.arms : g.type === 'Irregular' ? - 1 : 0;
 					styles[ j ] = ( g.direction === 'cw' ? - 1 : 1 ) * g.speed;
 					styles[ j + 1 ] = g.twist;
-					styles[ j + 2 ] = ( h & 255 ) * turn / 256;
-					styles[ j + 3 ] = ( g.type === 'Elliptical' ? 0.72 : 0.23 ) + ( ( h >>> 16 ) % 256 ) / 256 * ( g.type === 'Elliptical' ? 0.27 : 0.76 );
+					styles[ j + 2 ] = i ? ( h % 1024 ) * turn / 1024 : 0;
+					styles[ j + 3 ] = g.spread;
+					const frame = discFrame( i ).elements;
+					bases.set( frame.slice( 0, 3 ), i * 3 );
+					normals.set( frame.slice( 3, 6 ), i * 3 );
+					colour.set( g.armsColor ).toArray( armTints, i * 3 );
+					colour.set( g.core ).toArray( coreTints, i * 3 );
 
 				}
 
 				const data = instancedArray( centres, 'vec4' ).toReadOnly().element( instanceIndex );
 				const light = instancedArray( colours, 'vec4' ).toReadOnly().element( instanceIndex );
 				const style = instancedArray( styles, 'vec4' ).toReadOnly().element( instanceIndex );
-				const centre = data.xyz.sub( webOrigin ).mul( surveyRadius ).mul( scaleFactor );
+				const basis = instancedArray( bases, 'vec3' ).toReadOnly().element( instanceIndex );
+				const normal = instancedArray( normals, 'vec3' ).toReadOnly().element( instanceIndex );
+				const armTint = instancedArray( armTints, 'vec3' ).toReadOnly().element( instanceIndex );
+				const coreTint = instancedArray( coreTints, 'vec3' ).toReadOnly().element( instanceIndex );
+				const centre = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyRadius ).mul( scaleFactor );
 				const view = cameraViewMatrix.mul( vec4( centre, 1 ) ).xyz;
 				const pixel = view.z.negate().max( 0.01 ).div( focal );
 				const apparent = data.w.mul( scaleFactor ).div( pixel );
 				const radius = apparent.pow2().add( mix( float( 13 ), float( 5 ), smoothstep( 16000, 260000, skyRange.div( scaleFactor ) ) ) ).sqrt().min( 360 );
 				const fraction = smoothstep( 2.5, 12, apparent );
-				const tilt = mix( float( 1 ), style.w, fraction );
-				const axis = vec2( positionLocal.x, positionLocal.y.mul( tilt ) );
-				const rotated = vec2( axis.x.mul( cos( style.z ) ).sub( axis.y.mul( sin( style.z ) ) ),
-					axis.x.mul( sin( style.z ) ).add( axis.y.mul( cos( style.z ) ) ) );
+				const plane = basis.mul( positionLocal.x ).add( basis.cross( normal ).mul( positionLocal.y ) );
+				const facing = cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz;
+				const offset = apparent.greaterThan( 3 ).select( worldToDisc.mul( plane ), facing );
 				const local = centre.length().lessThan( 1 );
 				// Keep the distant web present behind the disc. The same catalogue
 				// becomes fully exposed as the camera pulls out into the web.
 				const farGlow = smoothstep( 0.4, 1, view.length().div( skyRange ) ).mul( 0.62 ).oneMinus();
-				const fade = local.select( galaxyBlend, skyFade.mul( farGlow ) );
+				const fade = skyFade.mul( farGlow ).mul( local.select( galaxyBlend, 1 ) );
 				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
 				const extent = radius.mul( pixel ).mul( fade.greaterThan( 0 ).select( 1, 0 ) );
-				mat.positionNode = centre.add( cameraWorldMatrix.mul( vec4( rotated.mul( extent ), 0, 0 ) ).xyz );
+				mat.side = THREE.DoubleSide;
+				mat.positionNode = centre.add( offset.mul( extent ) );
 				const localBoost = smoothstep( 18000, 210000, view.length().div( scaleFactor ) ).oneMinus().mul( 1.7 ).add( 1 );
 				const tint = varying( light.rgb.mul( fade ).mul( localBoost ) );
 				const r = uv().length();
 				const disc = r.mul( - 4.2 ).exp().mul( smoothstep( 0.68, 1, r ).oneMinus() );
 				const core = r.pow2().mul( - 135 ).exp();
-				const spiral = varying( light.w );
-				const turnRate = varying( style.x );
-				const phase = atan( uv().y, uv().x ).add( turnRate.mul( skyTime ).mul( 0.09 ) )
-					.sub( r.mul( 6 ).add( 1 ).log().mul( varying( style.y ) ).mul( 4 ).mul( turnRate.sign() ) );
-				const arms = cos( phase.mul( spiral ) ).mul( 0.5 ).add( 0.5 ).pow( 4 );
-				const warm = vec3( 1, 0.68, 0.38 );
-				const cold = vec3( 0.35, 0.6, 1.25 );
+				const spiral = varying( local.and( light.w.greaterThan( 0 ) ).select( armCount, light.w ) );
+				const direction = varying( local.select( handedness, style.x.sign() ) );
+				const t = varying( local.select( time, skyTime.mul( style.x.abs() ) ) );
+				const radiusInDisc = r.mul( 108 );
+				const phase = atan( uv().y, uv().x ).mul( direction )
+					.add( t.mul( 0.062 ) ).add( t.div( t.abs().add( 32 ) ).mul( 1.6 ).mul( r.oneMinus() ) )
+					.sub( varying( local.select( galaxyPhase, style.z ) ) )
+					.sub( radiusInDisc.div( 14 ).add( 1 ).log().mul( 3.7 ).mul( varying( local.select( twist, style.y ) ) ) );
+				const arms = cos( phase.mul( spiral ) ).mul( 0.5 ).add( 0.5 ).pow( float( 4 ).div( varying( local.select( spread, style.w ) ) ) );
+				const warm = varying( local.select( tints.element( uint( 0 ) ).rgb, coreTint ) ).mul( 0.65 ).add( 0.35 );
+				const cold = varying( local.select( tints.element( uint( 4 ) ).rgb, armTint ) ).mul( 0.78 ).add( 0.22 );
 				const shape = spiral.greaterThan( 0 ).select(
 					cold.mul( disc ).mul( arms.mul( 2 ).add( 0.26 ) ).add( warm.mul( core ).mul( 1.8 ) ),
 					spiral.equal( 0 ).select( warm.mul( disc.add( core ) ), cold.mul( disc ).mul( arms.add( 0.6 ) ) ) );
 				const speck = r.pow2().mul( - 7.4 ).exp().mul( 0.55 );
-				mat.colorNode = mix( tint.mul( speck ), tint.mul( shape ), varying( fraction ) );
+				mat.colorNode = mix( tint.mul( speck ), varying( fade.mul( localBoost ) ).mul( shape ), varying( fraction ) );
 				const mesh = new THREE.Mesh( triangle, mat );
 				mesh.count = length;
 				mesh.frustumCulled = false;
@@ -1774,6 +1837,28 @@
 			const surveyMesh = buildSurvey();
 			let journey = null, pick = null, distant = false;
 			let locked = false, cinematic = false, touching = false, orbitClock = 0;
+
+			function focusSelected() {
+
+				if ( ! pick ) return;
+
+				journey = null;
+				approach = null;
+				zooming = false;
+				flying = false;
+				setCinema( false );
+
+				// Drain any remaining pan or orbit inertia without moving the viewpoint.
+				const position = camera.position.clone();
+				const damping = controls.enableDamping;
+				controls.enableDamping = false;
+				controls.update( 0 );
+				controls.enableDamping = damping;
+				camera.position.copy( position );
+				controls.target.copy( targetPoint() );
+				camera.lookAt( controls.target );
+
+			}
 
 			function setLock( enabled ) {
 
@@ -1868,24 +1953,19 @@
 
 				setCinema( false );
 
-				const offset = galaxyLocation( destination ).sub( webOrigin.value ).multiplyScalar( webScale );
+				const offset = galaxyLocation( destination ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale );
 				const from = camera.position.clone().sub( offset );
-				const aim = controls.target.clone().sub( offset );
-				if ( destination !== currentGalaxy ) {
-
-					const previousScale = webScale;
-					switchGalaxy( destination );
-					from.multiplyScalar( webScale / previousScale );
-					aim.multiplyScalar( webScale / previousScale );
-					webOrigin.value.copy( galaxyLocation( destination ) );
-
-				}
+				// Normalise the viewing ray before blending so a distant target
+				// cannot pull the camera around in the first few frames.
+				const aim = controls.target.clone().sub( camera.position ).setLength( from.length() ).add( from );
+				const ratio = diameterOf( currentGalaxy ) / diameterOf( destination );
+				const end = outward ? Math.min( 8000000, Math.max( 1060000, 1120000 / camera.aspect ) * scaleFactor.value ) : homeDistance() / ratio;
 
 				clearTarget();
 				flying = false;
 				choose( 'auto' );
 				frozen = false;
-				journey = { outward, elapsed: 0, from, aim, duration: outward ? 14 : 9 };
+				journey = { outward, elapsed: 0, from, aim, offset, end, destination, duration: outward ? 14 : 9 };
 				interfaceState();
 
 			}
@@ -1893,14 +1973,27 @@
 			function advanceJourney( dt ) {
 
 				if ( ! frozen ) journey.elapsed += dt;
-				const { from, aim, outward, duration } = journey;
+				const { from, aim, offset, destination, duration } = journey;
 				const progress = Math.min( journey.elapsed / duration, 1 );
 				const u = THREE.MathUtils.smoothstep( progress, 0, 1 );
-				const end = outward ? Math.min( 8000000, Math.max( 1060000, 1120000 / camera.aspect ) * scaleFactor.value ) : homeDistance();
+
+				if ( destination !== currentGalaxy && progress >= 0.38 ) {
+
+					const rotation = discFrame( destination ).transpose().multiply( worldToDisc.value.clone().transpose() );
+					const previousScale = webScale;
+					switchGalaxy( destination );
+					const ratio = webScale / previousScale;
+					from.applyMatrix3( rotation ).multiplyScalar( ratio );
+					aim.applyMatrix3( rotation ).multiplyScalar( ratio );
+					offset.setScalar( 0 );
+					journey.end *= ratio;
+
+				}
+
 				const distance = Math.max( 0.08, from.length() );
-				const along = Math.pow( end / distance, u );
-				camera.position.copy( from ).multiplyScalar( along );
-				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( progress, 0, 0.48 ) ) );
+				const along = Math.pow( journey.end / distance, u );
+				camera.position.copy( from ).multiplyScalar( along ).add( offset );
+				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( progress, 0, 0.38 ) ) ).add( offset );
 				camera.lookAt( controls.target );
 				if ( progress === 1 ) {
 
@@ -1917,7 +2010,7 @@
 				const wide = distance > 1450;
 				skyFade.value = 0.74 + 0.26 * THREE.MathUtils.smoothstep( distance, 400, 16000 );
 				skyRange.value = Math.max( 15000 * scaleFactor.value, 4 * distance );
-				galaxyBlend.value = THREE.MathUtils.smoothstep( distance, 14000, 85000 );
+				galaxyBlend.value = THREE.MathUtils.smoothstep( distance, 550, 2300 );
 				surveyMesh.visible = ( mode === 'auto' || mode === 'beauty' || wide ) && ! comparing;
 				if ( distant !== wide ) {
 
@@ -2084,6 +2177,7 @@
 				flying = false;
 				dustOn = true;
 				seconds = 0;
+				skyTime.value = 0;
 				dirty = true;
 				frozen = false;
 				choose( 'auto' );
@@ -2206,7 +2300,7 @@
 
 			function targetPoint() {
 
-				if ( pick.galaxy !== undefined ) return galaxyLocation( pick.galaxy ).sub( webOrigin.value ).multiplyScalar( webScale );
+				if ( pick.galaxy !== undefined ) return galaxyLocation( pick.galaxy ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale );
 				const r = orbits[ 4 * pick.id ];
 				return pick.position.clone().applyAxisAngle( new THREE.Vector3( 0, 1, 0 ), orbitAngle( seconds, r ) - orbitAngle( pick.time, r ) );
 
@@ -2377,6 +2471,26 @@
 
 			}
 
+			function startInteraction() {
+
+				touching = true;
+
+				if ( journey ) {
+
+					journey = null;
+					interfaceState();
+
+				}
+
+				if ( zooming ) {
+
+					zooming = false;
+					interfaceState();
+
+				}
+
+			}
+
 			function actions() {
 
 				for ( const id of Object.keys( info ) ) el( id ).onclick = () => choose( id );
@@ -2390,6 +2504,7 @@
 				};
 
 				el( 'here' ).onclick = showSol;
+				el( 'focus' ).onclick = focusSelected;
 				el( 'lock' ).onclick = () => {
 
 					zooming = false;
@@ -2412,30 +2527,6 @@
 
 				};
 
-				controls.addEventListener( 'end', () => {
-
-					touching = false;
-
-				} );
-				controls.addEventListener( 'start', () => {
-
-					touching = true;
-
-					if ( journey ) {
-
-						journey = null;
-						interfaceState();
-
-					}
-
-					if ( zooming ) {
-
-						zooming = false;
-						interfaceState();
-
-					}
-
-				} );
 				el( 'compare' ).onclick = () => compare( ! comparing );
 				el( 'pause' ).onclick = () => {
 
@@ -2535,6 +2626,8 @@
 
 				window.addEventListener( 'keydown', e => {
 
+					if ( e.key.toLowerCase() === 'f' && ! e.repeat && ! e.metaKey && ! e.ctrlKey && ! e.altKey &&
+						! e.target.isContentEditable && ! e.target.closest?.( 'input, textarea, select' ) ) focusSelected();
 					if ( e.key.toLowerCase() === 'c' && ! e.metaKey && ! e.ctrlKey ) setCinema( ! cinematic );
 					if ( e.key.toLowerCase() === 'h' ) document.body.classList.toggle( 'clean' );
 					if ( e.key === 'Escape' ) {
@@ -2782,7 +2875,12 @@
 				if ( query.has( 'benchmark' ) ) {
 
 					window.galaxy = {
-						renderer, timer, frame, countBins, camera, controls, bins, positions, colorData, count, catalogueSize, smoothing,
+						renderer, timer, frame, countBins, camera, worldToDisc, scaleFactor, webOrigin, bins, positions, colorData, count, catalogueSize, smoothing,
+						get controls() {
+
+							return controls;
+
+						},
 						get hierarchy() {
 
 							return hierarchy;
