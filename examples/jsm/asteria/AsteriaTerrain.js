@@ -3,7 +3,7 @@ import * as TSL from 'three/tsl';
 
 // X and Z are tangent-plane metres. Keep one absolute height function for
 // contact, vegetation, shoreline depth and all levels of the terrain mesh.
-export function createTerrain( { scene, planet, radius, seed } ) {
+export function createTerrain( { scene, planet, radius, seed, geography, natural = false } ) {
 
 	const surface = planet.surface;
 	const ocean = surface === 'ocean';
@@ -12,7 +12,7 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 	const desert = surface === 'desert' || surface === 'cloud';
 	const lava = surface === 'lava';
 	const lattice = new Float32Array( 512 * 512 );
-	let state = seed >>> 0;
+	let state = ( natural ? planet.seed ?? seed : geography?.seed ?? seed ) >>> 0;
 
 	for ( let i = 0; i < lattice.length; i ++ ) {
 
@@ -37,10 +37,65 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 
 	const smooth = THREE.MathUtils.smoothstep;
 	const valley = ocean ? 1.28 : 1;
-	const climate = ( x, z ) => noise( x / 63 + 2, z / 63 ) + 0.42 * noise( x / 13, z / 13 );
 	const reach = Math.min( radius * 0.52, 1800000 );
 
-	function naturalElevation( x, z ) {
+	// Recover the globe's three planet-fixed axes once. Reconstructing the
+	// sphere in XYZ avoids a longitude seam and a per-vertex UV round trip.
+	const point = new THREE.Vector3();
+	const axes = new THREE.Matrix3();
+	if ( natural ) {
+
+		const uv = new THREE.Vector2();
+		const axis = ( x, z ) => {
+
+			geography.uvAt( x, z, uv );
+			const lon = ( 0.5 - uv.x ) * Math.PI * 2, lat = ( uv.y - 0.5 ) * Math.PI;
+			return new THREE.Vector3( Math.cos( lat ) * Math.cos( lon ), Math.sin( lat ), Math.cos( lat ) * Math.sin( lon ) );
+
+		};
+
+		axes.setFromMatrix4( new THREE.Matrix4().makeBasis( axis( radius, 0 ), axis( 0, 0 ), axis( 0, radius ) ) );
+
+	}
+
+	function locate( x, z ) {
+
+		point.set( x, Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ), z ).applyMatrix3( axes );
+
+	}
+
+	// Squared normal components sum to one. Each projection contributes
+	// most where it is tangent to the sphere, including at either pole.
+	function planetNoise( period ) {
+
+		const x = point.x / period, y = point.y / period, z = point.z / period;
+		return ( x * x * noise( y + 41, z ) + y * y * noise( z + 73, x ) + z * z * noise( x + 17, y ) ) /
+			( x * x + y * y + z * z );
+
+	}
+
+	function climate( x, z ) {
+
+		if ( ! natural ) return noise( x / 63 + 2, z / 63 ) + 0.42 * noise( x / 13, z / 13 );
+		locate( x, z );
+		return planetNoise( 63 ) + 0.42 * planetNoise( 13 );
+
+	}
+
+	function mappedElevation( x, z ) {
+
+		const mapped = geography.heightAt( x, z );
+		locate( x, z );
+		const ridge = 1 - Math.abs( planetNoise( 960 ) );
+		const relief = ( ridge * ridge - 0.5 ) * 114 + planetNoise( 180 ) * 19 +
+			planetNoise( 44 ) * 5.2 + planetNoise( 9 ) * 0.61 + planetNoise( 2.1 ) * 0.095;
+		// At most 82 m of detail. Taper it near the coast so neither
+		// shallow water nor low islands ever change sign.
+		return mapped + relief * Math.min( 1, Math.abs( mapped ) / 300 );
+
+	}
+
+	function guidedElevation( x, z ) {
 
 		const d = Math.sqrt( x * x + z * z );
 		const landing = smooth( d, 6, 105 );
@@ -109,6 +164,17 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 
 		}
 
+		if ( geography && d > 3400 ) {
+
+			// The signed height of the orbital map fixes coastlines and ranges.
+			// Add finer folds on land without moving the zero-height contour.
+			const mapped = geography.heightAt( x, z );
+			const relief = smooth( mapped, 0, 450 ) * ( ( ridge * ridge - 0.5 ) * 115 +
+				( spine - 0.5 ) * 23 + ( strata - 0.5 ) * 8 + 17 * warp + 4 * rolling );
+			h = THREE.MathUtils.lerp( h, mapped + relief + grain, smooth( d, 3400, 18000 ) );
+
+		}
+
 		return h * ( 1 - smooth( d, reach * 0.72, reach ) );
 
 	}
@@ -118,21 +184,23 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 	const halfWidth = 56, halfLength = 70;
 	// The outpost sits above the highest point beneath its deck. Sample its
 	// uphill edge to leave headroom for a rising path under the access ramp.
-	const approach = surface === 'earth' ? Math.max( naturalElevation( 70, - 31 ),
-		naturalElevation( 85, - 31 ), naturalElevation( 100, - 31 ) ) : Infinity;
-	const meadow = wet ? THREE.MathUtils.clamp( naturalElevation( 55, - 42 ), 6, 9 ) : 12;
+	const approach = ! natural && surface === 'earth' ? Math.max( guidedElevation( 70, - 31 ),
+		guidedElevation( 85, - 31 ), guidedElevation( 100, - 31 ) ) : Infinity;
+	const meadow = ! natural && wet ? THREE.MathUtils.clamp( guidedElevation( 55, - 42 ), 6, 9 ) : 12;
 	const shelf = Math.min( meadow, approach - 0.7 );
 
 	function landingMargin( x, z ) {
 
-		return Math.max( Math.abs( x ) - halfWidth, Math.abs( z ) - halfLength );
+		return natural ? Infinity : Math.max( Math.abs( x ) - halfWidth, Math.abs( z ) - halfLength );
 
 	}
 
 	function elevation( x, z ) {
 
+		if ( natural ) return mappedElevation( x, z );
+
 		const margin = landingMargin( x, z );
-		if ( margin >= 45 ) return naturalElevation( x, z );
+		if ( margin >= 45 ) return guidedElevation( x, z );
 
 		// Blend back to the original beach to the north and the outpost
 		// deck at x = 70. Let the higher inland banks roll away gradually.
@@ -141,11 +209,11 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 		const dx = Math.max( 0, Math.abs( x ) - halfWidth - 1 ) / width;
 		const dz = Math.max( 0, Math.abs( z ) - halfLength - 1 ) / length;
 		const d2 = dx * dx + dz * dz;
-		if ( d2 >= 1 ) return naturalElevation( x, z );
+		if ( d2 >= 1 ) return guidedElevation( x, z );
 
 		const level = shelf + 0.012 * noise( x * 1.7, z * 1.7 ) + 0.009 * noise( x / 3, z / 3 );
 		if ( d2 === 0 ) return level;
-		const h = THREE.MathUtils.lerp( level, naturalElevation( x, z ), smooth( Math.sqrt( d2 ), 0, 1 ) );
+		const h = THREE.MathUtils.lerp( level, guidedElevation( x, z ), smooth( Math.sqrt( d2 ), 0, 1 ) );
 		if ( surface === 'earth' && x > 57 && x < 70 && Math.abs( z + 42 ) < 6 ) {
 
 			const path = THREE.MathUtils.lerp( level, approach, ( x - 57 ) / 13 );
@@ -175,8 +243,8 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 		if ( ! wet ) return 'Rock';
 		if ( h < 0 ) return 'Ocean';
 		if ( h < 3.6 ) return 'Beach';
-		if ( h > 660 ) return 'Snow';
-		if ( h > 285 ) return 'Rock';
+		if ( h > ( natural ? 3500 : 660 ) ) return 'Snow';
+		if ( h > ( natural ? 2100 : 285 ) ) return 'Rock';
 		return climate( x, z ) > 0.23 ? 'Forest' : 'Grassland';
 
 	}
@@ -213,11 +281,27 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 	tile.needsUpdate = true;
 	const material = new THREE.MeshStandardNodeMaterial( { vertexColors: true, roughness: 0.91 } );
 	const p = TSL.positionLocal;
-	const coord = p.xz.add( p.y.mul( TSL.vec2( 0.27, - 0.63 ) ) );
+	// UVs on geographic terrain are anchored in planet coordinates. The
+	// shader samples the same material when approaching from another bearing.
+	const coord = natural ? TSL.uv().mul( 4 ) : p.xz.add( p.y.mul( TSL.vec2( 0.27, - 0.63 ) ) );
 	const fine = TSL.texture( tile, TSL.uv() ).r;
 	const gravel = TSL.texture( tile, coord.mul( 0.071 ) ).r;
 	const weathering = TSL.texture( tile, coord.yx.mul( 0.0185 ) ).r;
-	material.colorNode = TSL.vec3( fine.mul( 0.82 ).add( gravel.mul( 0.77 ) ).add( weathering.mul( 0.44 ) ).add( 0.035 ) );
+	// Side projections keep strata legible on vertical faces. Their offset
+	// follows the weathering field instead of repeating a horizontal stripe.
+	const cliff = TSL.smoothstep( 0.18, 0.58, TSL.normalLocal.y.abs().oneMinus() );
+	const seam = p.y.mul( 0.13 ).add( weathering.mul( 0.42 ) );
+	const cutX = TSL.texture( tile, TSL.vec2( p.z.mul( 0.023 ), seam ) ).r;
+	const cutZ = TSL.texture( tile, TSL.vec2( p.x.mul( 0.023 ), seam ) ).r;
+	const rock = TSL.mix( cutZ, cutX, TSL.normalLocal.x.abs() );
+	const grain = fine.mul( 0.77 ).add( gravel.mul( 0.82 ) ).add( weathering.mul( 0.44 ) ).add( 0.035 );
+	const sediment = rock.mul( 1.36 ).add( gravel.mul( 0.64 ) ).add( 0.05 );
+	const mineral = TSL.texture( tile, coord.mul( 1 / 512 ) ).r;
+	const veins = TSL.texture( tile, coord.yx.mul( 1 / 128 ).add( mineral.mul( 0.23 ) ) ).r;
+	const contrast = mineral.sub( 0.5 ).mul( 0.9 ).add( veins.sub( 0.5 ).mul( 1.17 ) );
+	const fractures = TSL.smoothstep( 0.01, 0.09, veins.sub( mineral ).abs() );
+	const strata = contrast.add( fractures.mul( 0.32 ) ).add( 0.77 ).max( 0.29 );
+	material.colorNode = TSL.vec3( TSL.mix( grain, sediment, cliff ).mul( TSL.mix( 1, strata, cliff.mul( 0.34 ).add( 0.66 ) ) ) );
 	material.bumpMap = tile;
 	material.bumpScale = 0.22;
 	if ( lava ) material.emissiveNode = TSL.vec3( 3.1, 0.33, 0.028 ).mul( TSL.smoothstep( 0.68, 0.82, weathering ) );
@@ -247,9 +331,20 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 	const stone = new THREE.Color( wet ? 0x776d62 : icy ? 0x607c96 : lava ? 0x221b20 : desert ? 0x844529 : 0x655a51 );
 	const beach = new THREE.Color( 0xd6b984 ), ice = new THREE.Color( 0xf4f6fa );
 	const silt = new THREE.Color( 0x73918b ), basalt = new THREE.Color( 0x33464c );
-	const shade = new THREE.Color();
+	const shade = new THREE.Color(), granite = new THREE.Color( 0x454550 );
+	const powder = new THREE.Color( 0xe1edfb );
 
 	const cells = 80, row = cells + 1, count = row * row;
+	// Subtract whole tile cycles before conversion to float32 to keep
+	// centimetre-scale texels steady at planet-sized coordinate magnitudes.
+	const origin = new THREE.Vector2();
+	if ( natural ) {
+
+		locate( 0, 0 );
+		origin.set( point.x + point.y * 0.63, point.z - point.y * 0.47 ).divideScalar( 128000 ).round().multiplyScalar( 128000 );
+
+	}
+
 	const levels = [];
 	const group = new THREE.Group();
 	group.name = 'Planet terrain';
@@ -262,13 +357,16 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 		attribute( 'position', 3 );
 		attribute( 'color', 3 );
 		attribute( 'uv', 2 );
-		const heights = new Float32Array( count );
-		if ( wet ) geometry.setAttribute( 'elevation', new THREE.BufferAttribute( heights, 1 ) );
+		attribute( 'normal', 3 );
+		if ( wet ) attribute( 'elevation', 1 );
+		// Unmorphed samples: world Y, sea-relative height, normal and colour.
+		const samples = new Float32Array( count * 8 );
+		const weights = new Float32Array( count );
 		geometry.setIndex( new THREE.BufferAttribute( new Uint16Array( cells * cells * 6 ), 1 ) );
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.receiveShadow = true;
 		group.add( mesh );
-		return { mesh, heights, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
+		return { mesh, samples, weights, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
 
 	}
 
@@ -285,14 +383,15 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 	function updateLevel( level, x, z, step, inner ) {
 
 		const geometry = level.mesh.geometry;
-		const { position, color, uv } = geometry.attributes;
+		const { position } = geometry.attributes;
 		const holeX = inner ? ( inner.x - x ) / step + cells / 4 : - cells;
 		const holeZ = inner ? ( inner.z - z ) / step + cells / 4 : - cells;
 		const moved = level.x !== x || level.z !== z || step !== level.step;
 		if ( ! moved && holeX === level.holeX && holeZ === level.holeZ ) return;
 		if ( moved ) {
 
-			const h = level.heights;
+			const raw = level.samples;
+			level.weights.fill( - 1 );
 			for ( let j = 0, k = 0; j <= cells; j ++ ) {
 
 				const wz = z + ( j - cells / 2 ) * step;
@@ -300,17 +399,16 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 
 					const wx = x + ( i - cells / 2 ) * step;
 					const r2 = wx * wx + wz * wz;
-					h[ k ] = elevation( wx, wz );
-					const y = h[ k ] - r2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - r2 ) ) );
+					const h = elevation( wx, wz );
+					const y = h - r2 / ( radius + Math.sqrt( Math.max( 0, radius * radius - r2 ) ) );
+					raw[ k * 8 ] = y;
+					raw[ k * 8 + 1 ] = h;
 					position.setXYZ( k, wx, y, wz );
-					uv.setXY( k, ( wx + y * 0.27 ) * 0.33, ( wz - y * 0.63 ) * 0.33 );
 
 				}
 
 			}
 
-			position.needsUpdate = uv.needsUpdate = true;
-			if ( wet ) geometry.attributes.elevation.needsUpdate = true;
 			geometry.computeBoundingSphere();
 			level.x = x;
 			level.z = z;
@@ -347,13 +445,25 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 
 		}
 
-		geometry.computeVertexNormals();
-		const normal = geometry.attributes.normal;
+		if ( ! moved ) return;
+
+		// A centred derivative belongs to the world lattice. Index-buffer
+		// normals would change each time the finer level moves its hole.
+		const raw = level.samples;
 		for ( let k = 0; k < count; k ++ ) {
 
-			const h = level.heights[ k ], x = position.getX( k ), z = position.getZ( k );
+			const n = k * 8;
+			const h = raw[ n + 1 ], x = position.getX( k ), z = position.getZ( k );
+			const dx = raw[ k % row ? n - 8 : n ] - raw[ k % row < cells ? n + 8 : n ];
+			const dz = raw[ k >= row ? n - row * 8 : n ] - raw[ k < count - row ? n + row * 8 : n ];
+			const inv = 1 / Math.sqrt( dx * dx + dz * dz + 4 * step * step );
+			raw[ n + 2 ] = dx * inv;
+			raw[ n + 3 ] = 2 * step * inv;
+			raw[ n + 4 ] = dz * inv;
+			// Climate also locates the planet-fixed point for the finer flecks.
 			const m = climate( x, z );
-			const slope = 1 - normal.getY( k );
+			const flecks = natural ? planetNoise( 6 ) : noise( x / 6, z / 6 );
+			const slope = 1 - raw[ n + 3 ];
 			const crags = smooth( slope + m * 0.043, 0.051, 0.25 );
 			shade.copy( base ).lerp( moss, smooth( m, - 0.72, 0.58 ) );
 			if ( wet ) {
@@ -371,12 +481,93 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 
 			}
 
-			shade.lerp( wet && h < - 5 ? basalt : stone, crags * 0.78 ).multiplyScalar( 0.94 + 0.24 * noise( x / 6, z / 6 ) + 0.11 * m );
-			color.setXYZ( k, shade.r, shade.g, shade.b );
+			shade.lerp( wet && h < - 5 ? basalt : stone, crags * 0.78 ).multiplyScalar( 0.94 + 0.24 * flecks + 0.11 * m );
+			if ( natural ) {
+
+				geography.tint( x, z, shade, wet ? 0.32 + 0.5 * smooth( h, - 8, 1 ) : 0.82 );
+				if ( wet && h > 2400 ) {
+
+					// Snow collects on gentle slopes. Leave the steeper faces
+					// exposed, even above the local snow line.
+					const high = smooth( h, 2400, 4600 );
+					const frost = smooth( h + m * 200, 4100, 5600 ) * ( 1 - smooth( slope + m * 0.08, 0.08, 0.31 ) );
+					shade.lerp( granite, high * 0.94 ).lerp( powder, frost );
+					shade.multiplyScalar( 0.88 + 0.14 * flecks + 0.18 * m );
+
+				}
+
+			} else if ( geography && ( ! wet || h > 0 ) ) {
+
+				const amount = smooth( Math.sqrt( x * x + z * z ), 3400, 20000 );
+				if ( amount > 0 ) geography.tint( x, z, shade, 0.82 * amount * ( wet ? smooth( h, 0, 9 ) : 1 ) );
+
+			}
+
+			raw[ n + 5 ] = shade.r;
+			raw[ n + 6 ] = shade.g;
+			raw[ n + 7 ] = shade.b;
 
 		}
 
-		color.needsUpdate = true;
+	}
+
+	// Snap centres in eight-cell increments, but transition using the eye's
+	// continuous world coordinates. Every possible edge lies 36–44 cells
+	// out, inside the parent's unmodified 23-cell core. Odd vertices sample
+	// the actual parent triangle (including its diagonal), not a bilinear quad.
+	function morph( level, parent, x, z, clearance ) {
+
+		const { position, color, normal, uv, elevation } = level.mesh.geometry.attributes;
+		const { step, samples, weights } = level;
+		const coarse = parent ? parent.samples : samples;
+		const start = parent ? parent.holeZ * row + parent.holeX : 0;
+		const vertical = clearance * ( 34 / 128 );
+		let dirty = false;
+		for ( let k = 0; k < count; k ++ ) {
+
+			const wx = position.getX( k ), wz = position.getZ( k );
+			const distance = Math.max( Math.abs( wx - x ), Math.abs( wz - z ), vertical );
+			const f = parent ? Math.fround( smooth( distance, 23 * step, 34 * step ) ) : 0;
+			if ( weights[ k ] === f ) continue;
+			weights[ k ] = f;
+			dirty = true;
+
+			const i = k % row, j = Math.floor( k / row );
+			const corner = start + ( j >> 1 ) * row + ( i >> 1 );
+			let a = k * 8;
+			let b = ( corner + ( i & 1 ) ) * 8, c = ( corner + ( j & 1 ) * row ) * 8;
+			const t = 1 - f, w = f * 0.5;
+			const y = samples[ a ] * t + ( coarse[ b ] + coarse[ c ] ) * w;
+			position.setY( k, y );
+			if ( natural ) {
+
+				locate( wx, wz );
+				const h = samples[ a + 1 ] * t + ( coarse[ b + 1 ] + coarse[ c + 1 ] ) * w;
+				uv.setXY( k, ( point.x + point.y * 0.63 + h * 0.27 - origin.x ) / 4,
+					( point.z - point.y * 0.47 - h * 0.63 - origin.y ) / 4 );
+
+			} else {
+
+				uv.setXY( k, ( wx + y * 0.27 ) * 0.33, ( wz - y * 0.63 ) * 0.33 );
+
+			}
+
+			if ( wet ) elevation.setX( k, samples[ a + 1 ] * t + ( coarse[ b + 1 ] + coarse[ c + 1 ] ) * w );
+			a += 2; b += 2; c += 2;
+			normal.setXYZ( k,
+				samples[ a ] * t + ( coarse[ b ] + coarse[ c ] ) * w,
+				samples[ a + 1 ] * t + ( coarse[ b + 1 ] + coarse[ c + 1 ] ) * w,
+				samples[ a + 2 ] * t + ( coarse[ b + 2 ] + coarse[ c + 2 ] ) * w );
+			color.setXYZ( k,
+				samples[ a + 3 ] * t + ( coarse[ b + 3 ] + coarse[ c + 3 ] ) * w,
+				samples[ a + 4 ] * t + ( coarse[ b + 4 ] + coarse[ c + 4 ] ) * w,
+				samples[ a + 5 ] * t + ( coarse[ b + 5 ] + coarse[ c + 5 ] ) * w );
+
+		}
+
+		if ( ! dirty ) return;
+		position.needsUpdate = uv.needsUpdate = normal.needsUpdate = color.needsUpdate = true;
+		if ( wet ) elevation.needsUpdate = true;
 
 	}
 
@@ -392,8 +583,16 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 	function update( x, z, altitude, time = 0 ) {
 
 		clock.value = time;
-		let step = 0.5 * 2 ** Math.floor( Math.log2( Math.max( 1, altitude / 32 ) ) );
-		let index = 0, inner = null;
+		// Use ground clearance, not sea altitude, when skimming a mountain.
+		// Keep grids keyed by spacing so one altitude change never rebuilds
+		// the entire pyramid.
+		// Flight reports zero altitude below water. Count from the surface
+		// above a trench to avoid a second LOD transition on submersion.
+		const clearance = Math.max( 0, altitude - Math.max( 0, elevation( x, z ) ) );
+		const first = Math.floor( Math.log2( Math.max( 1, clearance / 32 ) ) );
+		let step = 0.5 * 2 ** first;
+		let index = first, inner = null;
+		for ( let i = 0; i < first; i ++ ) if ( levels[ i ] ) levels[ i ].mesh.visible = false;
 		const far = Math.min( reach, Math.max( 110000, 6 * altitude ) );
 		do {
 
@@ -407,14 +606,20 @@ export function createTerrain( { scene, planet, radius, seed } ) {
 
 		} while ( step * 18 < far );
 
-		for ( ; index < levels.length; index ++ ) levels[ index ].mesh.visible = false;
+		for ( let i = first; i < index; i ++ ) {
+
+			morph( levels[ i ], i + 1 < index ? levels[ i + 1 ] : null, x, z, clearance );
+
+		}
+
+		for ( ; index < levels.length; index ++ ) if ( levels[ index ] ) levels[ index ].mesh.visible = false;
 
 	}
 
 	function dispose() {
 
 		group.removeFromParent();
-		for ( const level of levels ) level.mesh.geometry.dispose();
+		for ( const level of levels ) level?.mesh.geometry.dispose();
 		material.dispose();
 		tile.dispose();
 

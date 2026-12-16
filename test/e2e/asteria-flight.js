@@ -102,6 +102,26 @@ try {
 	const dive = await advance( 11, 0.1 );
 	assert.equal( dive.mode, 'flight' );
 	assert( Number( dive.depth ) > 100 );
+	assert.equal( Number( dive.engineAngle ), 90 );
+	await page.keyboard.down( 'w' );
+	const swim = await advance( 2, 0.06 );
+	assert( dive.z - swim.z > 175 );
+	assert( Math.abs( dive.depth - swim.depth ) < 12 );
+	assert.equal( Number( swim.engineAngle ), 0 );
+	await page.keyboard.down( 'Shift' );
+	const boost = await advance( 1.3, 0.065 );
+	assert( swim.z - boost.z > 287 );
+	await page.keyboard.up( 'Shift' );
+	await page.keyboard.down( 'f' );
+	const brake = await advance( 0.4, 0.05 );
+	assert( boost.z - brake.z < 16 );
+	await page.keyboard.up( 'f' );
+	await page.keyboard.up( 'w' );
+	await page.keyboard.press( 't' );
+	assert.equal( Number( ( await advance( 1.6, 0.1 ) ).engineAngle ), 90 );
+	await page.click( '#nozzles' );
+	assert.equal( Number( ( await advance( 1.6, 0.1 ) ).engineAngle ), 0 );
+	await page.click( '#nozzles' );
 	await page.click( '#flight-camera' );
 	assert( ( await advance( 1 ) ).cockpit );
 	await page.keyboard.press( 'b' );
@@ -119,6 +139,7 @@ try {
 	const climb = await advance( 12.6, 0.1 );
 	assert.equal( climb.mode, 'space' );
 	assert.equal( climb.active, true );
+	assert( Number( climb.radialFacing ) > 0.99, 'Nose should point away from Earth on ascent' );
 	assert.equal( await page.evaluate( () => window.galaxy.controls.enabled ), false );
 	const range = () => page.evaluate( () => window.galaxy.controls.getDistance() );
 	const orbit = await range();
@@ -168,7 +189,41 @@ try {
 	await page.keyboard.press( 'Escape' );
 	assert.equal( ( await advance( 0.25 ) ).active, false );
 	assert( await page.evaluate( () => window.galaxy.controls.enabled ) );
-	console.log( 'Passed surface, diving, cockpit, Earth to cosmic web and back, Mars transfer and space launch.' );
+	// Cross the whole Earth in one boosted step without selecting it.
+	// Only set the start pose. The pilot and normal frame loop own the rest.
+	await page.goto( url + '?here&system&time=0&benchmark' );
+	await page.waitForFunction( () => !! window.galaxy );
+	const newCanvas = await page.evaluateHandle( () => window.galaxy.renderer.domElement );
+	await page.evaluate( () => {
+
+		const { planets, camera } = window.galaxy;
+		const earth = planets[ 2 ];
+		const centre = earth.mesh.getWorldPosition( camera.position.clone() );
+		camera.position.copy( centre );
+		camera.position.y += 3.22 * earth.size;
+		camera.lookAt( centre );
+
+	} );
+	await page.click( '#pilot-space' );
+	await page.keyboard.down( 'w' );
+	await page.keyboard.down( 'Shift' );
+	const contact = await page.evaluate( canvas => {
+
+		const g = window.galaxy;
+		g.frame( 0.1 );
+		g.frame( 0.1 );
+		if ( g.renderer.domElement !== canvas ) throw Error( 'Lost original canvas' );
+
+		return { ...document.querySelector( '#flight-hud' ).dataset };
+
+	}, newCanvas );
+	await page.keyboard.up( 'Shift' );
+	await page.keyboard.up( 'w' );
+	assert.equal( contact.terrain, 'geographic' );
+	assert.equal( contact.mode, 'flight' );
+	assert.equal( await page.$eval( '#flight-world', e => e.textContent ), 'Earth' );
+	assert.deepEqual( errors, [] );
+	console.log( 'Passed surface, diving, cockpit, Earth to cosmic web and back, Mars transfer and unselected entry.' );
 
 } finally {
 

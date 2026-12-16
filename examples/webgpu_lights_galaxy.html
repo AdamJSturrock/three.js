@@ -269,7 +269,7 @@
 			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
 			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
 			#flight-actions button[aria-pressed=true] { background:#b8f5e8; color:#041d22 }
-			#flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
+			#nozzles, #flight-route { pointer-events:auto; display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
 			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
 			#flight-hud.cockpit #pilot-hint { display:none }
 			@media(min-width:781px) { #flight-hud.cockpit #flight-bar { bottom:10px } #flight-hud.cockpit #flight-actions { justify-content:space-between; width:96%; max-width:1440px } #flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto } }
@@ -415,6 +415,7 @@
 			<div id="flight-status"></div><div id="flight-world"></div><div id="flight-radius"></div>
 			<div id="flight-map" hidden><span id="flight-bearing">↑</span> Outpost <span id="flight-distance"></span></div>
 			<select id="flight-route" aria-label="Warp to another planet"></select>
+			<button id="nozzles" aria-keyshortcuts="T" title="Cycle engines between automatic, down and aft (T)" hidden>Engines · Auto</button>
 			<div id="flight-lift"><button id="rise" aria-label="Climb">↑</button><button id="dive" aria-label="Descend">↓</button></div>
 			<div id="flight-deck">
 				<div id="instruments">
@@ -5228,10 +5229,148 @@
 			// A fictional, repeatable architecture per catalogue address. Orbits are
 			// circular and coplanar. Radii in Earth radii, semimajor axes in AU, days.
 			// NASA Earth Observatory, Blue Marble and Black Marble. See textures/asteria/credits.txt.
-			const earthAtlas = { day: new Image(), night: new Image() };
+			const earthAtlas = {
+				day: new Image(), night: new Image(),
+				elevation: { width: 4096, height: 2048, data: null, ready: false },
+				ground: { width: 2048, height: 1024, pixels: null }
+			};
 			earthAtlas.day.src = './textures/asteria/earth-day.jpg';
 			earthAtlas.night.src = './textures/asteria/earth-night.jpg';
-			earthAtlas.ready = Promise.allSettled( [ earthAtlas.day.decode(), earthAtlas.night.decode() ] );
+
+			// Keep a clear-sky reference for terrain tint. It can be ready well
+			// before the high-resolution cloud and lighting pass finishes.
+			async function readEarthColour() {
+
+				await earthAtlas.day.decode();
+				const { width, height } = earthAtlas.ground;
+				const tile = document.createElement( 'canvas' );
+				tile.width = width;
+				tile.height = height;
+				const ctx = tile.getContext( '2d', { willReadFrequently: true } );
+				ctx.drawImage( earthAtlas.day, 0, 0, width, height );
+				earthAtlas.ground.pixels = ctx.getImageData( 0, 0, width, height ).data;
+
+			}
+
+			// Decode signed metres once, before filtering or downsampling. Publish
+			// a completed array atomically even if a preview already owns the globe.
+			async function readEarthElevation( grid, url ) {
+
+				const source = new Image();
+				source.src = url;
+				await source.decode();
+				const { width, height } = grid;
+				if ( source.naturalWidth !== width || source.naturalHeight !== height ) return;
+				const tile = document.createElement( 'canvas' );
+				tile.width = width;
+				tile.height = 32;
+				const ctx = tile.getContext( '2d', { willReadFrequently: true } );
+				const heights = new Int16Array( width * height );
+				let start = performance.now();
+				for ( let row = 0; row < height; row += tile.height ) {
+
+					const rows = Math.min( tile.height, height - row );
+					ctx.drawImage( source, 0, row, width, rows, 0, 0, width, rows );
+					const bytes = ctx.getImageData( 0, 0, width, rows ).data;
+					for ( let i = 0; i < bytes.length; i += 4 ) heights[ row * width + i / 4 ] = bytes[ i ] * 256 + bytes[ i + 1 ] - 32768;
+					if ( performance.now() - start > 3 ) {
+
+						await new Promise( resolve => setTimeout( resolve, 0 ) );
+						start = performance.now();
+
+					}
+
+				}
+
+				grid.data = heights;
+
+			}
+
+			function prepareEarth() {
+
+				if ( ! earthAtlas.ready ) {
+
+					const grid = earthAtlas.elevation;
+					earthAtlas.ready = Promise.allSettled( [
+						readEarthColour(), readEarthElevation( grid, './textures/asteria/earth-elevation.png' ), earthAtlas.night.decode()
+					] ).then( () => {
+
+						// A missing image still permits the procedural fallback.
+						grid.ready = true;
+
+					} );
+
+				}
+
+				return earthAtlas.ready;
+
+			}
+
+			function prepareHimalaya() {
+
+				const global = earthAtlas.elevation;
+				if ( ! global.patch ) {
+
+					const patch = global.patch = { width: 2401, height: 2401, west: 86, north: 29, samplesPerDegree: 1200 };
+					patch.loading = readEarthElevation( patch, './textures/asteria/himalaya.png' ).catch( () => {
+
+						// Retain global elevations if the regional tile is unavailable.
+						patch.data = null;
+
+					} ).finally( () => patch.ready = true );
+
+				}
+
+				return global.patch.loading;
+
+			}
+
+			// The surface frame spans at most 0.23 planet radii of travel.
+			// Load the extra relief only if that frame can reach the region.
+			const entryNormal = new THREE.Vector3();
+			const himalaya = new THREE.Vector3().setFromSphericalCoords( 1, THREE.MathUtils.degToRad( 62 ), THREE.MathUtils.degToRad( 177 ) );
+			function reliefReady( request ) {
+
+				if ( ! request.body.night ) return true;
+				const grid = earthAtlas.elevation;
+				if ( ! grid.ready ) return false;
+				if ( ! request.natural || grid.patch?.ready ) return true;
+				entryNormal.subVectors( camera.position, controls.target ).normalize().applyQuaternion( planetInverse.copy( request.body.mesh.quaternion ).invert() );
+				if ( entryNormal.dot( himalaya ) < 0.95 ) return true;
+				prepareHimalaya();
+				return false;
+
+			}
+
+			function elevationReader( width, heights ) {
+
+				const { data, width: sourceWidth } = earthAtlas.elevation;
+				if ( ! data ) return;
+				const step = sourceWidth / width;
+				return row => {
+
+					if ( heights === data ) return;
+					for ( let y = row; y < row + 32; y ++ ) {
+
+						for ( let x = 0; x < width; x ++ ) {
+
+							let total = 0;
+							for ( let j = 0; j < step; j ++ ) {
+
+								const k = ( y * step + j ) * sourceWidth + x * step;
+								for ( let i = 0; i < step; i ++ ) total += data[ k + i ];
+
+							}
+
+							heights[ y * width + x ] = Math.round( total / ( step * step ) );
+
+						}
+
+					}
+
+				};
+
+			}
 
 			function planetsFor( star ) {
 
@@ -5380,7 +5519,11 @@
 				const neptune = name === 'Neptune', venus = name === 'Venus';
 				const giant = /giant|Neptune/i.test( planet.kind );
 				const atlas = earth && earthAtlas.day.naturalWidth > 0 && ( location.protocol !== 'file:' || earthAtlas.day.src.startsWith( 'data:' ) );
-				const w = atlas && detailed ? 2048 : isSol ? 512 : detailed ? 1024 : 256, h = w / 2;
+				// Keep overview maps small and promote only when a planet is selected.
+				const compact = matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800;
+				const size = compact ? 1024 : 1536;
+				const focused = earth ? compact ? 2048 : 4096 : size;
+				const w = detailed ? focused : isSol ? 512 : 256, h = w / 2;
 				const tile = document.createElement( 'canvas' );
 				tile.width = w;
 				tile.height = h;
@@ -5388,6 +5531,11 @@
 				if ( atlas ) ctx.drawImage( earthAtlas.day, 0, 0, w, h );
 				const image = atlas ? ctx.getImageData( 0, 0, w, h ) : ctx.createImageData( w, h );
 				const mask = new Uint8Array( w * h * 4 );
+				// Keep top-down geography independent of visible water and clouds.
+				// Use measured elevation on Earth and estimated heights elsewhere.
+				const elevation = earth ? earthAtlas.elevation : null;
+				const surface = elevation?.data && w === elevation.width ? elevation.data : new Int16Array( w * h );
+				const readElevation = earth && elevationReader( w, surface );
 				const pixels = image.data;
 				let seed = planet.seed ^ Math.imul( index + 1, 0x9e3779b9 );
 				const rng = () => ( seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0 ) / 4294967296;
@@ -5474,6 +5622,7 @@
 						if ( water ) {
 
 							const above = height - seaLevel;
+							surface[ k / 4 ] = above < 0 ? Math.min( - 1, above * 23500 ) : Math.max( 1, above * 12300 + peaks * 1650 );
 							ocean = clamp01( 0.5 - above * 120 );
 							const beach = clamp01( 1 - Math.abs( above ) * 48 );
 							const drought = clamp01( ( 0.16 - Math.abs( pole - 0.42 ) ) * 7 + ( b - 0.5 ) * 1.6 );
@@ -5534,6 +5683,7 @@
 
 					}
 
+					if ( ! water && ! atmosphere ) surface[ k / 4 ] = 120 + relief * 5250;
 					const gain = light * ( 1 - cloud );
 					pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
 					pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
@@ -5612,6 +5762,7 @@
 
 					for ( let j = start; j < stop; j ++ ) {
 
+						if ( readElevation && j % 32 === 0 ) readElevation( j );
 						const lat = ( 0.5 - ( j + 0.5 ) / h ) * pi;
 						const y = Math.sin( lat ), radial = Math.cos( lat );
 						const pole = Math.abs( y );
@@ -5660,9 +5811,28 @@
 								}
 
 
-								const storm = noise( x * 6 + b, y * 19 + a, z * 6 + c );
-								cloud = clamp01( ( storm * 0.54 + c * 0.29 + d * 0.17 - 0.51 ) * 3.3 ) * 0.9;
+								// Shear weather systems along latitude, then break up their
+								// edges with wispy cirrus at two progressively finer scales.
+								const drift = y * 2.1 + 0.52 * b + 0.09 * c;
+								const wx = x * Math.cos( drift ) + z * Math.sin( drift );
+								const wz = z * Math.cos( drift ) - x * Math.sin( drift );
+								const storm = noise( wx * 7 + b, y * 19 + a, wz * 7 + c );
+								const cirrus = noise( wx * 37 + c, y * 81 + b, wz * 37 - d );
+								const veil = detailed ? noise( wx * 167, y * 290 + cirrus, wz * 167 ) : 0.5;
+								cloud = clamp01( ( storm * 0.45 + c * 0.23 + d * 0.12 + cirrus * 0.14 + veil * 0.06 - 0.525 ) * 3.85 ) * 0.9;
 								if ( ! atlas && ( pole + c * 0.046 > ( y < 0 ? 0.949 : 0.995 ) || ( land && y > 0.88 && z > 0 ) ) ) cloud = 0.93;
+								if ( readElevation ) {
+
+									land = surface[ k / 4 ] > 0;
+
+								} else {
+
+									const brightness = ( ( base >> 16 ) + ( base >> 8 & 255 ) ) / 510;
+									surface[ k / 4 ] = land ? 35 + terrain * 480 + brightness ** 3 * 2800 :
+										- 80 - 4650 * clamp01( 1 - ( base >> 8 & 255 ) / 116 );
+
+								}
+
 								mask[ m ] = land ? 0 : ( 1 - cloud ) * 255;
 
 							} else if ( giant || venus ) {
@@ -5702,7 +5872,8 @@
 							}
 
 							mask[ m + 2 ] = cloud * 255;
-							mask[ m + 3 ] = giant || venus || mask[ m ] ? 0 : terrain * 135;
+							if ( ! earth && ! giant && ! venus ) surface[ k / 4 ] = 140 + terrain * 5700;
+							mask[ m + 3 ] = readElevation ? 255 * clamp01( surface[ k / 4 ] / 7600 ) : giant || venus || mask[ m ] ? 0 : terrain * 135;
 							const gain = light * ( 1 - cloud );
 							pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
 							pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
@@ -5717,38 +5888,47 @@
 
 				function finish() {
 
-					ctx.putImageData( image, 0, 0 );
-
 					if ( isSol ? ! giant && ! venus && ! earth : kind === 'rock' || kind === 'desert' ) {
 
-						// Crater rims, wrapped at the meridian. No baked cast shadow.
-						ctx.save();
+						// Cut bowls and raised rims into the same relief sampled on
+						// descent. Wrap longitude and compensate for polar distortion.
 						for ( let i = 0; i < ( mars ? 72 : 270 ); i ++ ) {
 
 							const x = rng() * w, y = h * ( 0.1 + 0.8 * rng() );
 							const r = h * ( 0.00176 + rng() ** 5 * 0.026 );
 							const wide = r / Math.sin( pi * y / h );
-							ctx.beginPath();
-							for ( let k = - 1; k <= 1; k ++ ) {
+							const depth = 230 + r / h * 49000;
+							for ( let v = Math.floor( y - 1.55 * r ); v <= y + 1.55 * r; v ++ ) {
 
-								const u = x + k * w;
-								if ( u + wide < 0 || u - wide > w ) continue;
-								ctx.moveTo( u + wide, y );
-								ctx.ellipse( u, y, wide, r, 0, 0, pi * 2 );
+								const dy = ( v + 0.5 - y ) / r;
+								for ( let u = Math.floor( x - 1.55 * wide ); u <= x + 1.55 * wide; u ++ ) {
+
+									const dx = ( u + 0.5 - x ) / wide;
+									const d = Math.sqrt( dx * dx + dy * dy );
+									if ( d > 1.55 ) continue;
+									const j = ( u + w ) % w;
+									const k = v * w + j;
+									const m = ( ( h - 1 - v ) * w + j ) * 4;
+									const grain = noise( dx * 4, dy * 4, i );
+									const edge = d + ( grain - 0.5 ) * 0.12;
+									const rim = Math.max( 0, 1 - Math.abs( edge - 1 ) * 3.8 );
+									const bowl = clamp01( ( 1 - edge ) * 2.2 );
+									const peak = clamp01( 1 - d * 3.5 ) * clamp01( r / h * 100 );
+									const offset = depth * ( rim * rim * 0.48 - bowl + peak * 0.67 );
+									surface[ k ] = Math.max( 1, surface[ k ] + offset );
+									mask[ m + 3 ] = 255 * clamp01( ( surface[ k ] - 140 ) / 5700 * 0.53 );
+									const gain = 1 - bowl * 0.19 + rim * 0.22 + ( grain - 0.5 ) * ( 1.55 - d ) * 0.21;
+									for ( let c = 0; c < 3; c ++ ) pixels[ k * 4 + c ] *= gain;
+
+								}
 
 							}
 
-							ctx.fillStyle = 'rgba(40,24,20,0.23)';
-							ctx.fill();
-							ctx.strokeStyle = 'rgba(255,228,200,0.33)';
-							ctx.lineWidth = Math.max( 0.45, r * 0.18 );
-							ctx.stroke();
-
 						}
 
-						ctx.restore();
-
 					}
+
+					ctx.putImageData( image, 0, 0 );
 
 					const map = new THREE.CanvasTexture( tile );
 					map.colorSpace = THREE.SRGBColorSpace;
@@ -5763,6 +5943,9 @@
 					oceanMask.magFilter = THREE.LinearFilter;
 					oceanMask.needsUpdate = true;
 					map.userData.oceanMask = oceanMask;
+					const reference = { width: w, height: h, surface, pixels, mask };
+					map.userData.geography = { surface, pixels, elevation, ground: earth ? earthAtlas.ground : null, reference };
+					map.anisotropy = oceanMask.anisotropy = compact ? 2 : 4;
 
 					if ( atlas && earthAtlas.night.naturalWidth > 0 ) {
 
@@ -5890,18 +6073,18 @@
 
 			}
 
-			function launchShip( land ) {
+			function launchShip( land, natural = false ) {
 
 				const body = destinationBody();
 				if ( ! body || expedition.active ) return;
 				setCinema( false );
 				if ( body !== planetary.bodies[ planetary.selected ] ) moveToPlanet( planetary.bodies.indexOf( body ) );
-				launchRequest = { body, land };
+				launchRequest = { body, land, natural };
 
 			}
 
 			el( 'land-planet' ).onclick = () => launchShip( true );
-			el( 'pilot-planet' ).onclick = () => launchShip( false );
+			el( 'pilot-planet' ).onclick = () => launchShip( false, true );
 			const systemPanel = el( 'system-panel' );
 			const starRadius = 0.0032;
 			const systemDistance = () => 0.2 / Math.min( 1, camera.aspect );
@@ -5922,9 +6105,38 @@
 			}
 			` );
 
+			// Project three scales of filtered detail onto the sphere itself.
+			// Each octave uses a different basis, avoiding a seam at the meridian.
+			function orbitalDetail( planet, mask, light ) {
+
+				const gas = [ 'gas', 'neptune', 'cloud' ].includes( planet.surface );
+				const n = positionGeometry.normalize();
+				const p = n.mul( gas ? vec3( 0.23, 1.65, 0.23 ) : vec3( 1 ) );
+				const shift = ( planet.seed & 65535 ) / 65536;
+				const folds = texture( noiseMap, p.xy.add( p.z.mul( vec2( 0.61, - 0.43 ) ) ).mul( 5.7 ).add( shift ) ).r;
+				const grain = texture( noiseMap, p.yz.add( p.x.mul( vec2( - 0.71, 0.33 ) ) ).mul( 29.1 ).add( shift ) ).r;
+				const fine = texture( noiseMap, p.zx.add( p.y.mul( vec2( 0.36, - 0.81 ) ) ).mul( 147.3 ).sub( shift ) ).r;
+				let shade = float( 0 );
+
+				if ( planet.surface === 'earth' || planet.surface === 'ocean' ) {
+
+					// Offset along the projected sunlight to cast cloud shadows.
+					const latitude = n.xz.dot( n.xz ).max( 0.035 );
+					const mu = n.dot( light );
+					const east = n.z.mul( light.x ).sub( n.x.mul( light.z ) ).div( latitude );
+					const north = light.y.sub( mu.mul( n.y ) ).mul( 2 ).div( latitude.sqrt() );
+					const offset = vec2( east, north ).mul( 0.00029 ).div( mu.max( 0.14 ) );
+					shade = mask.sample( uv().add( offset ) ).b;
+
+				}
+
+				return vec4( folds, grain, fine, shade );
+
+			}
+
 			const planetSurface = wgslFn( `
 			fn planetSurface(point: vec3f, eye: vec3f, light: vec3f, sunlight: vec3f, air: vec4f,
-					albedo: vec3f, detail: vec4f, cities: f32, opacity: f32) -> vec3f {
+					albedo: vec3f, detail: vec4f, cities: f32, opacity: f32, grain: vec4f) -> vec3f {
 
 				let n = normalize(point);
 				let v = normalize(eye - n);
@@ -5943,21 +6155,28 @@
 				let rx = cross(sy,n);
 				let ry = cross(n,sx);
 				let area = dot(sx,rx);
-				let slope = rx * dpdx(detail.a) + ry * dpdy(detail.a);
-				let relief = slope * (0.004 * sign(area) / max(abs(area),0.00000001));
-				let rock = normalize(n - relief * (1.0-detail.r) * (1.0-detail.b));
+				let textureDetail = grain.xyz - vec3f(0.5);
+				let flecks = dot(textureDetail, vec3f(0.38,0.24,0.12));
+				let ground = smoothstep(0.0,0.035,detail.a) * (1.0-detail.r) * (1.0-detail.b);
+				let height = detail.a + ground * dot(textureDetail,vec3f(0.046,0.009,0.0018)) + 0.12*detail.b;
+				let slope = rx * dpdx(height) + ry * dpdy(height);
+				let relief = slope * (0.0031 * sign(area) / max(abs(area),0.00000000001));
+				let rock = normalize(n - relief * (1.0-detail.r) * (1.0-0.72*detail.b) / (1.0 + length(relief)));
 				let daylight = smoothstep(-0.045,0.09,mu);
 				let direct = max(0.0,dot(rock,light)) * daylight * shadow;
 				let terminator = exp(-abs(mu)*8.0) * air.a;
 				let sunTint = sunlight * mix(vec3f(1.0),vec3f(1.0,0.54,0.28),terminator);
 				let ambient = vec3f(0.042,0.064,0.106) * (0.64 + 0.36*viewCos);
-				var radiance = albedo * (ambient + sunTint * (3.35*direct));
+				let shadowCloud = 1.0 - 0.48*max(0.0, grain.w-detail.b);
+				let contrast = (1.0 - detail.r) * (0.54 + 0.28*ground + 0.42*detail.b);
+				let pigment = albedo * (1.0 + flecks*contrast);
+				var radiance = pigment * (ambient + sunTint * (3.35*direct*shadowCloud));
 
 				// Specular glint on exposed water, masked by clouds in the data map.
 				let glint = max(0.0,dot(reflect(-light,n),v));
 				let fresnel = 0.026 + 0.35 * pow(1.0-viewCos,5.0);
 				let water = fresnel * (94.0*pow(glint,130.0) + 5.0*pow(glint,18.0));
-				radiance += sunTint * water * detail.r * daylight * shadow;
+				radiance += sunTint * water * detail.r * daylight * shadow * shadowCloud * (1.0+flecks);
 
 				// A warm twilight belt and a cooler, longer path through the limb.
 				let dusk = smoothstep(-0.24,0.18,mu);
@@ -5982,7 +6201,9 @@
 				let brightness = exp(-altitude*95.0) * (1.0-smoothstep(0.03,0.046,altitude));
 				let scatter = smoothstep(-0.26,0.27,cosine);
 				let tint = mix(vec3f(1.0,0.24,0.07),air.rgb,smoothstep(-0.15,0.18,cosine));
-				return tint * air.a * brightness * scatter * 1.46;
+				// The ground atmosphere takes over inside the limb shell.
+				let outside = smoothstep(1.046,1.10,length(eye));
+				return tint * air.a * brightness * scatter * 1.46 * outside;
 
 			}
 			` );
@@ -6009,18 +6230,11 @@
 				const body = system.bodies[ index ];
 				if ( body.button.dataset.detail ) return;
 				const isSol = system.star.name === 'Sol';
-				if ( isSol && ! body.night ) {
-
-					body.button.dataset.detail = 'ready';
-					return;
-
-				}
-
 				body.button.dataset.detail = 'loading';
 
 				try {
 
-					if ( isSol ) await earthAtlas.ready;
+					if ( body.night ) await prepareEarth();
 					if ( system !== planetary ) return;
 					const next = await planetTexture( body.planet, index, isSol, true );
 					if ( system !== planetary ) {
@@ -6031,6 +6245,8 @@
 					}
 
 					const previous = body.map;
+					// Keep the same terrain and clear-sky tint samples throughout a flight.
+					next.userData.geography.reference = previous.userData.geography.reference;
 					body.albedo.value = next;
 					body.mask.value = next.userData.oceanMask;
 					if ( body.night ) body.night.value = next.userData.night || system.nightFallback;
@@ -6189,6 +6405,8 @@
 
 			function createSystem( star ) {
 
+				if ( star.name === 'Sol' ) prepareEarth();
+
 				const planets = planetsFor( star );
 				const binary = orbitalFamily( star, planets );
 				const group = new THREE.Group();
@@ -6255,7 +6473,7 @@
 					const air = uniform( new THREE.Vector4( haze.r, haze.g, haze.b, atmosphere ) );
 					const opacity = float( planet.rings ? planet.ringOpacity ?? 0.85 : 0 );
 					material.colorNode = planetSurface( positionGeometry, localEye, localLight, starlight, air,
-						albedo.rgb, mask, night ? night.r : float( 0 ), opacity );
+						albedo.rgb, mask, night ? night.r : float( 0 ), opacity, orbitalDetail( planet, mask, localLight ) );
 					const mesh = new THREE.Mesh( sphere, material );
 					mesh.rotation.order = 'ZYX';
 					mesh.rotation.z = planet.tilt ?? ( planet.seed % 70 * 0.01 );
@@ -6298,7 +6516,7 @@
 					button.style.setProperty( '--planet', planet.color );
 					button.onclick = () => moveToPlanet( i );
 					strip.append( button );
-					return { mesh, path, button, size, d, map, planet, albedo, mask, night, localLight, localEye };
+					return { mesh, path, button, size, d, map, planet, albedo, mask, night, localLight, localEye, previousEye: new THREE.Vector3() };
 
 				} );
 				arrangeOrbits( group, bodies, starlight );
@@ -6382,7 +6600,7 @@
 				if ( destination ) {
 
 					el( 'land-planet' ).hidden = ! canLand( destination.planet );
-					el( 'land-planet' ).textContent = 'Land on ' + destination.planet.name;
+					el( 'land-planet' ).textContent = destination.night ? 'Land at Earth outpost' : 'Land on ' + destination.planet.name;
 					el( 'pilot-planet' ).textContent = canLand( destination.planet ) ? 'Fly above surface' : 'Fly through clouds';
 					if ( planet ) el( 'system-stats' ).textContent += ' · ' + Math.round( planet.radius * 12742 ).toLocaleString( 'en' ) + ' km across';
 
@@ -6460,6 +6678,13 @@
 				const distance = camera.position.distanceTo( controls.target );
 				if ( expedition.cruising && planetary?.source === pick && ! systemFlight ) {
 
+					// Record the relative start of the sweep before the planets advance.
+					for ( const body of planetary.bodies ) {
+
+						body.previousEye.subVectors( camera.position, planetary.center.value ).sub( body.mesh.position );
+
+					}
+
 					updateBodies();
 					const body = planetary.bodies[ planetary.selected ];
 					if ( body ) planetary.focus.copy( body.mesh.position );
@@ -6494,6 +6719,61 @@
 					if ( body ) planetary.focus.copy( body.mesh.position ).multiplyScalar( weight );
 
 				}
+
+			}
+
+			const cruiseOffset = new THREE.Vector3();
+			const pilotStep = new THREE.Vector3();
+			const relativeStep = new THREE.Vector3();
+			const entryPoint = new THREE.Vector3();
+
+			function interceptPlanet() {
+
+				const { bodies, center, focus } = planetary;
+				let index = - 1;
+				let first = Infinity;
+				for ( let i = 0; i < bodies.length; i ++ ) {
+
+					const { previousEye, mesh, size } = bodies[ i ];
+					if ( previousEye.dot( pilotStep ) >= 0 ) continue;
+					relativeStep.subVectors( camera.position, center.value ).sub( mesh.position ).sub( previousEye );
+					const inward = - previousEye.dot( relativeStep );
+					if ( inward <= 0 ) continue;
+
+					// Intersect the swept ray with the solid sphere first. Grazing the
+					// much larger handoff sphere alone must not interrupt a flyby.
+					const lengthSq = relativeStep.lengthSq();
+					const missSq = previousEye.lengthSq() - inward * inward / lengthSq;
+					if ( missSq > size * size ) continue;
+					const surface = ( inward - Math.sqrt( lengthSq * ( size * size - missSq ) ) ) / lengthSq;
+					if ( surface >= first ) continue;
+					const radius = 2.58 * size;
+					const entry = ( inward - Math.sqrt( lengthSq * ( radius * radius - missSq ) ) ) / lengthSq;
+					if ( entry > 1 ) continue;
+					first = surface;
+					index = i;
+					entryPoint.copy( previousEye ).addScaledVector( relativeStep, Math.max( 0, entry ) );
+
+				}
+
+				if ( index < 0 ) return;
+
+				// Rebase directly at the contact point. A normal destination flight
+				// would swing the camera around to the illuminated hemisphere.
+				const body = bodies[ index ];
+				const returnToSite = planetary.selected === index && body.atSite;
+				if ( planetary.selected !== index ) {
+
+					planetary.selected = index;
+					promotePlanet( planetary, index );
+					describePlanet();
+
+				}
+
+				focus.copy( body.mesh.position );
+				controls.target.copy( center.value ).add( focus );
+				camera.position.copy( controls.target ).add( entryPoint );
+				launchShip( false, ! returnToSite );
 
 			}
 
@@ -6561,8 +6841,8 @@
 				const view = direction.clone();
 				if ( planetary.selected >= 0 ) {
 
-					const sunward = offset.clone().negate().normalize();
-					const angle = Math.max( 0, view.angleTo( sunward ) - Math.PI * 0.33 );
+					const sunward = flight.site ? flight.site.clone().applyQuaternion( planetary.bodies[ planetary.selected ].mesh.quaternion ) : offset.clone().negate().normalize();
+					const angle = Math.max( 0, view.angleTo( sunward ) - ( flight.site ? 0 : Math.PI * 0.33 ) );
 					const axis = new THREE.Vector3().crossVectors( view, sunward );
 					if ( axis.lengthSq() < 1e-8 ) axis.crossVectors( view, north );
 					view.applyAxisAngle( axis.normalize(), angle * u );
@@ -7108,14 +7388,17 @@
 
 				if ( launchRequest && ! systemFlight ) {
 
-					const { body, land } = launchRequest;
+					if ( ! reliefReady( launchRequest ) ) return;
+
+					const { body, land, natural } = launchRequest;
 					launchRequest = null;
 					if ( planetary && planetary.bodies[ planetary.selected ] === body ) {
 
 						descentArmed = false;
 						refreshRoutes();
 						controls.enabled = false;
-						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land );
+						body.atSite = ! natural;
+						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land, natural );
 
 					}
 
@@ -7135,7 +7418,7 @@
 						const index = transferPlanet;
 						transferPlanet = - 1;
 						moveToPlanet( index );
-						launchShip( false );
+						launchShip( false, true );
 
 					}
 
@@ -7243,14 +7526,16 @@
 
 				} else {
 
-					if ( expedition.cruising ) {
+					if ( expedition.cruising && ! launchRequest ) {
 
 						const body = planetary?.bodies[ planetary.selected ];
 						const min = body ? 2.52 * body.size : planetary ? starRadius * 2.6 : controls.minDistance;
-						const d = expedition.navigate( dt, camera, controls.target, locked && pick ? cameraTarget() : null, min, atlasLimit() );
-						if ( body && d < body.size * 2.60 ) launchShip( false );
+						cruiseOffset.subVectors( camera.position, controls.target );
+						expedition.navigate( dt, camera, controls.target, locked && pick ? cameraTarget() : null, min, atlasLimit() );
+						pilotStep.subVectors( camera.position, controls.target ).sub( cruiseOffset );
+						if ( planetary && ! piloting && pilotStep.lengthSq() > 1e-20 ) interceptPlanet();
 
-					} else {
+					} else if ( ! expedition.cruising ) {
 
 						updateOrbit( dt );
 
@@ -7321,7 +7606,7 @@
 					const body = planetary.bodies[ planetary.selected ];
 					controls.minDistance = ( body ? body.size : starRadius ) * 2.6;
 					if ( ! body || camera.position.distanceTo( controls.target ) > body.size * 2.84 ) descentArmed = true;
-					if ( ! expedition.cruising && descentArmed && body && ! systemFlight && ! launchRequest && camera.position.distanceTo( controls.target ) <= body.size * 2.61 ) launchShip( canLand( body.planet ) );
+					if ( ! expedition.cruising && descentArmed && body && ! systemFlight && ! launchRequest && camera.position.distanceTo( controls.target ) <= body.size * 2.61 ) launchShip( canLand( body.planet ), true );
 					setSystemPanel( ! intro && offset < Math.max( 0.46, systemDistance() * 1.4 ) );
 
 				}
@@ -7961,7 +8246,7 @@
 			async function prepareArrival( flight ) {
 
 				const planets = planetsFor( starObject( 0, 0, 0, 0 ) );
-				await earthAtlas.ready;
+				await prepareEarth();
 				for ( const [ i, planet ] of planets.entries() ) {
 
 					if ( intro !== flight || planetary ) break;
@@ -8184,6 +8469,19 @@
 
 						moveToPlanet( index );
 						if ( query.has( 'land' ) ) launchShip( true );
+						else if ( query.has( 'lat' ) && query.has( 'lon' ) && canLand( planetary.bodies[ index ].planet ) ) {
+
+							const lat = Number( query.get( 'lat' ) ), lon = Number( query.get( 'lon' ) );
+							if ( Math.abs( lat ) <= 90 && Math.abs( lon ) <= 180 ) {
+
+								const a = THREE.MathUtils.degToRad( lat ), b = THREE.MathUtils.degToRad( lon );
+								systemFlight.site = new THREE.Vector3( Math.cos( a ) * Math.cos( b ), Math.sin( a ), - Math.cos( a ) * Math.sin( b ) );
+								if ( planetary.bodies[ index ].night && systemFlight.site.dot( himalaya ) >= 0.95 ) prepareHimalaya();
+								launchShip( false, true );
+
+							}
+
+						}
 
 					}
 
@@ -8194,7 +8492,15 @@
 				el( 'timing' ).textContent = 'WebGPU · ' + bins.count.toLocaleString( 'en-US' ) + ' grid cells';
 				if ( query.has( 'benchmark' ) ) {
 
+					// Fixed-step captures can advance hours before the browser has
+					// decoded the first tile. Start their clock with the atlas ready.
+					if ( query.has( 'system' ) ) await Promise.all( [ earthAtlas.ready, earthAtlas.elevation.patch?.loading ] );
 					window.galaxy = {
+						get planets() {
+
+							return planetary?.bodies;
+
+						},
 						renderer, timer, frame, countBins, camera, regionCentre, regionCount, universeRadius, diameterOf, worldToDisc, scaleFactor, webOrigin, bins, localBins, localOrigin, fineCage, positions, colorData, count, smoothing,
 						get regionId() {
 

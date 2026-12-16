@@ -2,9 +2,9 @@ import * as THREE from 'three/webgpu';
 
 export const OUTPOST = Object.freeze( { x: 85, z: - 42 } );
 
-export function createOutpost( { scene, planet, seed, sun, terrain } ) {
+export function createOutpost( { scene, planet, seed, sun, terrain, natural } ) {
 
-	if ( planet.name !== 'Earth' && planet.surface !== 'earth' ) {
+	if ( natural || planet.name !== 'Earth' && planet.surface !== 'earth' ) {
 
 		return { position: null, heightAt: () => - Infinity, resolve: p => p, update() {}, dispose() {} };
 

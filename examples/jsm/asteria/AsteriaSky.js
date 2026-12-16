@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { mix, smoothstep, wgslFn, uniform, texture3D, positionGeometry, uv, cameraWorldMatrix, vec3, vec4, instanceIndex, instancedArray } from 'three/tsl';
+import { mix, smoothstep, varying, wgslFn, uniform, texture3D, positionGeometry, uv, cameraWorldMatrix, vec3, vec4, instanceIndex, instancedArray } from 'three/tsl';
 
 // A periodic 3D weather field, baked once per landing. Sampling the same
 // volume from above and below also keeps distant clouds fixed during flight.
@@ -219,14 +219,15 @@ function rainfall( weather, eye, random ) {
 
 }
 
-// Light entering the sea bends towards the local vertical. Project each
-// sample back up this direction so the light columns follow the waves.
+// Integrate refracted sun in two depth-tested intervals. A nearby hull can
+// receive the first veil of scattered light without drawing the far one over it.
+// Project samples back to moving surface waves in planet-local metres.
 const scatterWater = wgslFn( `
-fn coastalShafts(ray:vec3f, up:vec3f, light:vec3f, eye:vec3f, water:vec4f) -> vec4f {
+fn coastalShafts(ray:vec3f, up:vec3f, light:vec3f, eye:vec3f, water:vec4f, layer:f32,
+	field:texture_3d<f32>, filtering:sampler) -> vec4f {
 	let d = normalize(ray);
 	let upward = dot(d,up);
 	let facing = max(0.0,dot(d,light));
-	let reach = min(25.0,water.x/max(upward,0.001));
 	let t = water.w;
 	let side = normalize(cross(up,select(vec3f(0,0,1),vec3f(1,0,0),abs(up.z)>0.93)));
 	let along = cross(side,up);
@@ -235,20 +236,33 @@ fn coastalShafts(ray:vec3f, up:vec3f, light:vec3f, eye:vec3f, water:vec4f) -> ve
 	let stepRay = d-upward*slope;
 	let uv0 = vec2f(dot(entry,side),dot(entry,along));
 	let delta = vec2f(dot(stepRay,side),dot(stepRay,along));
+
+	// Keep rays out of the air above the ocean. The interval behind the
+	// vessel has softer, broader shafts and a larger forward-scattering lobe.
+	let start = layer*98.0;
+	let end = min(98.0+layer*240.0,water.x/max(upward,0.001));
+	let span = max(0.0,end-start);
+	let k = smoothstep(-0.45,0.56,upward);
+	let gain = (0.44+0.56*k)*(0.68+0.32*facing*facing);
+	let drift = vec2f(0.89,-0.31)*t;
 	var sum = 0.0;
-	for (var i=0; i<6; i++){
-		let k = (f32(i)+0.5)/6.0;
-		let s = reach*k*k;
+	for (var i=0; i<5; i++){
+		let s = start+span*((f32(i)+0.5)/5.0);
 		let p = uv0+s*delta;
-		let wave = sin(dot(p,vec2f(0.81,0.46))+0.74*t+sin(p.y*1.63-0.4*t)*0.73);
-		let crossWave = sin(dot(p,vec2f(-0.25,0.72))-0.49*t+0.44*wave);
-		let focus = exp(-14.0*abs(wave+crossWave*0.67));
-		let depth = max(0.0,water.x-upward*s);
-		sum += (0.034+0.40*focus)*k*exp(-0.052*s-0.033*depth);
+		let swell = textureSampleLevel(field,filtering,vec3f((p+drift)/865.0,t*0.0025),0.0).r;
+		let foam = textureSampleLevel(field,filtering,vec3f((p-0.71*drift)/295.0,0.23+t*0.006),0.0).r;
+		let wave = dot(p,vec2f(0.089,0.041))+swell*5.1+0.31*t;
+		let fold = sin(wave+foam*2.6)+0.54*sin(dot(p,vec2f(-0.041,0.057))-0.24*t);
+		let crest = exp(-fold*fold*mix(5.1,2.4,layer));
+		let pockets = smoothstep(0.28,0.82,swell*0.69+foam*0.31);
+		sum += pockets*(0.26+0.74*crest);
 	}
-	let rays = sum*(reach/18.0)*(0.24+0.76*pow(facing,4.0));
-	let halo = water.z*(0.18*pow(facing,9.0)+0.43*pow(facing,95.0));
-	return vec4f(vec3f(0.31,0.85,1.0)*(rays+halo),water.y);
+	let integral = sum*0.2*span/(98.0+layer*142.0);
+	let beams = integral*gain*mix(0.14,0.27,layer);
+	let mist = layer*(0.013+0.12*k*k+0.088*pow(facing,5.0))*span/240.0;
+	let halo = (1.0-layer)*(0.14*pow(facing,10.0)+0.28*pow(facing,83.0));
+	let radiance = vec3f(0.27,0.97,1.0)*(beams+halo)+vec3f(0.065,0.84,1.0)*mist;
+	return vec4f(radiance,water.y*water.z);
 }
 ` );
 
@@ -256,26 +270,31 @@ fn coastalShafts(ray:vec3f, up:vec3f, light:vec3f, eye:vec3f, water:vec4f) -> ve
 // follow the camera; swimming past an individual mote reveals parallax.
 function plankton( water, eye, random ) {
 
-	const count = 1800;
+	const count = 3600;
 	const data = new Float32Array( count * 4 );
 	for ( let i = 0; i < data.length; i ++ ) data[ i ] = random();
 	const phase = instancedArray( data, 'vec4' ).toReadOnly().element( instanceIndex );
 	const drift = vec3( 0.067, 0.021, - 0.052 ).mul( water.w ).mul( phase.w.add( 0.6 ) );
-	const centre = phase.xyz.add( drift.sub( eye ).div( 18 ) ).fract().sub( 0.5 ).mul( 18 );
-	const range = centre.length();
+	// Distribute scales continuously so even a fast chase camera sees
+	// slower, more distant motes behind the near drifting ones.
+	const span = phase.x.mul( 117 ).add( 27 );
+	const bob = phase.z.mul( 17 ).add( water.w.mul( 0.43 ) ).sin().mul( 0.29 );
+	const motion = drift.add( vec3( bob, bob.mul( 0.73 ), 0 ) );
+	const centre = phase.xyz.add( motion.sub( eye ).div( span ) ).fract().sub( 0.5 ).mul( span );
+	const range = centre.length().div( span );
 	const offset = cameraWorldMatrix.mul( vec4( positionGeometry, 0 ) ).xyz;
-	const size = phase.w.pow2().mul( 0.035 ).add( 0.008 );
+	const size = phase.w.pow2().mul( 0.0016 ).add( 0.00064 ).mul( span );
 	const m = new THREE.MeshBasicNodeMaterial( {
 
 		fog: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
 
 	} );
 	m.positionNode = centre.add( offset.mul( size ) );
-	m.colorNode = mix( vec3( 0.23, 0.83, 0.84 ), vec3( 0.83, 1, 0.63 ), phase.z );
-	const focus = smoothstep( 0.2, 1.1, range ).mul( smoothstep( 5, 9, range ).oneMinus() );
+	m.colorNode = varying( mix( vec3( 0.32, 0.88, 1 ), vec3( 0.71, 1, 0.81 ), phase.z ) );
+	const focus = varying( smoothstep( 0.051, 0.15, range ).mul( smoothstep( 0.34, 0.49, range ).oneMinus() ) );
 	const glint = water.w.mul( 1.15 ).add( phase.x.mul( 19 ) ).sin().mul( 0.25 ).add( 0.58 );
 	const disc = uv().sub( 0.5 ).length().pow2().mul( - 19 ).exp();
-	m.opacityNode = disc.mul( focus ).mul( glint ).mul( water.y ).mul( water.z.mul( 0.65 ).add( 0.29 ) );
+	m.opacityNode = disc.mul( focus ).mul( varying( glint ) ).mul( water.y ).mul( water.z.mul( 0.51 ).add( 0.24 ) );
 	const mesh = new THREE.Mesh( new THREE.PlaneGeometry(), m );
 	mesh.name = 'Drifting plankton';
 	mesh.count = count;
@@ -307,10 +326,11 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 	const water = uniform( new THREE.Vector4() );
 	const waterFog = uniform( new THREE.Color() );
 	const refracted = uniform( new THREE.Vector3() );
-	const deepBlue = new THREE.Color( 0x031025 );
-	const shallows = new THREE.Color( 0x138793 );
+	const deepBlue = new THREE.Color( 0x03152e );
+	const openWater = new THREE.Color( 0x086c93 );
+	const shallows = new THREE.Color( 0x139795 );
 	const parts = [];
-	const field = hasClouds ? weatherField( random ) : null;
+	const field = hasClouds || wet ? weatherField( random ) : null;
 	const smooth = THREE.MathUtils.smoothstep;
 	let mode = 'auto', storm = 0, last = null;
 	function add( mesh, order ) {
@@ -341,7 +361,7 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 	const sky = add( new THREE.Mesh( globe, background ), - 1000 );
 	sky.name = 'Atmospheric scattering';
 	let clouds, rain;
-	if ( field ) {
+	if ( hasClouds ) {
 
 		const m = new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, fog: false, transparent: true, depthWrite: false, depthTest: true } );
 		const volume = texture3D( field );
@@ -358,8 +378,12 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 			side: THREE.BackSide, fog: false, transparent: true,
 			depthWrite: false, blending: THREE.AdditiveBlending
 		} );
-		glow.colorNode = scatterWater( positionGeometry, up, refracted, eye, water );
+		const layer = instanceIndex.toFloat();
+		const volume = texture3D( field );
+		glow.positionNode = positionGeometry.mul( layer.mul( 206 ).add( 34 ) );
+		glow.colorNode = scatterWater( positionGeometry, up, refracted, eye, water, varying( layer ), volume, volume );
 		shafts = add( new THREE.Mesh( globe, glow ), 52 );
+		shafts.count = 2;
 		shafts.name = 'Refracted sunlight';
 		motes = add( plankton( water, eye, random ), 53 );
 		shafts.visible = motes.visible = false;
@@ -425,13 +449,15 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 			const incidence = Math.max( 0, cosine );
 			refracted.value.copy( sun ).addScaledVector( up.value, - cosine ).multiplyScalar( 0.75 );
 			refracted.value.addScaledVector( up.value, Math.sqrt( 1 - 0.75 ** 2 * ( 1 - incidence ** 2 ) ) );
-			const transmission = Math.exp( - depth / 28 );
+			// Exposure is compressed for the 210 m chase view. Blue-green
+			// scattering remains visible over the shelf and recedes in deep water.
+			const transmission = ( 1 - smooth( depth, 490, 1550 ) ) / ( 1 + ( depth / 380 ) ** 1.75 );
 			water.value.set( depth, immersion, transmission, time );
-			waterFog.value.copy( deepBlue ).lerp( shallows, transmission ).multiplyScalar( daylight );
+			waterFog.value.copy( openWater ).lerp( shallows, Math.exp( - depth / 105 ) );
+			waterFog.value.lerp( deepBlue, 1 - transmission ).multiplyScalar( daylight );
 			shafts.position.copy( camera.position );
-			shafts.scale.setScalar( Math.max( 0.65, camera.near * 3 ) );
 			shafts.material.opacity = smooth( cosine, 0, 0.14 );
-			shafts.visible = immersion > 0 && cosine > 0 && depth < 200;
+			shafts.visible = immersion > 0 && cosine > 0 && transmission > 0;
 			motes.position.copy( camera.position );
 			motes.visible = immersion > 0;
 
@@ -444,7 +470,7 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 			if ( scene.fog.isFogExp2 ) {
 
 				const density = strength * ( 0.000115 + 0.00039 * localStorm ) * Math.exp( - h / 3200 );
-				scene.fog.density = THREE.MathUtils.lerp( density, 0.0028 + 0.0012 * smooth( depth, 2, 160 ), immersion );
+				scene.fog.density = THREE.MathUtils.lerp( density, 0.0028 + 0.0012 * smooth( depth, 35, 520 ), immersion );
 
 			}
 

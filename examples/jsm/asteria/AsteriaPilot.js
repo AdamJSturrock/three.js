@@ -10,7 +10,7 @@ export function createPilot( { canvas, onTap } ) {
 	const listeners = new AbortController();
 	const options = { capture: true, passive: false, signal: listeners.signal };
 	const codes = new Set( [
-		'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'Space', 'KeyX',
+		'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyF', 'KeyQ', 'KeyE', 'Space', 'KeyX',
 		'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
 	] );
 	const down = new Set();
@@ -215,6 +215,7 @@ export function createPilot( { canvas, onTap } ) {
 			forward: forward / length,
 			strafe: strafe / length,
 			lift: axis( 'Space', 'KeyX' ),
+			brake: mode === 'flight' && down.has( 'KeyF' ),
 			boost: boost || down.has( 'ShiftLeft' ) || down.has( 'ShiftRight' )
 		};
 		yaw = pitch = 0;
