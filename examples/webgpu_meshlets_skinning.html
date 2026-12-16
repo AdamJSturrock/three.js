@@ -52,6 +52,7 @@
 			import * as THREE from 'three/webgpu';
 			import { fwidth, min, mix, select, smoothstep, varying, vec3, vertexIndex } from 'three/tsl';
 
+			import { AnimationPalette } from 'three/addons/animation/AnimationPalette.js';
 			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 			import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 			import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
@@ -89,7 +90,7 @@
 			const parameters = {
 				pipeline: 'Meshlet',
 				characters: 256,
-				sharedPoses: false,
+				animation: 'Independent',
 				occlusion: true,
 				meshlets: false,
 				triangles: false,
@@ -126,6 +127,8 @@
 			let crowd = null;
 			let sceneTriangles = 0;
 			const mixers = [];
+			const players = [];
+			const palettes = new Map();
 			const poses = [];
 			const faces = [];
 			const materials = new WeakMap();
@@ -336,6 +339,7 @@
 				}
 
 				mixers.length = 0;
+				players.length = 0;
 				poses.length = 0;
 				faces.length = 0;
 				crowd = new THREE.Group();
@@ -354,14 +358,14 @@
 					// modes so switching the animation workload never changes the layout.
 
 					const slot = i % ( 8 * templates.length );
-					const shared = parameters.sharedPoses;
+					const shared = parameters.animation === 'Shared';
+					const baked = parameters.animation === 'Baked';
 					const create = ! shared || poses[ slot ] === undefined;
-					const character = create ? SkeletonUtils.clone( template.root ) : poses[ slot ];
+					let character = baked ? null : ( create ? SkeletonUtils.clone( template.root ) : poses[ slot ] );
 
 					// the clone keeps the transform of its file, the group places and turns it
 
 					const group = new THREE.Group();
-					group.add( shared ? sharePose( character ) : character );
 					group.scale.setScalar( template.scale );
 					group.position.set(
 						( i % side - ( side - 1 ) / 2 ) * SPACING + ( random() - 0.5 ) * SPACING * 0.3,
@@ -374,7 +378,17 @@
 					const phase = random();
 					const pace = 0.8 + random() * 0.4;
 
-					if ( create ) {
+					if ( baked ) {
+
+						if ( ! palettes.has( clip ) ) palettes.set( clip, new AnimationPalette( template.root, clip ) );
+
+						const palette = palettes.get( clip );
+						character = palette.createInstance();
+						const time = phase * clip.duration;
+						palette.setTime( character, time );
+						players.push( { palette, character, time, pace } );
+
+					} else if ( create ) {
 
 						const mixer = new THREE.AnimationMixer( character );
 
@@ -387,23 +401,24 @@
 
 						}
 
-						if ( template.name === 'Robot' ) {
-
-							// The clips leave the face neutral. Cycle through its expressions after the mixer updates.
-
-							character.traverse( object => {
-
-								if ( object.morphTargetInfluences ) faces.push( { weights: object.morphTargetInfluences, phase: phase * 3 } );
-
-							} );
-
-						}
-
 						mixers.push( mixer );
 						if ( shared ) poses.push( character );
 
 					}
 
+					if ( create && template.name === 'Robot' ) {
+
+						// The clips leave the face neutral. Cycle through its expressions after the mixer updates.
+
+						character.traverse( object => {
+
+							if ( object.morphTargetInfluences ) faces.push( { weights: object.morphTargetInfluences, phase: phase * 3 } );
+
+						} );
+
+					}
+
+					group.add( shared ? sharePose( character ) : character );
 					crowd.add( group );
 
 				}
@@ -524,7 +539,7 @@
 
 				} );
 
-				gui.add( parameters, 'sharedPoses' ).name( 'Share poses' ).onChange( () => {
+				gui.add( parameters, 'animation', [ 'Independent', 'Shared', 'Baked' ] ).name( 'Animation' ).onChange( () => {
 
 					createCrowd();
 					prepare();
@@ -594,6 +609,13 @@
 
 					for ( const mixer of mixers ) mixer.update( delta );
 
+					for ( const player of players ) {
+
+						player.time += delta * player.pace;
+						player.palette.setTime( player.character, player.time );
+
+					}
+
 					if ( parameters.expressions ) {
 
 						for ( const { weights, phase } of faces ) {
@@ -617,7 +639,7 @@
 				if ( time - lastStatsUpdate < 100 ) return;
 				lastStatsUpdate = time;
 
-				let text = `${ renderer.inspector.fps.toFixed() } FPS | ${ mixers.length } poses`;
+				let text = `${ renderer.inspector.fps.toFixed() } FPS | ${ mixers.length + players.length } players`;
 
 				if ( renderer.drawingPipeline === pipelines[ 'Default' ] ) {
 
