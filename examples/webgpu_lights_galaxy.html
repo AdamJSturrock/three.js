@@ -232,6 +232,65 @@
 			#explore-system:hover { background:#225567 }
 			body.planetary :is(#survey,#caption,#observatory,#measure,#galaxy-settings,#explorer-log,#camera-speed,header dl) { display:none !important }
 			body.planetary nav button:not(#home,#here,#web,#pause,#cinematic,#timeline) { display:none }
+			body.piloting > :is(footer,header,#survey,#galaxy-settings,#explorer-log,#hint,#divide), body.clean #flight-hud, #flight-hud [hidden], #boarding [hidden] { display:none !important }
+			#boarding { display:flex; justify-content:center; gap:7px; pointer-events:auto; margin:9px 0 0 }
+			#flight-hud { position:fixed; inset:0; z-index:2; padding:max(23px,env(safe-area-inset-top)) 3vw; pointer-events:none; text-shadow:0 1px 5px #02060d; background:linear-gradient(#03081990,transparent 22%,transparent 72%,#020713aa); font-variant-numeric:tabular-nums }
+			#flight-world { font-size:24px; font-weight:540; letter-spacing:.02em }
+			#flight-radius { font-size:12px; margin-top:3px; color:#deebf8 }
+			#flight-status { color:#b8f5e8; letter-spacing:.17em; font:600 11px ui-monospace,monospace; text-transform:uppercase; margin-bottom:6px }
+			#instruments { position:absolute; left:50%; top:max(23px,env(safe-area-inset-top)); transform:translateX(-50%); display:flex; gap:32px; padding:11px 24px; background:#04132b99; border:1px solid #bccce440; border-radius:16px; backdrop-filter:blur(10px) }
+			#instruments small { margin:0 0 5px; color:#c7e3f3; font-size:10px }
+			#instruments b { font-size:17px; font-weight:550; white-space:nowrap }
+			#flight-heat { position:absolute; left:50%; top:calc(100% + 9px); transform:translateX(-50%); color:#ffce92; font:600 11px ui-monospace,monospace; letter-spacing:.11em; text-align:center; text-transform:uppercase; width:170px }
+			#heat-level { display:block; transform-origin:0 50%; width:100%; height:3px; border-radius:3px; margin-bottom:5px; background:linear-gradient(90deg,#ffe694,#ff7521,#ff3229); box-shadow:0 0 8px #ff792f }
+			#flight-map { display:flex; align-items:center; gap:6px; margin-top:14px; font:12px ui-monospace,monospace }
+			#flight-bearing { display:inline-block; color:#c0fff1; font:20px system-ui }
+			#flight-deck { position:absolute; bottom:max(22px,env(safe-area-inset-bottom)); inset-inline:8px; text-align:center }
+			#pilot-hint { font-size:13px; margin:0 0 11px; color:#f3faff }
+			#flight-actions { display:flex; flex-wrap:wrap; gap:5px; justify-content:center; margin:auto; width:fit-content; max-width:100% }
+			#flight-actions button,#boarding button,#flight-lift button { pointer-events:auto; font-size:13px; color:#eef6ff; border:1px solid #d4e5ff50; background:#091327eb; border-radius:22px; padding:10px 16px; touch-action:none }
+			#boarding button:first-child,#flight-actions .burn { background:#b8f5e8; color:#041d22; border-color:#aaffdf }
+			#flight-actions button:hover,#boarding button:hover,#flight-lift button:active { border-color:#9fffed; box-shadow:0 0 0 1px #9fffed }
+			#flight-lift { display:none; position:absolute; right:3vw; top:41% }
+			#flight-lift button { display:block; margin-bottom:8px; font-size:22px; user-select:none }
+			@media(pointer:coarse) { #flight-lift {display:block} }
+			@media(max-width:780px) {
+				#flight-hud { padding:max(12px,env(safe-area-inset-top)) 15px }
+				#flight-world { font-size:19px }
+				#flight-map { margin-top:5px }
+				#instruments { top:auto; bottom:calc(100% + 18px); gap:20px; padding:7px 15px; border-radius:13px }
+				#instruments b { font-size:14px }
+				#flight-heat { top:auto; bottom:calc(100% + 8px) }
+				#flight-actions button,#boarding button { padding:10px 12px; font-size:12px }
+				#flight-deck { bottom:max(12px,env(safe-area-inset-bottom)) }
+				#pilot-hint { font-size:12px }
+				#system-panel { line-height:1.4 }
+			}
+			@media(min-width:781px) { #flight-deck { position:static } #flight-bar { position:absolute; bottom:26px; left:0; right:0 } }
+			@media(max-height:480px) { #pilot-hint { display:none } #flight-deck #instruments { top:auto; bottom:calc(100% + 8px) } #flight-radius { display:none } }
+			#flight-route { display:block; width:auto; max-width:min(230px,55vw); margin-top:10px; padding:7px 14px; border:1px solid #c3e2f557; color:#b8f5e8; border-radius:20px; font-size:13px; background:#07142ad9; text-align:left }
+			#flight-route[hidden], #flight-hud[data-mode=ascent] #flight-route { display:none }
+			#flight-hud.cockpit #pilot-hint { display:none }
+			@media(min-width:781px) { #flight-hud.cockpit #flight-bar { bottom:10px } #flight-hud.cockpit #flight-actions { justify-content:space-between; width:96%; max-width:1440px } #flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto } }
+			@media(max-width:780px) { #flight-hud.cockpit #instruments { display:none } #flight-hud.cockpit #flight-deck { bottom:max(110px,13vh) } #flight-hud.cockpit #flight-actions { max-width:350px } }
+			@media(max-height:480px) { #flight-hud.cockpit #flight-deck { bottom:6px } #flight-hud #flight-route { margin:3px 0 0 } }
+			@media(max-width:530px) {
+				#flight-deck { padding-bottom:env(safe-area-inset-bottom) }
+				#flight-hud #flight-actions { gap:4px; max-width:365px }
+				#flight-actions button { padding:12px 11px }
+				#flight-hud.cockpit #flight-deck { bottom:max(109px,14vh) }
+			}
+			@media(max-height:480px) and (orientation:landscape) {
+				#flight-hud #instruments { position:fixed; top:6px; bottom:auto; transform:translateX(-50%); padding:5px 10px }
+				#flight-hud #instruments small { display:none }
+				#flight-hud #flight-heat { top:calc(100% + 10px); bottom:auto }
+				#flight-hud #flight-deck { bottom:max(4px,env(safe-area-inset-bottom)) }
+				#flight-hud.cockpit #flight-actions { max-width:100%; gap:4px }
+				#flight-hud #flight-actions button { font-size:12px; padding:9px 13px }
+				#flight-hud.cockpit #flight-actions #flight-camera { margin-right:auto }
+				#flight-hud.cockpit #flight-actions { width:100% }
+			}
+
 			#system-panel { color:#c8d6e5; font-size:12px; text-shadow:0 1px 6px #020518; width:min(96vw,1000px); text-align:center }
 			#system-panel[hidden] { display:none }
 			#system-name { font-size:16px; color:#bcf8ee; margin-right:6px }
@@ -349,6 +408,33 @@
 				</tbody>
 			</table>
 		</header>
+		<aside id="flight-hud" aria-label="Flight controls" hidden>
+			<div id="flight-status"></div><div id="flight-world"></div><div id="flight-radius"></div>
+			<div id="flight-map" hidden><span id="flight-bearing">↑</span> Outpost <span id="flight-distance"></span></div>
+			<select id="flight-route" aria-label="Warp to another planet"></select>
+			<div id="flight-lift"><button id="rise" aria-label="Climb">↑</button><button id="dive" aria-label="Descend">↓</button></div>
+			<div id="flight-deck">
+				<div id="instruments">
+					<div><small>Altitude</small><b id="flight-alt"></b></div>
+					<div><small>Speed</small><b id="flight-speed"></b></div>
+					<div id="flight-heat" hidden><span id="heat-level"></span>Atmospheric heating</div>
+				</div>
+				<div id="flight-bar">
+					<div id="pilot-hint"></div>
+					<div id="flight-actions">
+						<button id="disembark" class="burn">Exit ship</button>
+						<button id="board" class="burn">Board ship</button>
+						<button id="manual" class="burn">Take control</button>
+						<button id="touchdown" aria-keyshortcuts="L" title="Land (L)" class="burn">Land</button>
+						<button id="takeoff">Lift off</button>
+						<button id="flight-camera" aria-keyshortcuts="V" title="Switch camera (V)">Cockpit</button>
+						<button id="flight-weather">Weather · Auto</button>
+						<button id="orbit">Return to orbit</button>
+					</div>
+				</div>
+			</div>
+		</aside>
+
 		<button id="sound-toggle" type="button" aria-label="Enable sound" aria-keyshortcuts="M" aria-pressed="false" hidden>
 			<svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
 				<path d="M3 9h4l5-4v14l-5-4H3z"/>
@@ -391,6 +477,7 @@
 			</section>
 			<section id="system-panel" hidden aria-label="Planetary orbits">
 				<div><strong id="system-name"></strong> <span id="system-stats"></span></div>
+				<div id="boarding"><button id="land-planet">Land</button><button id="pilot-planet">Fly ship</button></div>
 				<div id="system-strip"><button id="system-overview"></button></div>
 			</section>
 			<div id="caption"></div>
@@ -580,6 +667,8 @@
 		</script>
 		<script type="module">
 			import * as THREE from 'three/webgpu';
+			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
+			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import {
 				atan, wgslFn, If, Loop, atomicLoad, atomicMin, atomicStore, attributeArray, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
 				instancedArray, mix, normalView as normalCamera, positionViewDirection, pass, positionGeometry, positionLocal, positionWorld, screenUV, sin, smoothstep,
@@ -832,7 +921,7 @@
 				const musicURL = './sounds/asteria/orbit-loop.mp3';
 				const available = Audio && ! ( location.protocol === 'file:' && musicURL.startsWith( '.' ) );
 				let muted = false, started = ! launch, opening = null;
-				let context, master, bed, music, cue, track, effect, pending, cueGain;
+				let flightAudio, context, master, bed, music, cue, track, effect, pending, cueGain;
 				try {
 
 					muted = localStorage.getItem( key ) === '1';
@@ -912,6 +1001,7 @@
 							bed = context.createGain();
 							bed.connect( master );
 							master.connect( context.destination );
+							flightAudio = createFlightAudio( context, master );
 							master.gain.setValueAtTime( 0, context.currentTime );
 							master.gain.linearRampToValueAtTime( 1, context.currentTime + 0.16 );
 							preload();
@@ -993,6 +1083,11 @@
 				}
 
 				return {
+					flight( state ) {
+
+						flightAudio?.update( muted ? { mode: 'idle' } : state );
+
+					},
 					generate() {
 
 						started = true;
@@ -1980,7 +2075,7 @@
 
 				el( 'factor' ).previousElementSibling.textContent = 'Groups / cell';
 				el( 'beauty' ).textContent = 'Seeds';
-				el( 'zoom' ).title = 'Resolve stars inside a procedural group';
+				el( 'zoom' ).title = 'Zoom toward the selection or the galactic centre';
 
 			}
 
@@ -2026,6 +2121,7 @@
 				controls.zoomSpeed = 2.2;
 				controls.enableDamping = true;
 				controls.addEventListener( 'start', startInteraction );
+				bindCentreZoom( controls );
 				controls.addEventListener( 'end', () => {
 
 					touching = false;
@@ -4412,11 +4508,12 @@
 				centreView.setScalar( 0 ).applyMatrix4( camera.matrixWorldInverse );
 				const depth = - centreView.z;
 				const centred = controls.target.length() < 0.035;
-				controls.minDistance = enabled && centred ? coreDistance() * 0.55 : 0.001;
+				// Keep both members in frame even at maximum projected separation.
+				const binary = enabled && binaryFor( currentGalaxy, currentStats.mass );
+				controls.minDistance = enabled && centred && canFollowCentre() ? coreDistance() * ( binary ? 1 : 0.55 ) : 0.001;
 				lensView.value.w = 0;
 				if ( ! enabled || depth < 0.001 || depth > 20 ) return;
 
-				const binary = binaryFor( currentGalaxy, currentStats.mass );
 				const width = renderer.domElement.width, height = renderer.domElement.height;
 				const radiusPixels = focal.value * 0.0043 / depth;
 				centreView.applyMatrix4( camera.projectionMatrix );
@@ -4899,7 +4996,7 @@
 				} );
 				canvas.addEventListener( 'pointerup', async e => {
 
-					if ( ! down || e.pointerId !== down.pointerId || Math.hypot( down.clientX - e.clientX, down.clientY - e.clientY ) > 5 ) return;
+					if ( expedition.active || ! down || e.pointerId !== down.pointerId || Math.hypot( down.clientX - e.clientX, down.clientY - e.clientY ) > 5 ) return;
 					down = null;
 					const stamp = ++ request;
 					approach = null;
@@ -5055,6 +5152,8 @@
 			}
 
 			function startInteraction() {
+
+				launchRequest = null;
 
 				systemFlight = null;
 
@@ -5248,7 +5347,7 @@
 
 			// Bake albedo in spherical coordinates once per body. The scene light
 			// supplies the terminator, so the artwork can rotate independently.
-			function planetTexture( planet, index, isSol, detailed = false ) {
+			function planetTexture( planet, index, isSol, detailed = false, preload = false ) {
 
 				const name = isSol ? planet.name : '';
 				const earth = name === 'Earth', mars = name === 'Mars';
@@ -5672,9 +5771,9 @@
 							paint( row, row + 4 );
 							row += 4;
 
-						} while ( row < h && performance.now() - begin < 4 );
+						} while ( row < h && performance.now() - begin < ( preload ? 1.4 : 4 ) );
 
-						if ( row < h ) await new Promise( resolve => setTimeout( resolve, 0 ) );
+						if ( row < h ) await new Promise( resolve => preload ? requestAnimationFrame( resolve ) : setTimeout( resolve, 0 ) );
 
 					}
 
@@ -5682,7 +5781,7 @@
 
 				}
 
-				if ( detailed ) return promote();
+				if ( detailed || preload ) return promote();
 
 				paint( 0, h );
 				return finish();
@@ -5692,6 +5791,37 @@
 			// Compressed orbital distances and magnified radii keep the planets legible
 			// beside their star. All positions stay in the galaxy camera's coordinates.
 			let planetary = null, systemFlight = null;
+			const expedition = createFlight( renderer, soundtrack, () => pipeline.render() );
+			let launchRequest = null, descentArmed = true, transferPlanet = - 1;
+			const travelMenu = el( 'flight-route' );
+			travelMenu.onchange = () => {
+
+				if ( ! travelMenu.value || ! expedition.active ) return;
+				transferPlanet = Number( travelMenu.value );
+				travelMenu.value = '';
+				expedition.orbit();
+
+			};
+
+			function destinationBody() {
+
+				return planetary?.bodies[ planetary.selected ] || planetary?.bodies.find( b => b.planet.name === 'Earth' ) ||
+					planetary?.bodies.find( b => canLand( b.planet ) ) || planetary?.bodies[ 0 ];
+
+			}
+
+			function launchShip( land ) {
+
+				const body = destinationBody();
+				if ( ! body || expedition.active ) return;
+				setCinema( false );
+				if ( body !== planetary.bodies[ planetary.selected ] ) moveToPlanet( planetary.bodies.indexOf( body ) );
+				launchRequest = { body, land };
+
+			}
+
+			el( 'land-planet' ).onclick = () => launchShip( true );
+			el( 'pilot-planet' ).onclick = () => launchShip( false );
 			const systemPanel = el( 'system-panel' );
 			const starRadius = 0.0032;
 			const systemDistance = () => 0.2 / Math.min( 1, camera.aspect );
@@ -5839,9 +5969,148 @@
 
 			const planetInverse = new THREE.Quaternion();
 
+			function orbitalFamily( star, planets ) {
+
+				const first = planets[ 0 ];
+				const roll = salt => localHash( first.seed ^ salt ) / 4294967296;
+				let binary = null;
+				let mass = star.mass;
+				if ( star.name !== 'Sol' && star.type.endsWith( ' V' ) && roll( 763 ) < 0.34 ) {
+
+					const ratio = 0.35 + 0.6 * roll( 764 );
+					const min = 2.8 * star.radius * ( 1 + ratio ** 0.8 ) * 0.00465047;
+					const max = Math.min( first.orbit / 4, 0.65 );
+					if ( min < max && mass * ratio >= 0.08 ) {
+
+						// Detached, circular binary surrounded by circumbinary planets.
+						const separation = min * ( max / min ) ** roll( 765 );
+						const secondary = mass * ratio;
+						mass += secondary;
+						binary = { ratio, secondary, separation, period: 365.256 * Math.sqrt( separation ** 3 / mass ) };
+						for ( const planet of planets ) {
+
+							planet.period /= Math.sqrt( 1 + ratio );
+							planet.temperature = Math.round( planet.temperature * ( 1 + ratio ** 3.5 ) ** 0.25 );
+
+						}
+
+					}
+
+				}
+
+				for ( const planet of planets ) planet.moons = moonsFor( planet, mass, star.name === 'Sol' );
+				return binary;
+
+			}
+
+			function moonsFor( planet, mass, solar ) {
+
+				if ( solar ) {
+
+					// Selected moons. JPL mean radii (km) and rounded orbital periods (days).
+					const known = {
+						Earth: [[ 'Moon', 1737, 27.322 ]],
+						Mars: [[ 'Phobos', 11, 0.319 ], [ 'Deimos', 6, 1.262 ]],
+						Jupiter: [[ 'Io', 1822, 1.769 ], [ 'Europa', 1561, 3.551 ], [ 'Ganymede', 2631, 7.155 ], [ 'Callisto', 2410, 16.689 ]],
+						Saturn: [[ 'Enceladus', 252, 1.37 ], [ 'Rhea', 764, 4.518 ], [ 'Titan', 2575, 15.945 ]],
+						Uranus: [[ 'Titania', 789, 8.706 ], [ 'Oberon', 761, 13.463 ]],
+						Neptune: [[ 'Triton', 1353, 5.877 ]]
+					};
+					return ( known[ planet.name ] || [] ).map( ( [ name, radius, period ] ) => ( { name, radius, period } ) );
+
+				}
+
+				// Leave room within the Hill sphere, and clear the planetary rings.
+				const draw = salt => localHash( planet.seed ^ salt ) / 4294967296;
+				const hill = planet.orbit * 149597871 * Math.cbrt( planet.mass / ( 3 * mass * 332946 ) );
+				const radius = planet.radius * 6371;
+				const limit = planet.radius > 3.3 ? 5 : planet.radius > 1.1 ? 3 : 2;
+				const count = Math.floor( draw( 500 ) ** ( limit === 2 ? 2.5 : 1 ) * ( limit + 1 ) );
+				const moons = [];
+				let orbit = radius * ( 3.6 + 2 * draw( 501 ) );
+				for ( let i = 0; i < count && orbit < 0.35 * hill; i ++ ) {
+
+					const name = planet.name + ' ' + [ 'I', 'II', 'III', 'IV', 'V' ][ i ];
+					const size = Math.min( 3200, radius * 0.17 ) * ( 0.06 + draw( 510 + i ) ** 2 );
+					const period = 365.256 * Math.sqrt( ( orbit / 149597871 ) ** 3 * 332946 / planet.mass );
+					moons.push( { name, radius: Math.round( size ), period } );
+					orbit *= 1.85 + draw( 520 + i );
+
+				}
+
+				return moons;
+
+			}
+
+			const moonSurface = wgslFn( `
+			fn moonSurface(point: vec3f, light: vec3f, tint: vec3f, sun: vec3f) -> vec3f {
+
+				let n = normalize(point);
+				let ridges = sin(19.0*n.x + 3.0*sin(8.0*n.y)) * sin(n.z*23.0 + 2.0*sin(n.x*36.0));
+				let stone = 0.69 + 0.18*ridges + 0.13*sin(12.0*n.y + 4.0*ridges);
+				return tint * stone * (vec3f(0.085,0.11,0.16) + sun * max(dot(n,light),0.0) * 2.7);
+
+			}` );
+
+			function addMoons( group, body, starlight ) {
+
+				const { planet, button } = body;
+				let edge = planet.rings ? 2.25 : 1.05;
+				const tints = { Io: 0xe7bd62, Titan: 0xe7a450, Europa: 0xefdec4, Enceladus: 0xe4f3ff };
+				button.dataset.moons = planet.moons.length;
+				button.title = planet.moons.map( moon => moon.name + ' · ' + integer.format( moon.radius ) + ' km radius · ' + precision.format( moon.period ) + ' days' ).join( '\n' );
+				body.moons = planet.moons.map( ( moon, i ) => {
+
+					const seed = localHash( planet.seed ^ ( 620 + i ) );
+					const color = tints[ moon.name ] ?? [ 0xb4aaa1, 0xc9b598, 0xa9b4bd, 0xd6d4c9 ][ seed % 4 ];
+					const light = uniform( new THREE.Vector3() );
+					const material = new THREE.MeshBasicNodeMaterial();
+					material.colorNode = moonSurface( positionGeometry, light, uniform( new THREE.Color( color ) ), starlight );
+					const mesh = new THREE.Mesh( new THREE.SphereGeometry( 1, 28, 16 ), material );
+					mesh.name = moon.name;
+					group.add( mesh );
+					const size = Math.max( 0.08, Math.sqrt( moon.radius / ( 6371 * planet.radius ) ) * 0.52 );
+					const d = edge + size + ( i ? 0.24 : 0.41 );
+					edge = d + size;
+					const tilt = moon.name === 'Moon' ? 0.09 : planet.tilt + 0.09 * Math.sin( seed );
+					const phase = seed / 4294967296 * turn;
+					const rate = ( moon.name === 'Triton' ? - 1 : 1 ) * 1.65 / moon.period ** 0.4;
+					return { mesh, size, d, phase, rate, tilt, light };
+
+				} );
+				return edge * body.size;
+
+			}
+
+			function arrangeOrbits( group, bodies, starlight ) {
+
+				// Pack non-overlapping annuli, retaining the original orbit spacing
+				// wherever possible. Leave a central opening for a pair of stars.
+				let edge = 0.008;
+				for ( const body of bodies ) {
+
+					const reach = addMoons( group, body, starlight );
+					body.orbit = Math.max( body.d, edge + reach + 0.0004 );
+					edge = body.orbit + reach;
+
+				}
+
+				const fit = Math.min( 1, 0.062 / ( edge - 0.008 ) );
+				for ( const body of bodies ) {
+
+					const distance = 0.008 + ( body.orbit - 0.008 ) * fit;
+					body.path.scale.setScalar( distance / body.d );
+					body.d = distance;
+					body.size *= fit;
+
+				}
+
+			}
+
 			function createSystem( star ) {
 
 				const planets = planetsFor( star );
+				const binary = orbitalFamily( star, planets );
 				const group = new THREE.Group();
 				const sun = new THREE.Color( star.temperature > 8200 ? 0xbddaff : star.temperature < 4000 ? 0xff8042 : 0xffdc91 );
 				const sunLight = uniform( sun );
@@ -5863,6 +6132,21 @@
 				halo.colorNode = sunLight.mul( r.mul( - 15 ).exp().mul( 2.4 ).add( r.mul( - 6 ).exp().mul( 0.19 ) ) ).mul( smoothstep( 0.33, 0.5, r ).oneMinus() );
 				const corona = new THREE.Sprite( halo );
 				group.add( corona );
+				if ( binary ) {
+
+					const tint = uniform( new THREE.Color( star.temperature * Math.sqrt( binary.ratio ) > 6500 ? 0xfff3cb : 0xff9756 ) );
+					const second = new THREE.MeshBasicNodeMaterial();
+					second.colorNode = tint.mul( facing.mul( 0.65 ).add( 0.35 ) ).mul( granules.mul( 1.5 ).add( 8 ) );
+					const glow = new THREE.SpriteNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
+					glow.colorNode = tint.mul( r.mul( - 14 ).exp().mul( 2.8 ) ).mul( smoothstep( 0.33, 0.5, r ).oneMinus() );
+					binary.mesh = new THREE.Mesh( sphere, second );
+					binary.corona = new THREE.Sprite( glow );
+					sunMesh.name = star.name + ' A';
+					binary.mesh.name = star.name + ' B';
+					group.add( binary.mesh, binary.corona );
+
+				}
+
 				const orbitLine = new THREE.LineBasicMaterial( { color: 0x88accb, transparent: true, depthWrite: false } );
 
 				const strip = el( 'system-strip' );
@@ -5877,7 +6161,8 @@
 					const d = planets.length === 1 ? 0.03 : 0.012 + 0.05 * ( 0.6 * i / ( planets.length - 1 ) + 0.4 * ( Math.log( planet.orbit ) - start ) / width );
 					const size = 0.00093 * planet.radius ** 0.34;
 					const material = new THREE.MeshBasicNodeMaterial();
-					const map = planetTexture( planet, i, isSol );
+					const map = intro?.maps.get( planet.seed ) ?? planetTexture( planet, i, isSol );
+					intro?.maps.delete( planet.seed );
 					const albedo = texture( map );
 					const mask = texture( map.userData.oceanMask );
 					const night = isSol && planet.name === 'Earth' ? texture( map.userData.night || nightFallback ) : null;
@@ -5933,11 +6218,13 @@
 					button.style.setProperty( '--planet', planet.color );
 					button.onclick = () => moveToPlanet( i );
 					strip.append( button );
-					return { mesh, button, size, d, map, planet, albedo, mask, night, localLight, localEye };
+					return { mesh, path, button, size, d, map, planet, albedo, mask, night, localLight, localEye };
 
 				} );
+				arrangeOrbits( group, bodies, starlight );
+				overview.dataset.stars = binary ? 2 : 1;
 				scene.add( group );
-				return { group, star, center, sunMesh, corona, orbitLine, bodies, nightFallback, selected: - 1, focus: new THREE.Vector3() };
+				return { group, star, center, sunMesh, corona, binary, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback, selected: - 1, focus: new THREE.Vector3() };
 
 			}
 
@@ -5987,7 +6274,38 @@
 				el( 'system-stats' ).textContent = planet ?
 					planet.kind + ' · ' + precision.format( planet.radius ) + ' R⊕ · ' + precision.format( planet.orbit ) + ' AU · ' + precision.format( planet.period ) + ' days · ' + precision.format( planet.gravity ) + ' g · ≈' + Math.round( planet.temperature ) + ' K equilibrium' + ( planet.name === 'Earth' ? ' · NASA Earth Observatory' : '' ) :
 					star.type + ' · ' + bodies.length + ( bodies.length === 1 ? ' planet' : ' planets' ) + ' · Compressed orbits';
+				const { binary } = planetary;
+				const total = bodies.reduce( ( count, body ) => count + body.moons.length, 0 );
+				const stats = el( 'system-stats' );
+				if ( planet && planet.moons.length ) {
+
+					stats.textContent += ' · ' + planet.moons.length + ( planet.moons.length === 1 ? ' moon' : ' moons' ) +
+						( star.name === 'Sol' && planet.rings ? ' shown' : '' ) + ' · ' + planet.moons.map( moon => moon.name.replace( planet.name + ' ', '' ) ).join( ', ' );
+
+				} else if ( ! planet && total ) {
+
+					stats.textContent += ' · ' + total + ( total === 1 ? ' moon shown' : ' moons shown' );
+
+				}
+
+				if ( binary && ! planet ) {
+
+					stats.textContent += ' · Binary · A ' + precision.format( star.mass ) + ' M☉ + B ' + precision.format( binary.secondary ) +
+						' M☉ · ' + precision.format( binary.separation ) + ' AU · ' + precision.format( binary.period ) + ' days';
+
+				}
+
 				el( 'system-overview' ).textContent = star.name;
+				const destination = destinationBody();
+				el( 'boarding' ).hidden = ! destination;
+				if ( destination ) {
+
+					el( 'land-planet' ).hidden = ! canLand( destination.planet );
+					el( 'land-planet' ).textContent = 'Land on ' + destination.planet.name;
+					el( 'pilot-planet' ).textContent = canLand( destination.planet ) ? 'Fly ship' : 'Fly through clouds';
+					if ( planet ) el( 'system-stats' ).textContent += ' · ' + Math.round( planet.radius * 12742 ).toLocaleString( 'en' ) + ' km across';
+
+				}
 
 			}
 
@@ -5999,10 +6317,28 @@
 				const range = camera.position.distanceTo( center.value );
 				const weight = 1 - THREE.MathUtils.smoothstep( range, 0.34, 1.7 );
 				group.visible = weight > 0 && epochLight.value > 0;
-				sunMesh.scale.setScalar( starRadius * weight );
-				corona.scale.setScalar( starRadius * weight * 19 );
+				const { binary, lightOrigin } = planetary;
+				const radius = starRadius * weight * ( binary ? 0.74 : 1 );
+				sunMesh.scale.setScalar( radius );
+				corona.scale.setScalar( radius * ( binary ? 11 : 19 ) );
+				if ( binary ) {
+
+					const angle = 0.7 + skyTime.value * 1.8 / binary.period ** 0.4;
+					const distance = 0.0078 / ( 1 + binary.ratio );
+					binary.mesh.position.set( Math.cos( angle ) * distance, 0, Math.sin( angle ) * distance );
+					sunMesh.position.copy( binary.mesh.position ).multiplyScalar( - binary.ratio );
+					binary.corona.position.copy( binary.mesh.position );
+					corona.position.copy( sunMesh.position );
+					binary.mesh.scale.setScalar( radius * binary.ratio ** 0.65 );
+					binary.corona.scale.setScalar( binary.mesh.scale.x * 11 );
+					// Approximate the two sources with a luminosity-weighted centre.
+					const flux = binary.ratio ** 3.5;
+					lightOrigin.lerpVectors( sunMesh.position, binary.mesh.position, flux / ( 1 + flux ) );
+
+				}
+
 				orbitLine.opacity = 0.34 * weight * THREE.MathUtils.smoothstep( range, 0.012, 0.099 );
-				for ( const { planet, mesh, size, d, localLight, localEye } of bodies ) {
+				for ( const { planet, mesh, size, d, moons, localLight, localEye } of bodies ) {
 
 					const phase = planet.seed * 2.3283064365386963e-10 * turn + skyTime.value * 0.21 * ( 365.256 / planet.period ) ** 0.4;
 					mesh.position.set( d * Math.cos( phase ), 0, d * Math.sin( phase ) );
@@ -6011,7 +6347,18 @@
 
 					// Keep both vectors in the same planet-local basis as the surface and rings.
 					planetInverse.copy( mesh.quaternion ).invert();
-					localLight.value.copy( mesh.position ).negate().normalize().applyQuaternion( planetInverse );
+					localLight.value.subVectors( lightOrigin, mesh.position ).normalize().applyQuaternion( planetInverse );
+					for ( const moon of moons ) {
+
+						const angle = moon.phase + skyTime.value * moon.rate;
+						const x = Math.cos( angle );
+						moon.mesh.position.set( x * Math.cos( moon.tilt ), x * Math.sin( moon.tilt ), Math.sin( angle ) )
+							.multiplyScalar( moon.d * size ).add( mesh.position );
+						moon.mesh.scale.setScalar( moon.size * size * weight );
+						moon.light.value.subVectors( lightOrigin, moon.mesh.position ).normalize();
+
+					}
+
 					localEye.value.subVectors( camera.position, center.value ).sub( mesh.position )
 						.applyQuaternion( planetInverse ).divideScalar( Math.max( mesh.scale.x, 1e-9 ) );
 
@@ -6068,6 +6415,8 @@
 			}
 
 			function moveToPlanet( index ) {
+
+				launchRequest = null;
 
 				if ( ! planetary ) return;
 				planetary.selected = index;
@@ -6142,10 +6491,13 @@
 				const ray = new THREE.Raycaster();
 				ray.setFromCamera( ndc, camera );
 				const bodies = planetary.bodies;
-				const hit = ray.intersectObjects( [ planetary.sunMesh, ...bodies.map( body => body.mesh ) ] )[ 0 ];
+				const targets = [ planetary.sunMesh ];
+				if ( planetary.binary ) targets.push( planetary.binary.mesh );
+				for ( const body of bodies ) targets.push( body.mesh, ...body.moons.map( moon => moon.mesh ) );
+				const hit = ray.intersectObjects( targets )[ 0 ];
 				if ( hit ) {
 
-					moveToPlanet( bodies.findIndex( body => body.mesh === hit.object || body.mesh === hit.object.parent ) );
+					moveToPlanet( bodies.findIndex( body => body.mesh === hit.object || body.mesh === hit.object.parent || body.moons.some( moon => moon.mesh === hit.object ) ) );
 
 				}
 
@@ -6267,6 +6619,48 @@
 
 			}
 
+			function canFollowCentre() {
+
+				return currentStats.mass > 0 && epochLight.value > 0 &&
+					( ! pick || pick.galaxy === currentGalaxy );
+
+			}
+
+			function bindCentreZoom( orbit ) {
+
+				let previous = 0;
+				let following = false;
+				orbit.addEventListener( 'start', () => {
+
+					previous = orbit.getDistance();
+
+				} );
+				orbit.addEventListener( 'change', () => {
+
+					const d = orbit.getDistance();
+					const previousDistance = previous;
+					const inward = touching && d < previousDistance * ( 1 - 1e-8 );
+					previous = d;
+					if ( mode !== 'auto' || journey || intro || d > 2300 || ! canFollowCentre() ) {
+
+						following = false;
+						return;
+
+					}
+
+					if ( inward ) following = true;
+					if ( ! following || ! inward && d > 1 ) return;
+
+					// Ease a previous pan out faster than the inward dolly. Move eye
+					// and target together so the orbit direction and distance persist.
+					const keep = d <= 1 ? 0 : ( d / previousDistance ) ** 2;
+					camera.position.addScaledVector( orbit.target, keep - 1 );
+					orbit.target.multiplyScalar( keep );
+
+				} );
+
+			}
+
 			function flyToNucleus( immediate = false ) {
 
 				if ( ! currentStats.mass || systemFlight || intro ) return;
@@ -6283,15 +6677,16 @@
 				const target = controls.target.clone();
 				// Keep the viewing ray until the origin has been centred.
 				const aim = target.sub( from ).setLength( from.length() ).add( from );
-				nucleusFlight = { from, aim, end, start: performance.now() };
-				if ( immediate === true || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) approachNucleus( true );
+				nucleusFlight = { from, aim, end, elapsed: 0 };
+				if ( immediate === true || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) approachNucleus( 3.8 );
 
 			}
 
-			function approachNucleus( immediate = false ) {
+			function approachNucleus( dt ) {
 
-				const { from, aim, start, end } = nucleusFlight;
-				const t = immediate ? 1 : THREE.MathUtils.smoothstep( performance.now() - start, 0, 3800 );
+				const { from, aim, end } = nucleusFlight;
+				nucleusFlight.elapsed += dt;
+				const t = THREE.MathUtils.smoothstep( nucleusFlight.elapsed, 0, 3.8 );
 				const along = ( end / from.length() ) ** t;
 				camera.position.copy( from ).multiplyScalar( along );
 				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( t, 0, 0.25 ) ) );
@@ -6403,13 +6798,18 @@
 
 				canvas.addEventListener( 'wheel', e => {
 
-					if ( e.deltaY < 0 ) prepareZoom();
-					else setScale( false );
+					if ( expedition.active ) return;
+					if ( e.deltaY < 0 ) {
+
+						descentArmed = true;
+						prepareZoom();
+
+					} else setScale( false );
 
 				}, { capture: true, passive: true } );
 				canvas.addEventListener( 'touchstart', e => {
 
-					if ( e.touches.length === 2 ) prepareZoom();
+					if ( ! expedition.active && e.touches.length === 2 ) prepareZoom();
 
 				}, { capture: true, passive: true } );
 				el( 'lock' ).onclick = () => {
@@ -6482,6 +6882,13 @@
 					setCinema( false );
 
 					journey = null;
+					if ( ! zooming && ! distant && canFollowCentre() ) {
+
+						flyToNucleus();
+						return;
+
+					}
+
 					if ( pick && pick.galaxy !== undefined ) {
 
 						setScale( false );
@@ -6550,7 +6957,16 @@
 
 					}
 
+					if ( expedition.active ) {
+
+						if ( ! e.repeat && e.key.toLowerCase() === 'h' ) toggleHud();
+						return;
+
+					}
+
 					if ( systemFlight && e.key === 'Escape' ) {
+
+						launchRequest = null;
 
 						systemFlight = null;
 						return;
@@ -6600,6 +7016,46 @@
 
 			function frame( dt ) {
 
+				if ( launchRequest && ! systemFlight ) {
+
+					const { body, land } = launchRequest;
+					launchRequest = null;
+					if ( planetary && planetary.bodies[ planetary.selected ] === body ) {
+
+						descentArmed = false;
+						travelMenu.replaceChildren( new Option( 'Warp to…', '' ) );
+						planetary.bodies.forEach( ( target, i ) => {
+
+							if ( target !== body ) travelMenu.add( new Option( target.planet.name, String( i ) ) );
+
+						} );
+						travelMenu.hidden = travelMenu.options.length < 2;
+						controls.enabled = false;
+						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land );
+
+					}
+
+				}
+
+				const piloting = expedition.active;
+				const route = journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
+				const travelProgress = route?.duration ? route.elapsed / route.duration : zooming ? zoomTime / flightDuration : 0;
+				const warp = ! frozen && ! intro && travelProgress < 1 ? Math.sin( Math.PI * travelProgress ) ** 2 : 0;
+				if ( expedition.update( dt, warp ) ) return;
+				if ( piloting ) {
+
+					controls.enabled = true;
+					if ( transferPlanet >= 0 ) {
+
+						const index = transferPlanet;
+						transferPlanet = - 1;
+						moveToPlanet( index );
+						launchShip( false );
+
+					}
+
+				}
+
 				advanceEpoch( dt );
 
 				if ( ! journey && ! touching && ! flying && ! zooming && pick?.galaxy !== undefined ) enterSelection();
@@ -6619,7 +7075,7 @@
 
 				} else if ( nucleusFlight ) {
 
-					approachNucleus();
+					approachNucleus( dt );
 
 				} else if ( systemFlight ) {
 
@@ -6768,6 +7224,8 @@
 					const offset = camera.position.distanceTo( planetary.center.value );
 					const body = planetary.bodies[ planetary.selected ];
 					controls.minDistance = ( body ? body.size : starRadius ) * 2.6;
+					if ( ! body || camera.position.distanceTo( controls.target ) > body.size * 2.84 ) descentArmed = true;
+					if ( descentArmed && body && ! systemFlight && ! launchRequest && camera.position.distanceTo( controls.target ) <= body.size * 2.61 ) launchShip( canLand( body.planet ) );
 					setSystemPanel( ! intro && offset < Math.max( 0.46, systemDistance() * 1.4 ) );
 
 				}
@@ -7385,6 +7843,38 @@
 
 			}
 
+			// Spread the overview textures over the flight, keeping work off the
+			// frame where the star becomes a resolved planetary system.
+			async function prepareArrival( flight ) {
+
+				const planets = planetsFor( starObject( 0, 0, 0, 0 ) );
+				await earthAtlas.ready;
+				for ( const [ i, planet ] of planets.entries() ) {
+
+					if ( intro !== flight || planetary ) break;
+					const map = await planetTexture( planet, i, true, false, true );
+					if ( intro === flight && ! planetary ) flight.maps.set( planet.seed, map );
+					else map.dispose();
+
+				}
+
+			}
+
+			// Integrate a smooth velocity ramp at each endpoint. Between them,
+			// equal time steps cover equal ratios of distance, across all scales.
+			function introProgress( seconds ) {
+
+				const duration = 20;
+				const ramp = 1.5;
+				const t = THREE.MathUtils.clamp( seconds - ( 27 - duration ), 0, duration );
+				const edge = Math.min( t, duration - t );
+				const u = edge / ramp;
+				const area = edge < ramp ? ramp * u ** 3 * ( 1 - 0.5 * u ) : edge - ramp / 2;
+				const fraction = area / ( duration - ramp );
+				return t <= duration / 2 ? fraction : 1 - fraction;
+
+			}
+
 			function startIntro() {
 
 				if ( intro || systemFlight || document.querySelector( 'dialog[open]' ) ) return;
@@ -7405,7 +7895,8 @@
 				el( 'explorer-log' ).open = false;
 				document.body.classList.add( 'intro' );
 				showSol();
-				intro = { elapsed: 0, dawn: createDawn() };
+				intro = { elapsed: 0, dawn: createDawn(), maps: new Map() };
+				prepareArrival( intro ).catch( error => console.warn( 'Planet preview unavailable', error ) );
 				soundtrack.start( intro );
 				controls.enabled = false;
 				el( 'skip-intro' ).focus( { preventScroll: true } );
@@ -7417,6 +7908,8 @@
 				if ( ! intro ) return;
 				soundtrack.finish();
 				intro.dawn?.dispose();
+				for ( const map of intro.maps.values() ) map.dispose();
+				intro.maps.clear();
 				intro = null;
 				document.body.classList.remove( 'intro' );
 				el( 'intro-title' ).textContent = '';
@@ -7468,15 +7961,12 @@
 				// follows Sol in the rotating frame used by the star picker.
 				const scale = scaleFactor.value;
 				const far = 2.4 * universeRadius * scale / Math.min( 1, camera.aspect );
-				const web = 1060000 * scale;
-				const galaxy = homeDistance();
-				const distance = far * ( web / far ) ** smooth( t, 8, 13 ) *
-					( galaxy / web ) ** smooth( t, 13, 20 ) *
-					( systemDistance() / galaxy ) ** smooth( t, 20, 27 );
+				const progress = introProgress( t );
+				const distance = far * ( systemDistance() / far ) ** progress;
 
-				controls.target.copy( targetPoint() ).multiplyScalar( smooth( t, 19.7, 22.6 ) );
-				camera.position.copy( surveyView ).applyAxisAngle( north, 0.49 * ( 1 - smooth( t, 0, 20 ) ) );
-				camera.position.y += 0.18 * smooth( t, 20, 26 );
+				controls.target.copy( targetPoint() ).multiplyScalar( smooth( t, 18.5, 21.7 ) );
+				camera.position.copy( surveyView ).applyAxisAngle( north, 0.49 * ( 1 - smooth( t, 0, 27 ) ) );
+				camera.position.y += 0.18 * smooth( t, 17, 26.5 );
 				camera.position.setLength( distance ).add( controls.target );
 				camera.lookAt( controls.target );
 				if ( t === 27 ) finishIntro( true );
@@ -7574,6 +8064,18 @@
 				begin.hidden = true;
 				if ( shouldPlayIntro() ) startIntro();
 				frame( 0 );
+				if ( planetary && ( query.has( 'planet' ) || query.has( 'land' ) ) ) {
+
+					const index = Number( query.get( 'land' ) ?? query.get( 'planet' ) );
+					if ( planetary.bodies[ index ] ) {
+
+						moveToPlanet( index );
+						if ( query.has( 'land' ) ) launchShip( true );
+
+					}
+
+				}
+
 				await countBins();
 				el( 'hint' ).hidden = true;
 				el( 'timing' ).textContent = 'WebGPU · ' + bins.count.toLocaleString( 'en-US' ) + ' grid cells';

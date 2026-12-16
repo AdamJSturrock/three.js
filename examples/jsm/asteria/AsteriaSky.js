@@ -1,0 +1,349 @@
+import * as THREE from 'three/webgpu';
+import { wgslFn, uniform, texture3D, positionGeometry, uv, cameraWorldMatrix, vec3, vec4, instanceIndex, instancedArray } from 'three/tsl';
+
+// A periodic 3D weather field, baked once per landing. Sampling the same
+// volume from above and below also keeps distant clouds fixed during flight.
+function weatherField( random ) {
+
+	const n = 64;
+	const field = new Uint8Array( n ** 3 );
+	const noise = new Float32Array( n ** 3 );
+	for ( let step = 16; step >= 1; step /= 2 ) {
+
+		const cells = n / step, mask = cells - 1;
+		const grid = Float32Array.from( { length: cells ** 3 }, random );
+		const weight = 0.45 * ( step / 16 ) ** 0.72;
+		const linear = ( a, b, t ) => a + t * ( b - a );
+		const fade = x => x * x * ( 3 - 2 * x );
+		for ( let k = 0, i = 0; k < n; k ++ ) {
+
+			const z = Math.floor( k / step ), w = fade( k / step - z );
+			for ( let j = 0; j < n; j ++ ) {
+
+				const y = Math.floor( j / step ), v = fade( j / step - y );
+				const a = ( z * cells + y ) * cells;
+				const b = ( z * cells + ( y + 1 & mask ) ) * cells;
+				const c = ( ( z + 1 & mask ) * cells + y ) * cells;
+				const d = ( ( z + 1 & mask ) * cells + ( y + 1 & mask ) ) * cells;
+				for ( let h = 0; h < n; h ++ ) {
+
+					const x = Math.floor( h / step ), r = x + 1 & mask, u = fade( h / step - x );
+					const lo = linear( linear( grid[ a + x ], grid[ a + r ], u ), linear( grid[ b + x ], grid[ b + r ], u ), v );
+					const hi = linear( linear( grid[ c + x ], grid[ c + r ], u ), linear( grid[ d + x ], grid[ d + r ], u ), v );
+					noise[ i ++ ] += weight * ( linear( lo, hi, w ) - 0.5 );
+
+				}
+
+			}
+
+		}
+
+	}
+
+	for ( let i = 0; i < field.length; i ++ ) field[ i ] = Math.min( 255, Math.max( 0, 128 + 500 * noise[ i ] ) );
+	const map = new THREE.Data3DTexture( field, n, n, n );
+	map.format = THREE.RedFormat;
+	map.minFilter = map.magFilter = THREE.LinearFilter;
+	map.wrapS = map.wrapT = map.wrapR = THREE.RepeatWrapping;
+	map.needsUpdate = true;
+	return map;
+
+}
+
+const air = wgslFn( `
+fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:vec4f, weather:vec4f) -> vec3f {
+	let d = normalize(ray);
+	let mu = dot(d,up);
+	let h = max(0.0, state.x);
+	let r = state.y;
+	let scatter = state.z;
+	let alignment = clamp(dot(d,sun),-1.0,1.0);
+	let glare = max(0.0,alignment);
+	let daylight = smoothstep(-0.16,0.13,dot(up,sun));
+	let eye = h+r;
+	let tangent = eye*sqrt(max(0.0,1.0-mu*mu))-r;
+	let nearest = select(h,max(0.0,tangent),mu < 0.0);
+	let optical = exp(-nearest/8150.0)*scatter;
+	let path = mix(1.0,7.0,(1.0-smoothstep(-0.04,0.12,mu)));
+	let visible = 1.0-exp(-optical*path*3.7);
+	let edge = exp(-max(0.0,mu)*4.3);
+	let dusk = pow(1.0-clamp(abs(dot(sun,up))*3.3,0.0,1.0),2.0);
+	let haze = mix(horizon,vec3f(1.25,0.36,0.092),dusk*(0.32+0.63*glare));
+	let zenith = mix(blue,vec3f(0.008,0.028,0.11),smoothstep(500.0,15500.0,h));
+	var sky = mix(zenith,haze,edge) * (0.025+0.975*daylight);
+	let gold = mix(vec3f(1.0,0.90,0.70),vec3f(1.0,0.25,0.038),dusk);
+	sky += gold * (0.06*pow(glare,6.0)+0.19*pow(glare,32.0)+0.72*pow(glare,410.0));
+	let storm = weather.x * (1.0-smoothstep(1800.0,6500.0,h));
+	sky = mix(sky,vec3f(0.047,0.072,0.126)+vec3f(0.13,0.143,0.15)*edge,storm*0.94);
+	sky += vec3f(0.48,0.65,1.0)*weather.y*(0.1+pow(glare,6.0));
+	// The projected star core spans a finite pixel footprint at high FOV.
+	let pixels = max(0.0003, length(fwidth(d))*0.38);
+	let sunRadius = length(d-sun);
+	let disc = (1.0-smoothstep(0.0051-pixels,0.0051+pixels,sunRadius))*13.0;
+	let star = gold*(disc + 0.9*exp(-sunRadius*44.0))*(1.0-0.98*storm);
+	// Seamless cube-face coordinates for a distant fixed star field.
+	let major = max(abs(d.x),max(abs(d.y),abs(d.z)));
+	let face = select(select(d.xy,d.xz,major==abs(d.y)),d.yz,major==abs(d.x))/major;
+	let q = face*345.0+vec2f(state.w);
+	let cell = floor(q);
+	let hashes = fract(vec3f(cell.xyx)*vec3f(0.1031,0.11369,0.13787));
+	let hash = hashes+vec3f(dot(hashes,hashes.yzx+vec3f(19.19)));
+	let seeds = fract((hash.xxy+hash.yzz)*hash.zyx);
+	let delta = fract(q)-0.24-seeds.xy*0.52;
+	let energy = smoothstep(0.982,1.0,seeds.z);
+	let sparkle = exp(-dot(delta,delta)*55.0)*energy*energy;
+	let stars = mix(vec3f(0.63,0.76,1.0),vec3f(1.0,0.82,0.63),seeds.x)*sparkle;
+	return mix(stars,sky,visible) + star;
+}
+` );
+
+const vapour = wgslFn( `
+fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state:vec4f, weather:vec4f,
+	cloud:texture_3d<f32>, cloudSampler:sampler) -> vec4f {
+	let d = normalize(ray);
+	let mu = dot(up,d);
+	let h = max(0.0,state.x);
+	let radius = state.y;
+	let b = (radius+h)*mu;
+	let storm = weather.x;
+	let flash = weather.y;
+	let wind = vec3f(9.0,0.0,3.2)*weather.z;
+	let cover = weather.w;
+	let base = 1250.0-480.0*storm;
+	let top = 3200.0+1400.0*storm;
+	let height = top-base;
+	let lower = b*b+(base-h)*(2.0*radius+base+h);
+	let upper = b*b+(top-h)*(2.0*radius+top+h);
+	let high = b*b+(8300.0-h)*(2.0*radius+8300.0+h);
+	let light = max(0.0,dot(sun,d));
+	let glow = pow(light,12.0);
+	let day = 0.026+0.974*smoothstep(-0.16,0.12,dot(sun,up));
+	let warm = mix(vec3f(1.45,0.48,0.2),vec3f(1.0,0.97,0.93),smoothstep(-0.01,0.44,dot(sun,up)));
+	// Two shell intersections. The eye can be inside, above, or below the deck.
+	let first = select(max(0.0,-b-sqrt(max(0.0,upper))),-b+sqrt(max(0.0,lower)),h<base);
+	let last = select(-b+sqrt(max(0.0,upper)),-b-sqrt(max(0.0,lower)),b<0.0 && lower>=0.0 && h>=base);
+	let beyond = max(0.0,h-top);
+	let rangeFade = 1.0-smoothstep(85000.0,280000.0,h);
+	let groundMask = mix(smoothstep(0.024,0.22,mu),1.0,smoothstep(500.0,base,h));
+	let span = min(21000.0,max(0.0,last-first));
+	let reach = 1.0-smoothstep(31000.0,89000.0,first-beyond);
+	var total = 0.0;
+	var lit = vec3f(0.0);
+	let noiseCoord = fract(d*vec3f(173.2,97.7,207.6));
+	let jitter = fract(dot(noiseCoord,noiseCoord.zxy+vec3f(17.17))*51.3);
+	if(upper>0.0 && span>0.0 && reach>0.0 && groundMask>0.0){
+		let ds = span/11.0;
+		let fade = rangeFade*groundMask*reach;
+		let mid = (eye+d*(first+span*0.5)-wind)/195000.0;
+		let front = textureSampleLevel(cloud,cloudSampler,mid,0.0).r - 0.5;
+		let warp = textureSampleLevel(cloud,cloudSampler,mid.zxy+vec3f(0.3),0.0).r-0.5;
+		let density = 0.0025+0.0038*storm;
+		for(var i=0;i<11;i++){
+			let t = first + (f32(i)+0.44+0.12*jitter)*ds;
+			let world = eye + d*t;
+			let delta = t*(2.0*b+t);
+			let h1 = h + delta/(radius+h+sqrt(max(0.0,(radius+h)*(radius+h)+delta)));
+			let u = clamp((h1-base)/height,0.0,1.0);
+			let coord = (world-wind)/vec3f(27200.0,14200.0,24100.0) + front*vec3f(1.7,0.18,-1.2) + warp*vec3f(-0.65,0.28,-1.5);
+			let broad = textureSampleLevel(cloud,cloudSampler,coord,0.0).r;
+			let detail = textureSampleLevel(cloud,cloudSampler,coord.zxy*3.83+vec3f(0.2,0.6,0.7),0.0).r;
+			let low = smoothstep(0.0,0.18,u);
+			let envelope = low*(1.0-smoothstep(0.37,1.0,u));
+			let body = broad*0.75+detail*0.25+0.29*storm+cover+0.69*front-0.24*(1.0-envelope);
+			if(body>0.13 && envelope>0.0){
+				let erosion = textureSampleLevel(cloud,cloudSampler,coord.yzx*14.71+vec3f(0.31),0.0).r;
+				let f = smoothstep(0.405,0.71,body+0.19*(erosion-0.5))*envelope;
+				let alpha = 1.0-exp(-ds*density*f);
+				let cap = textureSampleLevel(cloud,cloudSampler,coord + sun*0.044,0.0).r;
+				let direct = clamp((broad-cap)*1.8+u*0.95+0.12,0.0,1.0)*(1.0-0.68*storm);
+				let shadow = mix(vec3f(0.35,0.46,0.63),vec3f(0.036,0.058,0.096),storm);
+				let rim = glow*(1.0-0.65*f)*(1.0-0.92*storm);
+				var col = (shadow+warm*(direct*0.88+rim))*day;
+				col += flash*vec3f(0.54,0.69,1.0)*(0.25+direct+glow);
+				let haze = smoothstep(4500.0,62000.0,t-beyond);
+				col = mix(col,horizon*day,haze*0.83);
+				lit += col*alpha*(1.0-total);
+				total += alpha*(1.0-total);
+				if(total>0.985){break;}
+			}
+		}
+		lit *= fade;
+		total *= fade;
+	}
+	// Sheared high-altitude ice strands move faster than the lower cloud deck.
+	let tHigh = -b+select(sqrt(max(0.0,high)),-sqrt(max(0.0,high)),h>=8300.0);
+	if(high>0.0 && tHigh>0.0 && tHigh<max(0.0,h-8300.0)+115000.0){
+		let p = (eye+d*tHigh-wind*3.6)/vec3f(83500.0,36000.0,25200.0);
+		let v = textureSampleLevel(cloud,cloudSampler,p,0.0).r;
+		let w = textureSampleLevel(cloud,cloudSampler,p*5.3+vec3f(v*0.35),0.0).r;
+		let a = smoothstep(0.48,0.92,v*0.70+w*0.30)*rangeFade*groundMask*0.41*(1.0-smoothstep(52000.0,115000.0,tHigh-max(0.0,h-8300.0)));
+		let ice = mix(horizon,vec3f(1.0,0.98,0.97),0.68)*day;
+		if(h>=8300.0){lit = mix(lit,ice,a);}else{lit += ice*a*(1.0-total);}
+		total += a*(1.0-total);
+	}
+	if(flash>0.0 && d.z < -0.3 && h < base && mu > 0.002 && mu < 0.245){
+		let y = d.y / -d.z;
+		let off = d.x / -d.z - 0.35*sin(floor(weather.z/9.0)*3.6+state.w);
+		let path = off + y*0.26 + 0.010*sin(y*51.0) + 0.0035*sin(y*203.0) + 0.0016*sin(y*417.0);
+		let fork = abs(path-abs(y-0.125)*0.55-0.003*sin(y*241.0));
+		let bolt = min(abs(path),fork*2.5);
+		let strength = flash*(1.0-smoothstep(0.12,0.23,y))*smoothstep(0.002,0.018,y);
+		let voltage = strength*(exp(-bolt*780.0)+0.16*exp(-abs(path)*43.0));
+		lit += vec3f(2.9,3.3,4.7)*voltage;
+		total = max(total,min(1.0,voltage));
+	}
+	return vec4f(lit/max(0.0001,total),total);
+}
+` );
+
+function rainfall( weather, eye, random ) {
+
+	const count = 3100;
+	const drops = new Float32Array( count * 4 );
+	for ( let i = 0; i < drops.length; i ++ ) drops[ i ] = random();
+	const phase = instancedArray( drops, 'vec4' ).toReadOnly().element( instanceIndex );
+	const box = vec3( 24, 17, 24 );
+	const wind = vec3( 3.4, - 16, 1.1 ).mul( weather.z ).mul( phase.w.mul( 0.3 ).add( 0.83 ) );
+	const center = phase.xyz.add( wind.sub( eye ).div( box ) ).fract().sub( 0.5 ).mul( box );
+	const len = phase.w.mul( 0.35 ).add( 0.22 );
+	const side = cameraWorldMatrix.mul( vec4( 1, 0, 0, 0 ) ).xyz;
+	const m = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide } );
+	m.forceSinglePass = true;
+	m.positionNode = center.add( side.mul( positionGeometry.x.mul( 0.012 ) ) ).add( vec3( - 0.21, 1, - 0.069 ).mul( positionGeometry.y.mul( len ) ) );
+	m.colorNode = vec3( 0.7, 0.83, 1 );
+	m.opacityNode = uv().y.oneMinus().mul( 0.62 ).mul( weather.x );
+	const mesh = new THREE.Mesh( new THREE.PlaneGeometry(), m );
+	mesh.count = count;
+	mesh.name = 'Wind-driven rain';
+	return mesh;
+
+}
+
+export function createSky( { scene, planet, radius, seed, sun, camera } ) {
+
+	let s = seed >>> 0;
+	const random = () => ( s = ( Math.imul( s, 1664525 ) + 1013904223 ) >>> 0 ) / 4294967296;
+	const kind = planet.surface || ( planet.name === 'Earth' ? 'earth' : 'rock' );
+	const wet = [ 'earth', 'ocean' ].includes( kind );
+	const arid = [ 'desert', 'lava', 'cloud' ].includes( kind );
+	const atmosphere = planet.atmosphere ?? ( wet ? 0.58 : 0 );
+	const strength = Math.min( 1, Math.max( 0, atmosphere / 0.58 ) );
+	const hasClouds = strength > 0 && ( wet || kind === 'cloud' || kind === 'gas' || kind === 'neptune' );
+	const globe = new THREE.SphereGeometry( 1, 32, 20 );
+	const state = uniform( new THREE.Vector4( 0, radius, strength, 143 * random() ) );
+	const weather = uniform( new THREE.Vector4( 0, 0, 0, 0 ) );
+	const eye = uniform( new THREE.Vector3() );
+	const up = uniform( new THREE.Vector3( 0, 1, 0 ) );
+	const sunDir = uniform( sun );
+	const tint = uniform( new THREE.Color( arid ? 0x8a6459 : kind === 'ice' ? 0x487eb3 : 0x2065b2 ) );
+	const pale = new THREE.Color( arid ? 0xf1bd8e : 0xb5d6ee );
+	const stormTint = new THREE.Color( 0x637789 );
+	const haze = uniform( pale.clone() );
+	const original = scene.fog?.clone();
+	const parts = [];
+	const field = hasClouds ? weatherField( random ) : null;
+	const smooth = THREE.MathUtils.smoothstep;
+	let mode = 'auto', storm = 0, last = null;
+	function add( mesh, order ) {
+
+		mesh.renderOrder = order;
+		mesh.frustumCulled = false;
+		parts.push( mesh );
+		scene.add( mesh );
+		return mesh;
+
+	}
+
+	const background = new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, depthWrite: false, fog: false } );
+	background.colorNode = air( positionGeometry, up, sunDir, tint, haze, state, weather );
+	background.transparent = true;
+	const sky = add( new THREE.Mesh( globe, background ), - 1000 );
+	sky.name = 'Atmospheric scattering';
+	let clouds, rain;
+	if ( field ) {
+
+		const m = new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, fog: false, transparent: true, depthWrite: false, depthTest: true } );
+		const volume = texture3D( field );
+		m.colorNode = vapour( positionGeometry, up, sunDir, eye, haze, state, weather, volume, volume );
+		clouds = add( new THREE.Mesh( globe, m ), 50 );
+		clouds.name = 'Cumulus and cirrus';
+		if ( wet ) rain = add( rainfall( weather, eye, random ), 51 );
+
+	}
+
+	function setWeather( next ) {
+
+		mode = next;
+
+	}
+
+	function update( x, z, altitude, time ) {
+
+		const dt = last === null ? 1 : Math.max( 0, Math.min( 1, time - last ) );
+		last = time;
+		const h = Math.max( 0, altitude );
+		const rolling = smooth( Math.sin( time * 0.021 - 1.15 ), 0.55, 0.98 );
+		const target = strength === 0 ? 0 : mode === 'storm' ? 1 : mode === 'clear' ? 0 : wet ? rolling : 0;
+		storm = THREE.MathUtils.lerp( storm, target, 1 - Math.exp( - dt * 2.6 ) );
+		const localStorm = storm * ( 1 - smooth( h, 1700, 4700 ) );
+		const phase = time - 9 * Math.floor( time / 9 );
+		const flash = localStorm * Math.exp( - ( ( phase - 2.8 ) ** 2 ) * 45 );
+		const cover = kind === 'cloud' ? 0.17 : mode === 'clear' ? - 0.41 : - 0.076;
+		state.value.x = h;
+		weather.value.set( storm, flash, time, cover );
+		eye.value.copy( camera.position );
+		up.value.copy( camera.position );
+		up.value.y += radius;
+		up.value.normalize();
+		haze.value.copy( pale ).lerp( stormTint, localStorm );
+		background.opacity = 1 - smooth( h, radius * 0.51, radius * 1.43 );
+		sky.position.copy( camera.position );
+		sky.scale.setScalar( camera.far * 0.95 );
+		if ( clouds ) {
+
+			clouds.visible = h < 280000;
+			clouds.position.copy( sky.position );
+			clouds.scale.setScalar( Math.max( 560, Math.abs( h - 1900 ) * 0.88, 79000 * ( 1 - smooth( h, 650, 1750 ) ) ) );
+
+		}
+
+		if ( rain ) {
+
+			rain.position.copy( camera.position );
+			rain.visible = storm > 0.08 && h < 1750;
+
+		}
+
+		if ( scene.fog ) {
+
+			scene.fog.color.copy( haze.value ).multiplyScalar( 0.03 + 0.97 * smooth( sun.dot( up.value ), - 0.16, 0.13 ) );
+			if ( scene.fog.isFogExp2 ) scene.fog.density = strength * ( 0.000115 + 0.00039 * localStorm ) * Math.exp( - h / 3200 );
+
+		}
+
+	}
+
+	function dispose() {
+
+		for ( const mesh of parts ) {
+
+			mesh.removeFromParent();
+			mesh.material.dispose();
+			if ( mesh.geometry !== globe ) mesh.geometry.dispose();
+
+		}
+
+		globe.dispose();
+		field?.dispose();
+		if ( original && scene.fog ) {
+
+			scene.fog.color.copy( original.color );
+			if ( original.isFogExp2 ) scene.fog.density = original.density;
+
+		}
+
+	}
+
+	return { update, dispose, setWeather };
+
+}
