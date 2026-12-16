@@ -197,7 +197,7 @@ export default QUnit.module( 'Addons', () => {
 
 				}
 
-				assert.ok( Math.abs( total - 1 ) < 0.01, 'one parent worth of flux at ' + distance );
+				assert.ok( Math.abs( total - 1 ) < 0.00001, 'one parent worth of flux at ' + distance );
 				assert.strictEqual( catalogue.size, expected );
 				assert.ok( valid, 'IDs in final parent' );
 				if ( expected === members ) assert.ok( catalogue.has( 999999999 ), 'final catalogue ID' );
@@ -225,12 +225,93 @@ export default QUnit.module( 'Addons', () => {
 		QUnit.test( 'rejects oversized leaf groups and missing leaf emitters', assert => {
 
 			const nested = { ...options, members: 2, member: options.emitter };
-			assert.throws( () => new ProgressiveLights( { ...nested, leaves: 1001, leaf: options.emitter } ), RangeError );
+			assert.throws( () => new ProgressiveLights( { ...nested, leaves: 250001, leaf: options.emitter } ), RangeError );
 			assert.throws( () => new ProgressiveLights( { ...nested, leaves: 1000 } ), RangeError );
 
 		} );
 
-		rawComputeTest( 'splits just the closest subgroup of a 400 billion-source catalogue', {}, async ( { assert, renderer } ) => {
+		QUnit.test( 'changes population without rebuilding the hierarchy or exceeding storage limits', assert => {
+
+			const nested = { ...options, members: 400, member: options.emitter, leaves: 250000, leaf: options.emitter };
+			assert.throws( () => new ProgressiveLights( { ...nested, count: 0x400001 } ), RangeError );
+			const lod = new ProgressiveLights( { ...nested, count: 1000000 } );
+
+			try {
+
+				const passes = lod._passes.slice();
+				const buffers = lod._buffers.slice();
+				assert.strictEqual( lod.catalogueSize, 100000000000000 );
+				assert.strictEqual( buffers[ 0 ].count, 2000000 );
+				assert.strictEqual( passes[ 1 ].count, 1000000 );
+				assert.ok( passes[ 2 ].dispatchSize.isIndirectStorageBufferAttribute );
+
+				for ( const [ members, leaves ] of [[ 1, 1 ], [ 1, 250000 ], [ 400, 1 ], [ 17, 11341 ], [ 400, 250000 ]] ) {
+
+					lod.setPopulation( members, leaves );
+					assert.strictEqual( lod.catalogueSize, members * leaves * 1000000 );
+					assert.strictEqual( lod._activeMembers.value, members );
+					assert.strictEqual( lod._activeLeaves.value, leaves );
+					assert.ok( passes.every( ( pass, i ) => pass === lod._passes[ i ] ) );
+					assert.ok( buffers.every( ( buffer, i ) => buffer === lod._buffers[ i ] ) );
+
+				}
+
+				for ( const [ members, leaves ] of [[ 0, 1 ], [ 401, 1 ], [ 1.5, 1 ], [ 1, 0 ], [ 1, 250001 ], [ 1, NaN ]] ) {
+
+					assert.throws( () => lod.setPopulation( members, leaves ), RangeError );
+					assert.strictEqual( lod.catalogueSize, 100000000000000 );
+
+				}
+
+			} finally {
+
+				lod.dispose();
+
+			}
+
+		} );
+
+		rawComputeTest( 'retains every anchor when requested leaves exceed a uint counter', {}, async ( { assert, renderer } ) => {
+
+			if ( ! renderer.backend.isWebGPUBackend ) {
+
+				assert.ok( true, 'WebGPU required for indirect draws' );
+				return;
+
+			}
+
+			const count = 20000;
+			const camera = new PerspectiveCamera( 90, 1, 0.01, 1000 );
+			const lod = new ProgressiveLights( {
+				count, members: 400, leaves: 250000, leafDetail: 1,
+				emitter: () => ( { position: vec3( 0, 0, - 0.25 ), intensity: vec3( 1 ) } ),
+				member: ( id, child, parent ) => parent,
+				leaf: ( id, child, leaf, group ) => group
+			} );
+
+			try {
+
+				// Each request exceeds the entire extra budget. Even the final
+				// append must fail safely after almost five billion requested slots.
+				lod.setPopulation( 1, 250000 );
+				lod.update( renderer, camera, 1000 );
+				const draw = new Uint32Array( await renderer.getArrayBufferAsync( lod.indirect ) );
+				assert.deepEqual( Array.from( draw ), [ 3, count, 0, 0 ] );
+				const entries = new Uint32Array( await renderer.getArrayBufferAsync( lod._buffers[ 0 ] ) );
+				const ids = new Set();
+				for ( let i = 0; i < count; i ++ ) ids.add( entries[ i * 4 ] / 400 );
+				assert.strictEqual( ids.size, count, 'one unique seed per anchor' );
+				assert.ok( ids.has( count - 1 ), 'fixed member stride' );
+
+			} finally {
+
+				lod.dispose();
+
+			}
+
+		} );
+
+		rawComputeTest( 'splits just the closest subgroup up to the final star of a 100 trillion-source catalogue', {}, async ( { assert, renderer } ) => {
 
 			if ( ! renderer.backend.isWebGPUBackend ) {
 
@@ -241,16 +322,16 @@ export default QUnit.module( 'Addons', () => {
 
 			const camera = new PerspectiveCamera( 90, 1, 0.01, 1000 );
 			const members = 400;
-			const leaves = 1000;
+			const leaves = 250000;
 			const capacity = members - 1 + leaves;
 			const lod = new ProgressiveLights( {
-				count: 1000000, members, leaves, detail: 1, leafDetail: 0.01, spacing: 2,
+				count: 1000000, members, leaves, detail: 1, leafDetail: 0.11, spacing: 2,
 				emitter: i => ( {
 					position: vec3( 0, 0, i.equal( 999999 ).select( - 0.1, 800 ) ),
 					intensity: vec3( 1 )
 				} ),
 				member: ( id, child, parent ) => ( {
-					position: vec3( 0, 0, child.equal( 399 ).select( - 0.1, - 20 ) ),
+					position: vec3( 0, 0, child.equal( 399 ).select( - 0.1, - 100 ) ),
 					intensity: parent.intensity
 				} ),
 				leaf: ( id, child, leaf, group ) => ( { position: group.position, intensity: group.intensity } )
@@ -300,17 +381,32 @@ export default QUnit.module( 'Addons', () => {
 
 				assert.ok( valid, 'only the closest subgroup can expand' );
 				assert.strictEqual( catalogue.size, expected );
-				assert.ok( catalogue.has( 399999600000 ), 'anchor of the final parent' );
-				if ( expected === capacity ) assert.ok( catalogue.has( 399999999999 ), 'final leaf' );
-				assert.ok( Math.abs( total - 1 ) < 0.01, 'one parent worth of flux at ' + distance );
+				assert.ok( catalogue.has( 999999 * members * leaves ), 'anchor of the final parent' );
+				if ( expected > members ) {
+
+					assert.ok( catalogue.has( ( 1000000 * members - 1 ) * leaves + expected - members ), 'final active leaf' );
+					assert.ok( powers.slice( 0, live.value ).every( x => x > 0 ), 'positive shares below 1 / 65536 survive' );
+
+				}
+
+				assert.ok( Math.abs( total - 1 ) < 0.00001, 'one parent worth of flux at ' + distance );
 
 			}
 
 			try {
 
-				assert.strictEqual( lod.catalogueSize, 400000000000 );
+				assert.strictEqual( lod.catalogueSize, 100000000000000 );
 				await read( 0, capacity );
 				await read( 700, 1 );
+				lod.setPopulation( 1, 1 );
+				await read( 0, 1 );
+				lod.setPopulation( 17, 1 );
+				await read( 0, 17 );
+				lod.setPopulation( members, 127 );
+				await read( 0, members + 126 );
+				lod.setPopulation( members, 1000 );
+				await read( 0, members + 999 );
+				lod.setPopulation( members, leaves );
 				await read( 0, capacity );
 
 			} finally {

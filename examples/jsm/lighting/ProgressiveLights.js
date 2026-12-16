@@ -1,7 +1,7 @@
 import { IndirectStorageBufferAttribute, Matrix4, Vector2 } from 'three/webgpu';
 import {
-	Fn, If, Loop, atomicAdd, atomicStore, attributeArray, float, instanceIndex,
-	smoothstep, storage, storageStruct, struct, uint, uniform, uvec2, uvec4, vec4
+	Fn, If, Loop, atomicAdd, atomicStore, attributeArray, float, floatBitsToUint, instanceIndex,
+	smoothstep, storage, storageStruct, struct, uint, uintBitsToFloat, uniform, uvec2, uvec4, vec4
 } from 'three/tsl';
 
 /**
@@ -21,7 +21,7 @@ class ProgressiveLights {
 	 * @param {number} [options.budget=count] - Expected number of distant sources before view culling. Nearby points resolve fully.
 	 * @param {number} [options.members=1] - Persistent member IDs per seed, including the anchor.
 	 * @param {Function} [options.member] - Resolves (seed ID, member ID, seed source) to a sprite. Member 0 anchors the group.
-	 * @param {number} [options.leaves=1] - Stars inside each member, using a separate integer ID.
+	 * @param {number} [options.leaves=1] - Maximum stars per member, up to 250000, using a separate integer ID.
 	 * @param {Function} [options.leaf] - Resolves (seed ID, member ID, leaf ID, group source) to a star.
 	 * @param {number} [options.leafDetail=0.01] - World spacing that begins resolving leaves at one projected pixel.
 	 * @param {number} [options.radius=0] - Conservative world-space radius of a procedural group.
@@ -35,8 +35,8 @@ class ProgressiveLights {
 			! Number.isFinite( budget ) || budget < 1 || budget > count ||
 			! Number.isSafeInteger( members ) || members < 1 || members > 1024 || count * members > 0xffffffff ||
 			( members > 1 && ( typeof member !== 'function' || count > 0x800000 ) ) ||
-			! Number.isSafeInteger( leaves ) || leaves < 1 || leaves > 1000 ||
-			( leaves > 1 && ( members === 1 || typeof leaf !== 'function' || count * ( members + 2 * leaves ) > 0xffffffff ) ) ||
+			! Number.isSafeInteger( leaves ) || leaves < 1 || leaves > 250000 ||
+			( leaves > 1 && ( members === 1 || typeof leaf !== 'function' || count > 0x400000 ) ) ||
 			! Number.isFinite( leafDetail ) || leafDetail <= 0 || ! Number.isFinite( radius ) || radius < 0 ||
 			! Number.isFinite( detail ) || detail <= 0 || typeof emitter !== 'function' || ! Number.isFinite( spacing ) || spacing <= 0 ) {
 
@@ -54,7 +54,17 @@ class ProgressiveLights {
 		const deep = leaves > 1;
 		const fine = uniform( 1 );
 		const format = deep ? 'uvec4' : 'uvec2';
-		const extraSlots = resolving ? attributeArray( 1, 'uint' ).toAtomic() : null;
+		const activeMembers = uniform( members );
+		const activeLeaves = uniform( leaves );
+		const guard = deep && count * ( members + 2 * leaves ) > 0xffffffff;
+		const extraSlots = resolving ? attributeArray( guard ? 2 : 1, 'uint' ).toAtomic() : null;
+
+		// Large groups share one workgroup per expansion. At most count / 128
+		// such jobs fit in the extra slots, well within the dispatch limit.
+		const parallel = leaves > 128 && count >= 128;
+		const jobs = parallel ? attributeArray( Math.floor( count / 128 ), 'uvec4' ) : null;
+		const dispatch = parallel ? new IndirectStorageBufferAttribute( new Uint32Array( [ 0, 1, 1, 0 ] ), 4 ) : null;
+		const groups = parallel ? storage( dispatch, 'uint', 4 ).toAtomic() : null;
 		const list = attributeArray( resolving ? count * 2 : count, format );
 		const draw = new IndirectStorageBufferAttribute( new Uint32Array( [ 3, 0, 0, 0 ] ), 4 );
 		const args = storageStruct( draw, struct( {
@@ -67,6 +77,8 @@ class ProgressiveLights {
 
 			atomicStore( args.get( 'instanceCount' ), uint( 0 ) );
 			if ( resolving ) atomicStore( extraSlots.element( 0 ), uint( 0 ) );
+			if ( guard ) atomicStore( extraSlots.element( 1 ), uint( 0 ) );
+			if ( parallel ) atomicStore( groups.element( 0 ), uint( 0 ) );
 
 		} )().compute( 1 );
 
@@ -92,9 +104,29 @@ class ProgressiveLights {
 
 					const gain = fade.div( fraction );
 					const reserve = n => atomicAdd( args.get( 'instanceCount' ), n ).toVar();
+					const allocate = n => {
+
+						if ( ! guard ) return atomicAdd( extraSlots.element( 0 ), n ).toVar();
+
+						// Failed requests also increment atomics. Admit requests in
+						// units of 512 before reserving exact slots, so neither counter
+						// can wrap. At most count * (2 + 2 * 489) units are requested,
+						// and count * 512 slots admitted (count <= 2^22).
+						const units = n.add( uint( 511 ) ).div( uint( 512 ) );
+						const first = atomicAdd( extraSlots.element( 1 ), units ).toVar();
+						const offset = uint( count ).toVar();
+						If( first.add( units ).lessThanEqual( uint( count ) ), () => {
+
+							offset.assign( atomicAdd( extraSlots.element( 0 ), n ) );
+
+						} );
+						return offset;
+
+					};
+
 					const write = ( slot, id, weight ) => {
 
-						const power = uint( weight.mul( 65536 ).round() ).toVar();
+						const power = floatBitsToUint( weight ).toVar();
 						if ( ! deep ) {
 
 							list.element( slot ).assign( uvec2( id, power ) );
@@ -106,7 +138,7 @@ class ProgressiveLights {
 						// The high word identifies the subgroup. The low word is the
 						// stable star ID inside that subgroup, even as the draw compacts.
 						const entry = list.element( slot );
-						entry.assign( uvec4( id, power, 0, 65536 ) );
+						entry.assign( uvec4( id, power, 0, floatBitsToUint( float( 1 ) ) ) );
 						If( clip.w.lessThan( fine.add( radius ) ), () => {
 
 							const group = member( i, id.mod( uint( members ) ), emitter( i ) );
@@ -115,21 +147,43 @@ class ProgressiveLights {
 							const inView = sub.xy.abs().lessThan( margin.mul( depth ).add( padding.mul( 0.16 ) ) ).all();
 							If( inView.and( sub.w.greaterThan( 0 ) ).and( sub.w.lessThan( fine ) ), () => {
 
-								const area = fine.div( depth ).pow2().min( leaves ).max( 1 );
+								const area = fine.div( depth ).pow2().min( activeLeaves ).max( 1 );
 								const n = uint( area.ceil() ).sub( 1 ).toVar();
-								const offset = atomicAdd( extraSlots.element( 0 ), n ).toVar();
+								const offset = allocate( n );
 								If( n.greaterThan( 0 ).and( offset.add( n ).lessThanEqual( uint( count ) ) ), () => {
 
 									const start = reserve( n );
 									const blend = smoothstep( 0, 1, area.sub( float( n ) ) );
-									const share = float( 65536 ).div( float( n ).add( blend ) ).toVar();
-									entry.assign( uvec4( id, power, 0, uint( share.round() ) ) );
-									Loop( { start: uint( 1 ), end: n, type: 'uint' }, ( { i: k } ) => {
+									// Fixed-point 16.16 would round 1 / 250000 to zero.
+									const share = float( n ).add( blend ).reciprocal().toVar();
+									const bits = floatBitsToUint( share );
+									entry.assign( uvec4( id, power, 0, bits ) );
+									const small = () => {
 
-										list.element( start.add( k ).sub( 1 ) ).assign( uvec4( id, power, k, uint( share.round() ) ) );
+										Loop( { start: uint( 1 ), end: n, type: 'uint' }, ( { i: k } ) => {
 
-									} );
-									list.element( start.add( n ).sub( 1 ) ).assign( uvec4( id, power, n, uint( share.mul( blend ).round() ) ) );
+											list.element( start.add( k ).sub( 1 ) ).assign( uvec4( id, power, k, bits ) );
+
+										} );
+
+									};
+
+									if ( parallel ) {
+
+										If( n.greaterThanEqual( uint( 128 ) ), () => {
+
+											const job = atomicAdd( groups.element( 0 ), uint( 1 ) ).toVar();
+											jobs.element( job ).assign( uvec4( slot, start, n, 0 ) );
+
+										} ).Else( small );
+
+									} else {
+
+										small();
+
+									}
+
+									list.element( start.add( n ).sub( 1 ) ).assign( uvec4( id, power, n, floatBitsToUint( share.mul( blend ) ) ) );
 
 								} );
 
@@ -144,12 +198,12 @@ class ProgressiveLights {
 						// Keep an anchor per visible group, even if an overloaded view
 						// exhausts the second half of the draw buffer. One atomic per
 						// group reserves a contiguous range for the new members.
-						const area = footprint.div( clip.w.max( 0.001 ) ).pow2().clamp( 1, members ).toVar();
+						const area = footprint.div( clip.w.max( 0.001 ) ).pow2().clamp( 1, activeMembers ).toVar();
 						const n = uint( area.ceil() ).sub( 1 ).toVar();
 						const first = i.mul( uint( members ) );
 						If( n.greaterThan( 0 ), () => {
 
-							const offset = atomicAdd( extraSlots.element( 0 ), n ).toVar();
+							const offset = allocate( n );
 							If( offset.add( n ).lessThanEqual( uint( count ) ), () => {
 
 								const start = reserve( n.add( 1 ) );
@@ -186,6 +240,11 @@ class ProgressiveLights {
 
 		} )().compute( count ).setName( 'ProgressiveLights / Select' );
 		const selected = storage( list.value, format ).toReadOnly();
+		this._count = count;
+		this._members = members;
+		this._leaves = leaves;
+		this._activeMembers = activeMembers;
+		this._activeLeaves = activeLeaves;
 		this.catalogueSize = count * members * leaves;
 		this._leafDetail = leafDetail;
 		this._fine = fine;
@@ -203,6 +262,29 @@ class ProgressiveLights {
 		this._passes = [ reset, select ];
 		this._buffers = [ list.value, draw ];
 		if ( resolving ) this._buffers.push( extraSlots.value );
+
+		if ( parallel ) {
+
+			// The anchor holds the common power and share. Selection has
+			// already written the last leaf, which fades in independently.
+			const expand = Fn( () => {
+
+				const job = jobs.element( instanceIndex.div( uint( 256 ) ) ).toVar();
+				const anchor = list.element( job.x ).toVar();
+				const start = instanceIndex.mod( uint( 256 ) ).add( uint( 1 ) );
+				Loop( { start, end: job.z, type: 'uint', update: 256 }, ( { i } ) => {
+
+					list.element( job.y.add( i ).sub( 1 ) ).assign( uvec4( anchor.xy, i, anchor.w ) );
+
+				} );
+
+			} )().compute( dispatch, [ 256 ] ).setName( 'ProgressiveLights / Expand leaves' );
+
+			this._passes.push( expand );
+			this._buffers.push( jobs.value, dispatch );
+
+		}
+
 		this.emitter = i => {
 
 			const pair = selected.element( i );
@@ -210,13 +292,35 @@ class ProgressiveLights {
 			const child = resolving ? pair.x.mod( uint( members ) ) : uint( 0 );
 			const group = resolving ? member( id, child, emitter( id ) ) : emitter( id );
 			const source = deep ? leaf( id, child, pair.z, group ) : group;
-			const share = deep ? float( pair.w ).div( 65536 ) : float( 1 );
+			const share = deep ? uintBitsToFloat( pair.w ) : float( 1 );
 			return {
 				id, child, leaf: deep ? pair.z : uint( 0 ), share, position: source.position,
-				intensity: source.intensity.mul( float( pair.y ).div( 65536 ) ).mul( share )
+				intensity: source.intensity.mul( uintBitsToFloat( pair.y ) ).mul( share )
 			};
 
 		};
+
+	}
+
+	/**
+	 * Changes the active population without reallocating or renumbering IDs.
+	 * Member and leaf zero must represent the parent at minimum detail.
+	 *
+	 * @param {number} members - Active members per seed, up to the constructor value.
+	 * @param {number} leaves - Active leaves per member, up to the constructor value.
+	 */
+	setPopulation( members, leaves ) {
+
+		if ( ! Number.isSafeInteger( members ) || members < 1 || members > this._members ||
+			! Number.isSafeInteger( leaves ) || leaves < 1 || leaves > this._leaves ) {
+
+			throw new RangeError( 'ProgressiveLights: Population exceeds the configured hierarchy or is invalid.' );
+
+		}
+
+		this._activeMembers.value = members;
+		this._activeLeaves.value = leaves;
+		this.catalogueSize = this._count * members * leaves;
 
 	}
 
