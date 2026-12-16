@@ -124,6 +124,7 @@
 	"webgpu_geometry_loft": [ "sweep", "skin", "sections", "procedural" ],
 	"webgpu_impostors": [ "impostor", "lod", "billboard", "atlas" ],
 	"webgpu_forest_procession": [ "lighting", "crowd", "shadows", "temporal", "particles", "meshlets", "streaming" ],
+	"webgpu_lantern_city": [ "lighting", "clustered", "crowd", "shadows", "lod", "compute" ],
 	"webgpu_lightprobes": [ "global illumination", "indirect diffuse" ],
 	"webgpu_lightprobes_complex": [ "global illumination", "indirect diffuse" ],
 	"webgpu_lightprobes_sponza": [ "global illumination", "indirect diffuse" ],

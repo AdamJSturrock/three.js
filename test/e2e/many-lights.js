@@ -17,9 +17,10 @@ try {
 	browser = await puppeteer.launch( { headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 	console.log( await browser.version() );
 
-	for ( const count of [ 10000, 1024, 64 ] ) {
+	for ( const count of [ 10000, 1024, 64, 100000, 1000000 ] ) {
 
-		for ( const mode of [ 'volume', 'cluster' ] ) {
+		let reference;
+		for ( const mode of count >= 100000 ? [ 'volume', 'merged' ] : [ 'volume', 'cluster' ] ) {
 
 			const page = await browser.newPage();
 			const errors = [];
@@ -37,7 +38,11 @@ try {
 			console.log( JSON.stringify( { mode, count, ...result } ) );
 			assert( result.vendor && ! result.isFallbackAdapter, 'Hardware WebGPU required' );
 			assert.equal( result.inFrame, count );
-			assert.equal( result.distinct, count );
+			assert.equal( result.clustered, mode === 'cluster', 'Requested lighting mode unavailable on this device' );
+			assert.equal( result.merged, mode === 'merged' );
+			assert.equal( result.bulbs, count );
+			if ( count <= 10000 ) assert.equal( result.distinct, count );
+			else assert( result.distinct > 0.7 * Math.min( count, 400000 ), 'Too few distinct projected centers' );
 			if ( mode === 'cluster' ) {
 
 				assert.equal( result.registered, count );
@@ -45,7 +50,7 @@ try {
 
 			}
 
-			if ( count === 10000 ) {
+			if ( count >= 10000 ) {
 
 				// Hide the bulbs so only the response of the ground is measured.
 				const lit = await ground( page, 1 );
@@ -57,8 +62,35 @@ try {
 
 				}
 
-				console.log( JSON.stringify( { changedPixels: changed } ) );
+				console.log( JSON.stringify( { mode, count, changedPixels: changed } ) );
 				assert( changed > 0.1 * lit.length / 4, 'Too little surface lighting' );
+
+				if ( mode === 'volume' ) reference = { lit, unlit };
+
+				if ( mode === 'merged' ) {
+
+					assert.equal( result.cells, 6420 );
+					assert.equal( result.maxOccupancy, count === 100000 ? 27 : 221 );
+					// Compare display-referred ground RGB at t = 0. The reference
+					// is the unmerged diffuse grid, with identical cutoff and power.
+					let difference = 0, signal = 0;
+					for ( let i = 0; i < lit.length; i += 4 ) {
+
+						for ( let c = i; c < i + 3; c ++ ) {
+
+							difference += Math.abs( lit[ c ] - reference.lit[ c ] );
+							signal += Math.abs( reference.lit[ c ] - reference.unlit[ c ] );
+
+						}
+
+					}
+
+					console.log( JSON.stringify( {
+						mode, count, reference: 'volume', groundMAE8bit: difference / ( lit.length / 4 * 3 ),
+						groundRelativeL1: difference / signal
+					} ) );
+
+				}
 
 			}
 
@@ -78,16 +110,20 @@ try {
 
 async function measure() {
 
-	const { render, renderer, camera, scene, points } = window.lightingTest;
+	const { render, renderer, camera, scene, points, bulbs, clustered, radius, gain, merged, cells, maxOccupancy } = window.lightingTest;
+	const dense = bulbs.count >= 100000;
 	const device = renderer.backend.device;
 	device.addEventListener( 'uncapturederror', event => console.error( event.error.message ) );
 	const { vendor, architecture, isFallbackAdapter } = device.adapterInfo;
+	// Distinct projected center pixels at t = 0, not a measure of independent
+	// shading contributions. Many centers share one pixel at a million lights.
 	const centers = new Set();
+	const p = camera.position.clone();
 	let inFrame = 0;
 
 	for ( let i = 0; i < points.length; i += 4 ) {
 
-		const p = camera.position.clone().fromArray( points, i );
+		p.fromArray( points, i );
 		p.y += 0.38 * Math.sin( points[ i + 3 ] );
 		p.project( camera );
 		if ( Math.max( Math.abs( p.x ), Math.abs( p.y ), Math.abs( p.z ) ) <= 1 ) inFrame ++;
@@ -95,21 +131,33 @@ async function measure() {
 
 	}
 
+	let frame = 0;
 	const batch = async frames => {
 
 		await device.queue.onSubmittedWorkDone();
 		const start = performance.now();
-		for ( let i = 0; i < frames; i ++ ) render( i / 30 );
+		for ( let i = 0; i < frames; i ++ ) render( ( dense ? frame ++ : i ) / 30 );
 		await device.queue.onSubmittedWorkDone();
 		return ( performance.now() - start ) / frames;
 
 	};
 
-	await batch( 40 );
+	// At high density keep only one frame in flight and time its completion.
+	const framesPerBatch = dense ? 1 : 30;
+	if ( dense ) {
+
+		for ( let i = 0; i < 4; i ++ ) await batch( 1 );
+
+	} else {
+
+		await batch( 40 );
+
+	}
+
 	const samples = [];
-	for ( let i = 0; i < 9; i ++ ) samples.push( await batch( 30 ) );
+	for ( let i = 0; i < 9; i ++ ) samples.push( await batch( framesPerBatch ) );
 	const medianMs = samples.slice().sort( ( a, b ) => a - b )[ 4 ];
-	const result = { vendor, architecture, isFallbackAdapter, inFrame, distinct: centers.size, samples, medianMs };
+	const result = { vendor, architecture, isFallbackAdapter, clustered, merged, cells, maxOccupancy, bulbs: bulbs.count, radius, gain, inFrame, distinct: centers.size, framesPerBatch, samples, medianMs };
 
 	if ( renderer.lighting.maxLights ) {
 
@@ -143,6 +191,7 @@ async function ground( page, power ) {
 
 			await new Promise( resolve => requestAnimationFrame( resolve ) );
 			render( 0 );
+			if ( bulbs.count >= 100000 ) await renderer.backend.device.queue.onSubmittedWorkDone();
 
 		}
 

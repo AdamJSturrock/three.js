@@ -39,3 +39,5 @@ import './addons/objects/ProceduralForest.tests.js';
 import './addons/objects/GPUParticleSystem.tests.js';
 import './addons/lighting/ManyLights.tests.js';
 import './addons/tsl/TAAUNode.tests.js';
+import './addons/lighting/LightBins.tests.js';
+import './addons/lighting/LightBudget.tests.js';

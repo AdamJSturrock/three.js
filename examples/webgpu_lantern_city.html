@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>three.js webgpu - lantern city</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<link rel="icon" href="data:,">
+		<style>
+			body { margin: 0; overflow: hidden; background: #04091a; color: #fbf5e5; font: 13px system-ui, sans-serif }
+			header { position: fixed; top: 20px; left: 24px; pointer-events: none; text-shadow: 0 2px 5px black }
+			strong { display: block; text-transform: uppercase; font-size: 16px; letter-spacing: .22em; margin-bottom: 6px }
+			nav { position: fixed; bottom: 20px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px }
+			button, select { background: #0b1120e6; border: 1px solid #ffffff42; color: inherit; padding: 10px 14px; border-radius: 24px; cursor: pointer }
+			[aria-pressed=true] { background: #ffe5b7; color: #271605 }
+			canvas { display: block }
+			a { color: inherit; pointer-events: auto }
+		</style>
+	</head>
+	<body>
+		<header><strong>Lantern City</strong><span id="stats">Preparing the procession…</span> · <a href="https://www.mixamo.com/">Mixamo</a></header>
+		<nav aria-label="Lantern City">
+			<button data-view="skyline">Skyline</button>
+			<button data-view="cathedral">Cathedral</button>
+			<button data-view="street">Street</button>
+			<button data-view="flight">Fly through</button>
+			<select id="count" aria-label="Light count">
+				<option value="100000">100,000 lights</option>
+				<option value="1000000">1,000,000 lights</option>
+			</select>
+			<button id="hybrid">Lighting LOD</button>
+			<button id="bulbs">Panes & motes</button>
+			<button id="power">Local lighting</button>
+			<button id="pause">Pause</button>
+		</nav>
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.webgpu.js",
+					"three/webgpu": "../build/three.webgpu.js",
+					"three/tsl": "../build/three.tsl.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+		<script type="module">
+
+			import * as THREE from 'three/webgpu';
+			import { cameraViewMatrix, color, diffuseColor, hash, instanceIndex, instancedArray, mix, pass, positionLocal, positionWorldDirection, sin, smoothstep, uint, uniform, vec3 } from 'three/tsl';
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { ManyLights } from 'three/addons/lighting/ManyLights.js';
+			import { LightBudget } from 'three/addons/lighting/LightBudget.js';
+			import { LightBins } from 'three/addons/lighting/LightBins.js';
+			import { createLanternCity } from 'three/addons/utils/LanternCity.js';
+			import { createLanternAvenue } from 'three/addons/utils/LanternAvenue.js';
+			import { createLanternProcession } from 'three/addons/utils/LanternProcession.js';
+			import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
+			import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+			import { ao } from 'three/addons/tsl/display/GTAONode.js';
+
+			const query = new URLSearchParams( location.search );
+			const hud = query.get( 'hud' ) !== '0';
+			const hybrid = query.get( 'mode' ) !== 'grid';
+			const count = query.get( 'lights' ) === '1000000' ? 1000000 : 100000;
+			const base = 100000;
+			const radius = 5.5;
+			const button = id => document.getElementById( id );
+			const label = button( 'stats' );
+			const clock = uniform( 0 );
+			const power = uniform( 1 );
+			const stats = { count, exact: 0, shadows: 0, gridWeight: count, exactWeight: 0 };
+			const renderer = new THREE.WebGPURenderer();
+			const scene = new THREE.Scene();
+			const camera = new THREE.PerspectiveCamera( 55, 1, 0.22, 1100 );
+			const controls = new OrbitControls( camera, renderer.domElement );
+			const points = new Float32Array( base * 4 );
+			const colors = new Float32Array( base * 4 );
+			const weights = new Float32Array( base );
+			const positions = instancedArray( points, 'vec4' ).toReadOnly();
+			const intensities = instancedArray( colors, 'vec4' ).toReadOnly();
+			const promoted = instancedArray( weights, 'float' ).toReadOnly();
+			const exact = [];
+			const shadow = new THREE.PointLight( 0xffffff, 0, radius );
+			let grid, budget, bins, march, windows, view, start = 0, paused = false;
+			let next = 0, dynamicCount = 0, showBulbs = true, lod = hybrid;
+			const markers = new THREE.Group();
+			const tint = new THREE.Color();
+
+			function addLight( x, y, z, hex, intensity ) {
+
+				const j = next ++ * 4;
+				points.set( [ x, y, z, ( j * 0.381966 ) % 6.283 ], j );
+				tint.setHex( hex ).toArray( colors, j );
+				colors[ j + 3 ] = intensity;
+				return ( x, y, z, intensity ) => {
+
+					points[ j ] = x;
+					points[ j + 1 ] = y;
+					points[ j + 2 ] = z;
+					colors[ j + 3 ] = intensity;
+
+				};
+
+			}
+
+			function source( i ) {
+
+				const p = positions.element( i );
+				const c = intensities.element( i );
+				const pulse = sin( clock.mul( 2 ).add( p.w ) ).mul( 0.09 ).add( 1 );
+				return { position: p.xyz, intensity: c.rgb.mul( c.w ).mul( pulse ) };
+
+			}
+
+			// In the larger preset, additional cool fireflies drift over the roofs.
+			// Merge them independently of the street lights that can earn shadows.
+			function firefly( i ) {
+
+				const x = hash( i ).sub( 0.5 ).mul( 510 );
+				const z = hash( i.add( 1751 ) ).sub( 0.5 ).mul( 330 );
+				const phase = hash( i.add( 71 ) ).mul( 6.283 );
+				const wave = sin( x.mul( 0.06 ).add( z.mul( 0.09 ) ).add( clock.mul( 0.5 ) ) );
+				const y = hash( i.add( 216 ) ).mul( 6 ).add( 12 ).add( wave.mul( 2 ) );
+				const t = phase.add( clock );
+				return {
+					position: vec3( x.add( sin( t ) ), y.add( sin( t.mul( 1.5 ) ) ), z.add( t.cos() ) ),
+					intensity: vec3( 0.028, 0.14, 0.28 ).mul( wave.mul( 0.5 ).add( 0.5 ).pow( 4 ) ).mul( sin( t ).mul( 0.4 ).add( 0.6 ) )
+				};
+
+			}
+
+			function emitter( i ) {
+
+				const j = i.min( uint( base - 1 ) );
+				const light = source( j );
+				const energy = light.intensity.mul( promoted.element( j ).oneMinus() );
+				if ( ! bins ) return { position: light.position, intensity: energy };
+
+				const distant = bins.emitter( i.max( uint( base ) ).sub( uint( base ) ) );
+				const near = i.lessThan( uint( base ) );
+				return { position: near.select( light.position, distant.position ), intensity: near.select( energy, distant.intensity ) };
+
+			}
+
+			function lightSurface( material ) {
+
+				material.emissiveNode = grid.irradiance().mul( diffuseColor.rgb ).mul( power ).div( Math.PI );
+				return material;
+
+			}
+
+			function surface( hex, roughness = 0.8, metalness = 0 ) {
+
+				return lightSurface( new THREE.MeshStandardNodeMaterial( { color: hex, roughness, metalness } ) );
+
+			}
+
+			function bulbs( data, amount, size, gain ) {
+
+				const geometry = new THREE.BufferGeometry();
+				geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( [ - 0.866, - 0.5, 0, 0.866, - 0.5, 0, 0, 1, 0 ], 3 ) );
+				const material = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
+				const offset = cameraViewMatrix.element( 0 ).xyz;
+				const up = cameraViewMatrix.element( 1 ).xyz;
+				const axis = cameraViewMatrix.element( 2 ).xyz;
+				const shift = vec3( offset.dot( positionLocal ), up.dot( positionLocal ), axis.dot( positionLocal ) );
+				material.positionNode = data.position.add( shift.mul( size ) );
+				material.colorNode = data.intensity.mul( gain );
+				const mesh = new THREE.Mesh( geometry, material );
+				mesh.count = amount;
+				mesh.frustumCulled = false;
+				markers.add( mesh );
+
+			}
+
+			function sky() {
+
+				const direction = positionWorldDirection;
+				const moon = direction.dot( vec3( 0.25, 0.27, - 1 ).normalize() ).max( 0 );
+				const sky = mix( color( 0x54456c ), color( 0x07112b ), smoothstep( - 0.05, 0.38, direction.y ) );
+				scene.backgroundNode = sky.add( vec3( 0.48, 0.77, 1 ).mul( moon.pow( 84 ).mul( 0.6 ).add( smoothstep( 0.9992, 0.9993, moon ).mul( 7 ) ) ) );
+				scene.fog = new THREE.FogExp2( 0x283255, 0.0031 );
+				const key = new THREE.DirectionalLight( 0xa4bbff, 1.1 );
+				key.position.set( 60, 90, - 80 );
+				scene.add( key, new THREE.HemisphereLight( 0x9cbcff, 0x654367, 0.45 ) );
+
+			}
+
+			function setupLights() {
+
+				if ( count > base ) {
+
+					bins = new LightBins( {
+						count: count - base, emitter: firefly, spacing: 4, maxIntensity: 0.28,
+						min: new THREE.Vector3( - 260, 8, - 168 ), max: new THREE.Vector3( 260, 24, 168 )
+					} );
+
+				}
+
+				grid = new ManyLights( {
+					count: base + ( bins?.count || 0 ), emitter, spacing: 2, radius, maxIntensity: 32,
+					min: new THREE.Vector3( - 266, - 4, - 176 ), max: new THREE.Vector3( 266, 36, 176 )
+				} );
+
+				if ( hybrid ) {
+
+					renderer.lighting = new ClusteredLighting( 256, 32, 24, 128 );
+					renderer.shadowMap.enabled = true;
+					renderer.shadowMap.type = THREE.BasicShadowMap;
+					shadow.castShadow = true;
+					shadow.shadow.mapSize.setScalar( 256 );
+					shadow.shadow.camera.near = 0.15;
+					shadow.shadow.normalBias = 0.035;
+					shadow.shadow.bias = - 0.001;
+					scene.add( shadow );
+
+					for ( let i = 0; i < 256; i ++ ) {
+
+						const light = new THREE.PointLight( 0xffffff, 0, radius );
+						light.position.y = - 2000;
+						exact.push( light );
+						scene.add( light );
+
+					}
+
+				}
+
+			}
+
+			async function build() {
+
+				march = await createLanternProcession( scene, lightSurface, addLight );
+				dynamicCount = next;
+				createLanternAvenue( scene, surface, addLight );
+				const entries = [];
+				windows = createLanternCity( scene, surface, ( ...light ) => entries.push( light ) );
+				const needed = base - next;
+				if ( entries.length < needed ) throw new Error( 'Too few window sources' );
+
+				for ( let i = 0; i < needed; i ++ ) addLight( ...entries[ Math.floor( i * entries.length / needed ) ] );
+
+				if ( hybrid ) budget = new LightBudget( { positions: points, dynamicCount } );
+				bulbs( source( instanceIndex ), dynamicCount, 0.085, 1.35 );
+				if ( bins ) bulbs( firefly( instanceIndex ), count - base, 0.055, 9 );
+				scene.add( markers );
+
+			}
+
+			function updateLights( delta ) {
+
+				for ( const node of [ positions, intensities ] ) {
+
+					node.value.addUpdateRange( 0, dynamicCount * 4 );
+					node.value.needsUpdate = true;
+
+				}
+
+				if ( ! hybrid ) return;
+				weights.fill( 0 );
+				const active = lod ? budget.update( camera.position, delta ) : [];
+				let used = 0;
+				stats.shadows = 0;
+				stats.exactWeight = 0;
+				for ( const { index, weight, shadow: casts } of active ) {
+
+					const j = index * 4;
+					const light = casts ? shadow : exact[ used ++ ];
+					if ( casts ) stats.shadows ++;
+					light.position.fromArray( points, j );
+					light.color.fromArray( colors, j );
+					light.intensity = power.value * colors[ j + 3 ] * ( 1 + 0.09 * Math.sin( clock.value * 2 + points[ j + 3 ] ) ) * weight;
+					weights[ index ] = weight;
+					stats.exactWeight += weight;
+
+				}
+
+				for ( let i = used; i < exact.length; i ++ ) {
+
+					exact[ i ].position.y = - 2000;
+					exact[ i ].intensity = 0;
+
+				}
+
+				if ( ! stats.shadows ) shadow.intensity = 0;
+				shadow.shadow.autoUpdate = stats.shadows > 0;
+				promoted.value.needsUpdate = true;
+				stats.exact = active.length;
+				stats.gridWeight = count - stats.exactWeight;
+
+			}
+
+			const views = {
+				skyline: [ - 48, 65, 125, 12, 1, - 17 ],
+				cathedral: [ - 6, 4, - 26, 13, 12, 0 ],
+				street: [ - 7.1, 2.45, 30, - 1.2, 3.15, - 8 ]
+			};
+
+			function setView( name ) {
+
+				view = name === 'flight' || Object.hasOwn( views, name ) ? name : 'skyline';
+				start = query.has( 'benchmark' ) ? 0 : clock.value;
+				controls.enabled = view !== 'flight';
+				const pose = views[ view ] || views.skyline;
+				camera.position.fromArray( pose );
+				controls.target.fromArray( pose, 3 );
+				controls.update();
+				for ( const b of document.querySelectorAll( '[data-view]' ) ) b.setAttribute( 'aria-pressed', b.dataset.view === view );
+
+			}
+
+			function render( seconds, delta ) {
+
+				clock.value = seconds;
+				if ( view === 'flight' ) {
+
+					const t = ( seconds - start ) * Math.PI / 10;
+					const high = 0.5 + Math.cos( t ) * 0.5;
+					const altitude = high ** 2;
+					camera.position.set( - 7.1 - 66 * altitude ** 2.5, 2.4 + altitude * 105, 31 + 155 * high + 20 * Math.sin( t ) );
+					camera.lookAt( 8 * high, 3 + 1.5 * high, - 11 );
+
+				}
+
+				march( seconds );
+				updateLights( delta );
+				bins?.update( renderer );
+				grid.update( renderer );
+				pipeline.render();
+				if ( hud ) label.textContent = count.toLocaleString( 'en-US' ) + ' sources · ' + stats.exact + ' individual · ' + stats.shadows + ' shadowed';
+
+			}
+
+			function resize() {
+
+				renderer.setPixelRatio( Math.min( 1, 1920 / innerWidth, 1080 / innerHeight ) );
+				renderer.setSize( innerWidth, innerHeight );
+				camera.aspect = innerWidth / innerHeight;
+				camera.updateProjectionMatrix();
+
+			}
+
+			let pipeline;
+			async function init() {
+
+				if ( ! navigator.gpu ) throw new Error( 'WebGPU is required.' );
+				if ( ! hud ) {
+
+					document.querySelector( 'header' ).hidden = true;
+					document.querySelector( 'nav' ).style.display = 'none';
+
+				}
+
+				setupLights();
+				renderer.toneMapping = THREE.ACESFilmicToneMapping;
+				await renderer.init();
+				document.body.appendChild( renderer.domElement );
+				controls.maxPolarAngle = Math.PI * 0.495;
+				sky();
+				await build();
+				resize();
+				window.addEventListener( 'resize', resize );
+				pipeline = new THREE.RenderPipeline( renderer );
+				const world = pass( scene, camera );
+				const beauty = world.getTextureNode( 'output' );
+				const contact = ao( world.getTextureNode( 'depth' ), null, camera );
+				contact.resolutionScale = 0.5;
+				contact.radius.value = 0.85;
+				pipeline.outputNode = beauty.mul( contact.getTextureNode().r.mul( 0.8 ).add( 0.2 ) ).add( bloom( beauty, 0.34, 0.42, 0.88 ) );
+				setView( query.get( 'view' ) );
+				for ( const b of document.querySelectorAll( '[data-view]' ) ) b.onclick = () => setView( b.dataset.view );
+
+				button( 'count' ).value = count;
+				function reload( mode ) {
+
+					query.set( 'mode', mode );
+					query.set( 'view', view );
+					query.set( 'lights', button( 'count' ).value );
+					location.search = query.toString();
+
+				}
+
+				button( 'count' ).onchange = () => reload( lod ? 'hybrid' : 'grid' );
+				button( 'hybrid' ).setAttribute( 'aria-pressed', hybrid );
+				button( 'hybrid' ).onclick = () => {
+
+					if ( ! hybrid ) return reload( 'hybrid' );
+					lod = ! lod;
+					button( 'hybrid' ).setAttribute( 'aria-pressed', lod );
+
+				};
+
+				button( 'power' ).setAttribute( 'aria-pressed', true );
+				button( 'power' ).onclick = () => {
+
+					power.value = 1 - power.value;
+					button( 'power' ).setAttribute( 'aria-pressed', !! power.value );
+
+				};
+
+				button( 'bulbs' ).setAttribute( 'aria-pressed', true );
+				button( 'bulbs' ).onclick = () => {
+
+					showBulbs = ! showBulbs;
+					windows.visible = markers.visible = showBulbs;
+					button( 'bulbs' ).setAttribute( 'aria-pressed', showBulbs );
+
+				};
+
+				button( 'pause' ).onclick = () => {
+
+					paused = ! paused;
+					button( 'pause' ).textContent = paused ? 'Play' : 'Pause';
+
+				};
+
+				if ( query.has( 'benchmark' ) ) {
+
+					window.cityTest = { renderer, camera, render, setView, stats, shadow, scene, weights };
+
+				} else {
+
+					let last = performance.now();
+					let pending = false;
+					renderer.setAnimationLoop( async () => {
+
+						if ( pending ) return;
+						const now = performance.now();
+						const delta = Math.min( 0.12, ( now - last ) / 1000 );
+						last = now;
+						render( clock.value + ( paused ? 0 : delta ), delta );
+						pending = true;
+						await renderer.backend.device.queue.onSubmittedWorkDone();
+						pending = false;
+
+					} );
+
+				}
+
+			}
+
+			init().catch( error => {
+
+				label.textContent = error.message;
+				console.error( error );
+
+			} );
+
+		</script>
+	</body>
+</html>

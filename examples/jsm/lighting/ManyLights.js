@@ -101,7 +101,7 @@ class ManyLights {
 			const lo = ivec3( center.floor() ).sub( diameter / 2 - 1 ).toVar();
 			const z = lo.z.max( 0 ).add( int( instanceIndex.mod( uint( slices ) ) ) ).toVar();
 
-			If( z.lessThan( nz ).and( z.lessThan( lo.z.add( diameter ) ) ), () => {
+			If( z.lessThan( nz ).and( z.lessThan( lo.z.add( diameter ) ) ).and( energy.dot( vec3( 1 ) ).greaterThan( 0 ) ), () => {
 
 				const start = lo.max( ivec3( 0 ) ).toVar();
 				const end = lo.add( diameter ).min( ivec3( dimensions ) ).toVar();
