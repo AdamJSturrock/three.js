@@ -23,6 +23,26 @@ function partition( indices, start, end, axis, comparisons ) {
  * a boolean shadow flag. Multiply the complementary low-detail contribution
  * by 1 - weight so that the same source never lights a receiver twice.
  *
+ * For example, keep at most 32 individual lights and two shadow maps active
+ * as the camera moves through a much larger field of static lamps.
+ *
+ * ```js
+ * const budget = new LightBudget( { positions, maxLights: 32, maxShadows: 2 } );
+ * // Each frame, update the existing pool and disable any unused lights.
+ * const active = budget.update( camera.position, deltaSeconds );
+ * for ( let i = 0; i < pool.length; i ++ ) {
+ *
+ *     const light = pool[ i ];
+ *     const entry = active[ i ];
+ *     light.visible = entry !== undefined;
+ *     if ( ! entry ) continue;
+ *     light.position.fromArray( positions, entry.index * 4 );
+ *     light.intensity = intensities[ entry.index ] * entry.weight;
+ *     light.castShadow = entry.shadow;
+ *
+ * }
+ * ```
+ *
  * @three_import import { LightBudget } from 'three/addons/lighting/LightBudget.js';
  */
 class LightBudget {
