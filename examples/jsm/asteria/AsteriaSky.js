@@ -51,7 +51,7 @@ function weatherField( random ) {
 }
 
 const air = wgslFn( `
-fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:vec4f, weather:vec4f) -> vec3f {
+fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:vec4f, weather:vec4f, apparent:f32, adaptation:f32) -> vec3f {
 	let d = normalize(ray);
 	let mu = dot(d,up);
 	let h = max(0.0, state.x);
@@ -79,8 +79,9 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	// The projected star core spans a finite pixel footprint at high FOV.
 	let pixels = max(0.0003, length(fwidth(d))*0.38);
 	let sunRadius = length(d-sun);
-	let disc = (1.0-smoothstep(0.0051-pixels,0.0051+pixels,sunRadius))*13.0;
-	let star = gold*(disc + 0.9*exp(-sunRadius*44.0))*(1.0-0.98*storm);
+	let coverage = min(1.0,apparent*apparent/(pixels*pixels));
+	let disc = (1.0-smoothstep(apparent-pixels,apparent+pixels,sunRadius))*13.0*coverage;
+	let star = gold*(disc + 0.9*exp(-sunRadius*44.0)*coverage)*(1.0-0.98*storm);
 	// Seamless cube-face coordinates for a distant fixed star field.
 	let major = max(abs(d.x),max(abs(d.y),abs(d.z)));
 	let face = select(select(d.xy,d.xz,major==abs(d.y)),d.yz,major==abs(d.x))/major;
@@ -91,9 +92,11 @@ fn coastalSky(ray:vec3f, up:vec3f, sun:vec3f, blue:vec3f, horizon:vec3f, state:v
 	let seeds = fract((hash.xxy+hash.yzz)*hash.zyx);
 	let delta = fract(q)-0.24-seeds.xy*0.52;
 	let energy = smoothstep(0.982,1.0,seeds.z);
-	let sparkle = exp(-dot(delta,delta)*55.0)*energy*energy;
+	// Preserve energy as the camera's pixel footprint changes.
+	let variance = 1.0/110.0 + 345.0*345.0*pixels*pixels/6.0;
+	let sparkle = exp(-dot(delta,delta)/(2.0*variance))*energy*energy/(110.0*variance);
 	let stars = mix(vec3f(0.63,0.76,1.0),vec3f(1.0,0.82,0.63),seeds.x)*sparkle;
-	return mix(stars,sky,visible) + star;
+	return mix(stars*adaptation,sky,visible) + star;
 }
 ` );
 
@@ -302,7 +305,7 @@ function plankton( water, eye, random ) {
 
 }
 
-export function createSky( { scene, planet, radius, seed, sun, camera } ) {
+export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera } ) {
 
 	let s = seed >>> 0;
 	const random = () => ( s = ( Math.imul( s, 1664525 ) + 1013904223 ) >>> 0 ) / 4294967296;
@@ -318,6 +321,9 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 	const eye = uniform( new THREE.Vector3() );
 	const up = uniform( new THREE.Vector3( 0, 1, 0 ) );
 	const sunDir = uniform( sun );
+	const apparent = uniform( sunRadius );
+	const adaptation = uniform( 1 );
+	const direction = new THREE.Vector3();
 	const tint = uniform( new THREE.Color( arid ? 0x8a6459 : kind === 'ice' ? 0x487eb3 : 0x2065b2 ) );
 	const pale = new THREE.Color( arid ? 0xf1bd8e : 0xb5d6ee );
 	const stormTint = new THREE.Color( 0x637789 );
@@ -345,7 +351,7 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 
 	let shafts, motes;
 	const background = new THREE.MeshBasicNodeMaterial( { side: THREE.BackSide, depthWrite: false, fog: false } );
-	const skyColour = air( positionGeometry, up, sunDir, tint, haze, state, weather );
+	const skyColour = air( positionGeometry, up, sunDir, tint, haze, state, weather, apparent, adaptation );
 	if ( wet ) {
 
 		const lift = positionGeometry.normalize().dot( up ).mul( 0.56 ).add( 1 );
@@ -421,7 +427,15 @@ export function createSky( { scene, planet, radius, seed, sun, camera } ) {
 		state.value.x = h;
 		weather.value.set( storm * airWeight, flash, time, cover );
 		haze.value.copy( pale ).lerp( stormTint, localStorm );
-		background.opacity = 1 - smooth( h, radius * 0.51, radius * 1.43 );
+		// Reveal the actual solar system beyond the scattering layer.
+		background.opacity = 1 - smooth( h, 60000, 165000 );
+		sky.visible = background.opacity > 0;
+		camera.getWorldDirection( direction );
+		const glare = smooth( direction.dot( sun ), 0.4, 0.97 );
+		const day = smooth( up.value.dot( sun ), - 0.08, 0.18 );
+		const planetLight = smooth( - up.value.dot( direction ), - 0.3, 0.33 );
+		const gain = 1 - 0.97 * day * Math.max( glare, planetLight );
+		adaptation.value = THREE.MathUtils.damp( adaptation.value, gain, gain < adaptation.value ? 5 : 1.5, dt );
 		sky.position.copy( camera.position );
 		sky.scale.setScalar( camera.far * 0.95 );
 		if ( clouds ) {

@@ -22,7 +22,7 @@ export function createCockpit( camera ) {
 	map.generateMipmaps = false;
 	map.minFilter = THREE.LinearFilter;
 	const display = new THREE.Mesh( new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial( {
-		map, toneMapped: false, fog: false
+		map, color: new THREE.Color( 2.8, 2.8, 2.8 ), toneMapped: false, fog: false
 	} ) );
 	frame.name = 'Canopy, consoles and switchgear';
 	display.name = 'Flight instruments';
@@ -287,6 +287,8 @@ export function createCockpit( camera ) {
 
 		}
 
+		if ( n >= 1e10 ) return Number( ( n / 149597870700 ).toPrecision( 3 ) ) + ( rate ? ' AU/s' : ' AU' );
+		if ( n >= 1e6 ) return Math.round( n / 1000 ).toLocaleString( 'en' ) + ( rate ? ' km/s' : ' km' );
 		const i = Math.min( 4, Math.max( 0, Math.floor( Math.log10( n || 1 ) / 3 ) ) );
 		const size = Number( ( value / 1000 ** i ).toPrecision( 3 ) );
 		return size + ' ' + [ 'm', 'km', 'Mm', 'Gm', 'Tm' ][ i ] + ( rate ? '/s' : '' );
@@ -298,7 +300,7 @@ export function createCockpit( camera ) {
 	glass.addColorStop( 0.52, '#061520' );
 	glass.addColorStop( 1, '#06101a' );
 
-	function draw( speed, altitude, thrust, heat ) {
+	function draw( speed, altitude, thrust, heat, nav ) {
 
 		const aqua = '#8cfff0', gold = heat > 0.8 ? '#ff7957' : '#ffbf71';
 		ctx.fillStyle = glass;
@@ -310,12 +312,22 @@ export function createCockpit( camera ) {
 			const x = 420 + side * 259;
 			ctx.font = '600 27px monospace';
 			ctx.fillStyle = '#bfdfec';
-			ctx.fillText( left ? 'VELOCITY' : altitude < 0 ? 'DEPTH' : 'ALTITUDE', x, 39 );
+			ctx.fillText( left ? 'VELOCITY' : nav ? nav.label : altitude < 0 ? 'DEPTH' : 'ALTITUDE', x, 39 );
 			ctx.fillStyle = '#f3ffff';
 			ctx.font = 'bold 49px monospace';
 			ctx.fillText( reading( left ? speed : Math.abs( altitude ), left ), x, 98, 296 );
 			ctx.fillStyle = left ? aqua : gold;
 			ctx.font = '600 26px monospace';
+			if ( ! left && nav ) {
+
+				ctx.fillText( nav.title.toUpperCase(), x, 143, 285 );
+				ctx.font = '600 30px monospace';
+				ctx.fillStyle = aqua;
+				ctx.fillText( nav.detail, x, 184, 285 );
+				continue;
+
+			}
+
 			ctx.fillText( left ? 'THRUST' : 'HEAT', x, 147 );
 			for ( let k = 0; k < 22; k ++ ) {
 
@@ -327,7 +339,9 @@ export function createCockpit( camera ) {
 		}
 
 		// Local vertical in ship space gives roll and pitch, independent of head turn.
-		vertical.set( 0, 1, 0 ).applyQuaternion( delta.copy( attitude ).invert() );
+		if ( nav ) vertical.copy( nav.up );
+		else vertical.set( 0, 1, 0 );
+		vertical.applyQuaternion( delta.copy( attitude ).invert() );
 		ctx.save();
 		ctx.translate( 420, 105 );
 		for ( let i = 0; i < 48; i ++ ) {
@@ -374,7 +388,7 @@ export function createCockpit( camera ) {
 
 	}
 
-	function update( dt, { active, heat = 0, thrust = 0, speed = 0, altitude = 0, lookYaw = 0, lookPitch = 0 } ) {
+	function update( dt, { active, heat = 0, thrust = 0, speed = 0, altitude = 0, lookYaw = 0, lookPitch = 0, nav = null } ) {
 
 		if ( ! active ) {
 
@@ -419,7 +433,7 @@ export function createCockpit( camera ) {
 		refresh -= dt;
 		if ( refresh <= 0 ) {
 
-			draw( speed, altitude, thrust, heat );
+			draw( speed, altitude, thrust, heat, nav );
 			refresh = 1 / 15;
 
 		}

@@ -230,10 +230,10 @@
 			}
 			#explore-system { width:100%; margin-top:7px; border:1px solid #a4f2e94d; background:#13313f; color:#c4fff1; font-size:12px; padding:7px }
 			#explore-system:hover { background:#225567 }
-			body.planetary :is(#survey,#caption,#observatory,#measure,#galaxy-settings,#explorer-log,#camera-speed,header dl) { display:none !important }
+			body.planetary :is(#survey,#caption,#observatory,#measure,#galaxy-settings,#explorer-log,header dl) { display:none !important }
 			body.planetary nav button:not(#home,#here,#web,#pause,#cinematic,#timeline,#pilot-space) { display:none }
 			body.piloting > :is(footer,header,#survey,#galaxy-settings,#explorer-log,#hint,#divide), body.clean #flight-hud, #flight-hud [hidden], #boarding [hidden] { display:none !important }
-			#boarding { display:flex; justify-content:center; gap:7px; pointer-events:auto; margin:9px 0 0 }
+			#boarding { display:flex; flex-wrap:wrap; justify-content:center; gap:7px; pointer-events:auto; margin:9px 0 0 }
 			#flight-hud { position:fixed; inset:0; z-index:2; padding:max(23px,env(safe-area-inset-top)) 3vw; pointer-events:none; text-shadow:0 1px 5px #02060d; background:linear-gradient(#03081990,transparent 22%,transparent 72%,#020713aa); font-variant-numeric:tabular-nums }
 			#flight-world { font-size:24px; font-weight:540; letter-spacing:.02em }
 			#flight-radius { font-size:12px; margin-top:3px; color:#deebf8 }
@@ -249,6 +249,7 @@
 			#pilot-hint { font-size:13px; margin:0 0 11px; color:#f3faff }
 			#flight-actions { display:flex; flex-wrap:wrap; gap:5px; justify-content:center; margin:auto; width:fit-content; max-width:100% }
 			#flight-actions button,#boarding button,#flight-lift button { pointer-events:auto; font-size:13px; color:#eef6ff; border:1px solid #d4e5ff50; background:#091327eb; border-radius:22px; padding:10px 16px; touch-action:none }
+			#moon-route { max-width:155px; color:#c0f9ed; border:1px solid #d4e5ff50; background:#091327eb; padding:6px 11px; border-radius:22px; font:inherit; cursor:pointer }
 			#boarding button:first-child,#flight-actions .burn { background:#b8f5e8; color:#041d22; border-color:#aaffdf }
 			#flight-actions button:hover,#boarding button:hover,#flight-lift button:active { border-color:#9fffed; box-shadow:0 0 0 1px #9fffed }
 			#flight-lift { display:none; position:absolute; right:3vw; top:41% }
@@ -433,6 +434,7 @@
 						<button id="takeoff">Lift off</button>
 						<button id="flight-camera" aria-keyshortcuts="V" title="Switch camera (V)">Cockpit</button>
 						<button id="flight-look" aria-keyshortcuts="C" aria-pressed="false" title="Look around independently (C)">Free look</button>
+						<button id="flight-rear" aria-keyshortcuts="R" aria-pressed="false" title="Look back along the ship’s path (R)" hidden>Look back</button>
 						<button id="cruise" aria-pressed="false">Cruise out</button>
 						<button id="submerge" aria-keyshortcuts="B" title="Dive or surface (B)">Dive</button>
 						<button id="flight-weather">Weather · Auto</button>
@@ -484,7 +486,13 @@
 			</section>
 			<section id="system-panel" hidden aria-label="Planetary orbits">
 				<div><strong id="system-name"></strong> <span id="system-stats"></span></div>
-				<div id="boarding"><button id="land-planet">Land</button><button id="pilot-planet">Fly above surface</button></div>
+				<div id="boarding">
+					<button id="orbit-map">Orbit map</button>
+					<button id="land-planet">Land</button>
+					<button id="pilot-planet">Fly above surface</button>
+					<button id="low-orbit">Low orbit</button>
+					<select id="moon-route" aria-label="Visit a moon" hidden></select>
+				</div>
 				<div id="system-strip"><button id="system-overview"></button></div>
 			</section>
 			<div id="caption"></div>
@@ -502,7 +510,7 @@
 					<option value="43114">Giant spiral · 1.99T</option>
 					<option value="11502">Giant elliptical · 59.7T</option>
 				</select>
-				<button id="true-scale" aria-pressed="false" title="View each galaxy from the same physical distance">True scale</button>
+				<button id="true-scale" aria-pressed="false" title="View each galaxy from the same physical distance">Match distance</button>
 				<button id="objects" aria-controls="object-comparison">Compare objects</button>
 				<button id="black-hole" title="Fly to the galaxy centre">Black hole</button>
 			</div>
@@ -675,6 +683,9 @@
 		</script>
 		<script type="module">
 			import * as THREE from 'three/webgpu';
+			import { scaleSystem, positionAt, solarMoons, orbitalSpeedKmS, AU_KM } from 'three/addons/asteria/AsteriaOrbits.js';
+			import { createPhotometry } from 'three/addons/asteria/AsteriaPhotometry.js';
+			import { createOrbitMap } from 'three/addons/asteria/AsteriaOrbitMap.js';
 			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import {
@@ -1839,8 +1850,7 @@
 					controls.dispose();
 					controls = createControls();
 					seconds = skyTime.value * galaxyProfile( index ).speed;
-					webScale = surveyRadius * 216 / diameterOf( index );
-					scaleFactor.value = webScale / surveyRadius;
+					scaleFactor.value = 216 / diameterOf( index );
 					refreshPopulation();
 					const next = galaxyProfile( index );
 					webOrigin.value.copy( galaxyLocation( index ) );
@@ -1886,14 +1896,12 @@
 
 					}
 
-					const priorDepth = depthRatio.value;
 					applyDesign();
-					if ( pick?.position ) pick.position.y *= depthRatio.value / priorDepth;
+					if ( pick?.position ) pick.position = orbitPoint( pick.id, pick.time, pick.child, pick.leaf );
 					refreshPopulation();
 					countView = null;
 					const previousScale = scaleFactor.value;
-					webScale = surveyRadius * 216 / diameterOf( currentGalaxy );
-					scaleFactor.value = webScale / surveyRadius;
+					scaleFactor.value = 216 / diameterOf( currentGalaxy );
 					// The simulation keeps a fixed 108-unit radius. Preserve physical
 					// viewing distance when editing diameter, so only X and Z grow.
 					if ( previousScale !== scaleFactor.value && ! journey && ! flying && ! zooming && ! systemFlight && ! planetary ) {
@@ -2045,7 +2053,7 @@
 				catalogueSize = currentStats.population;
 				visibleMembers.value = Math.min( members, catalogueSize / count );
 				visibleLeaves.value = catalogueSize / count / visibleMembers.value;
-				if ( hierarchy ) hierarchy.setPopulation( visibleMembers.value, visibleLeaves.value );
+				if ( hierarchy ) updateStellarGroups();
 				population.value = compact.format( epochCount( catalogueSize ) );
 				population.title = integer.format( catalogueSize ) + ' stars in this model';
 				const bh = el( 'black-hole' );
@@ -2225,6 +2233,8 @@
 			const epochTint = uniform( new THREE.Vector3( 1, 1, 1 ) );
 			const coreLight = uniform( 1 ), clumps = uniform( 0 ), dustAmount = uniform( 1 );
 			const depthRatio = uniform( 1 ), luminosity = uniform( 1 );
+			const cellPitch = uniform( 1 );
+			const memberThreshold = 0.16, leafThreshold = 0.0125;
 			const coverageFraction = uniform( 1 ), pointScale = uniform( 1 );
 			const seedData = instancedArray( orbits, 'vec4' ).toReadOnly();
 			const colorData = instancedArray( colours, 'vec4' ).toReadOnly();
@@ -2245,8 +2255,12 @@
 				dustAmount.value = design.dustAmount * universeDust;
 				const base = physical( currentGalaxy, false );
 
-				const vertical = profile.type === 'Spiral' ? Math.min( 5, 100 * base.thickness / base.diameter ) : 108 * base.thickness / base.diameter / 14;
-				depthRatio.value = vertical * design.heightScale / design.widthScale;
+				// Map the 216 × 28 × 216 cached light field to the physical
+				// ellipsoid. Each seed occupies a nominal volume of N / density.
+				const unitsPerLy = 216 / data.diameter;
+				depthRatio.value = data.thickness * unitsPerLy / 28;
+				const starsPerCell = data.population / ( count * members );
+				cellPitch.value = Math.cbrt( starsPerCell / data.density ) * unitsPerLy;
 
 				// Use the realised density after the catalogue cap. Stable cohorts fade
 				// out when thinned. Dense, unresolved stars share a wider footprint.
@@ -2293,9 +2307,14 @@
 				const radius = spherical.select( shell.mul( vertical.pow2().oneMinus().max( 0 ).sqrt() ).mul( 108 ), p.x );
 				const phase = spherical.select( p.w, sector.lessThan( 0 ).select( p.y, spiral ) ).add( galaxyPhase );
 				const angle = phase.mul( handedness ).sub( turnAt( radius ).mul( restFrame.oneMinus() ) );
-				const height = spherical.select( vertical.mul( shell ).mul( 14 ),
-					shapeType.equal( 2 ).select( p.z.mul( 1.8 ).add( sin( p.w ).mul( 4 ) ), p.z ) ).clamp( - 14, 14 );
-				const y = height.add( sin( time.mul( 0.21 ).mul( restFrame.oneMinus() ).add( p.w ) ).mul( 0.42 ) );
+				const irregular = shapeType.equal( 2 );
+				const height = irregular.select( p.z.mul( 1.8 ).add( sin( p.w ).mul( 4 ) ), p.z );
+				const h = height.add( sin( time.mul( 0.21 ).mul( restFrame.oneMinus() ).add( p.w ) ).mul( 0.42 ) );
+				// Taper the disc continuously at its rim. A hard clamp here
+				// leaves bright horizontal sheets when viewed edge-on.
+				const taper = radius.div( 108 ).pow2().oneMinus().max( 0 ).sqrt();
+				const layer = h.div( h.pow2().add( irregular.select( 36, 4 ) ).sqrt() ).mul( taper );
+				const y = spherical.select( vertical.mul( shell ), layer ).mul( 14 );
 				moved.element( instanceIndex ).assign( vec4( cos( angle ).mul( radius ), y, sin( angle ).mul( radius ), radius ) );
 
 			} )().compute( count ).setName( 'Stellar orbits' );
@@ -2449,6 +2468,19 @@
 
 			}
 
+			const hostAddress = uniform( new THREE.Vector3( - 1, - 1, - 1 ) );
+			const backgroundLight = uniform( 1 );
+
+			// Give the selected star to the close-up renderer before its
+			// world coordinate runs out of precision. Keep siblings visible.
+			function backgroundWeight( id, child, leaf, position, eye = null ) {
+
+				const host = float( id ).equal( hostAddress.x ).and( float( child ).equal( hostAddress.y ) ).and( float( leaf ).equal( hostAddress.z ) );
+				const range = eye ? position.distance( eye ) : cameraViewMatrix.mul( vec4( position, 1 ) ).xyz.length();
+				return host.select( smoothstep( 0.005, 0.05, range ), backgroundLight );
+
+			}
+
 			const selectedPosition = uniform( new THREE.Vector3() );
 			const selectedTint = uniform( new THREE.Color() );
 			const whiteCore = new THREE.Color( 0xffffff );
@@ -2476,6 +2508,19 @@
 
 			}
 
+			// The 8 × 5 × 10 family reaches at most 8 cell widths from its
+			// anchor, including jitter and leaf offsets. Rotate the lattice
+			// independently for each seed to avoid aligned bands in the sky.
+			function updateStellarGroups() {
+
+				hierarchy.setPopulation( visibleMembers.value, visibleLeaves.value );
+				const width = cellPitch.value;
+				hierarchy.setGroupSize( width * 8, width * memberThreshold, width * leafThreshold );
+
+			}
+
+			const familyAngle = id => turnAt( positions.element( id ).w ).add( hash( id ).mul( turn ) );
+
 			function createHierarchy() {
 
 				// Members are addressed by integer ID, independent of draw order or
@@ -2484,18 +2529,9 @@
 
 					const key = seedId.mul( uint( members ) ).add( child );
 					const offset = k => hash( key.mul( uint( 7 ) ).add( k ) );
-					let delta = vec3( offset( 1 ), offset( 2 ), offset( 3 ) ).add(
-						vec3( offset( 4 ), offset( 5 ), offset( 6 ) ) ).sub( 1 ).mul( 0.36 );
-					if ( deep ) {
-
-						const jitter = vec3( offset( 1 ), offset( 2 ), offset( 3 ) ).sub( 0.5 ).mul( 0.2 );
-						delta = cellOffset( child ).add( jitter ).mul( 0.072 );
-
-					}
-
-					const angle = turnAt( positions.element( seedId ).w );
-					const shifted = vec3( cos( angle ).mul( delta.x ).add( sin( angle ).mul( delta.z ) ), delta.y,
-						cos( angle ).mul( delta.z ).sub( sin( angle ).mul( delta.x ) ) );
+					const jitter = vec3( offset( 1 ), offset( 2 ), offset( 3 ) ).sub( 0.5 ).mul( 0.2 );
+					const delta = cellOffset( child ).add( jitter ).mul( cellPitch );
+					const shifted = aroundY( delta, familyAngle( seedId ) );
 					const position = child.equal( 0 ).select( parent.position, parent.position.add( shifted ) );
 					return { position, intensity: parent.intensity };
 
@@ -2505,8 +2541,8 @@
 
 					const family = seedId.mul( uint( members ) ).add( child );
 					const key = family.mul( uint( 2654435761 ) ).bitXor( index.mul( uint( 2246822519 ) ) );
-					const offset = vec3( hash( key ), hash( key.add( 1 ) ), hash( key.add( 2 ) ) ).sub( 0.5 ).mul( 0.056 );
-					const angle = turnAt( positions.element( seedId ).w );
+					const offset = vec3( hash( key ), hash( key.add( 1 ) ), hash( key.add( 2 ) ) ).sub( 0.5 ).mul( cellPitch );
+					const angle = familyAngle( seedId );
 					const position = index.equal( 0 ).select( group.position, group.position.add( aroundY( offset, angle ) ) );
 					return { position, intensity: group.intensity };
 
@@ -2514,9 +2550,9 @@
 
 				hierarchy = new ProgressiveLights( {
 					count, emitter: orbiting, spacing: 0.29 * gain, budget: count === 1000000 ? count : 600000,
-					members, member, leaves, leaf, leafDetail: 0.0007, detail: 0.009, radius: procedural ? 0.63 : 0
+					members, member, leaves, leaf
 				} );
-				hierarchy.setPopulation( visibleMembers.value, visibleLeaves.value );
+				updateStellarGroups();
 				const resolved = hierarchy.emitter( instanceIndex );
 				const spark = colorData.element( resolved.id ).w;
 				const radius = spark.mul( 0.103 ).add( 0.043 ).mul( pointScale );
@@ -2526,7 +2562,7 @@
 					// Exposure for the visible stars only. Keep the anchor legible
 					// and give newly resolved companions a range of magnitudes.
 					const depth = cameraViewMatrix.mul( vec4( orbiting( resolved.id ).position, 1 ) ).z.negate().max( 0.001 );
-					const area = focal.mul( detailScale ).mul( 0.009 ).div( depth ).pow2().clamp( 1, visibleMembers );
+					const area = focal.mul( detailScale ).mul( cellPitch ).mul( memberThreshold ).div( depth ).pow2().clamp( 1, visibleMembers );
 					const magnitude = hash( resolved.id.mul( uint( members ) ).add( resolved.child ) ).pow( 10 );
 					const lift = area.sqrt().mul( magnitude.mul( 4.5 ).add( 0.32 ) );
 					light = light.mul( resolved.child.equal( 0 ).select( area.mul( 0.65 ).add( 0.35 ), lift ) );
@@ -2543,7 +2579,8 @@
 				}
 
 				const geometry = triangle.clone().setIndirect( hierarchy.indirect );
-				automatic = lights( count, resolved.position, light.mul( 0.6 ), radius, false, geometry );
+				const weight = backgroundWeight( resolved.id, resolved.child, resolved.leaf, resolved.position );
+				automatic = lights( count, resolved.position, light.mul( weight ).mul( 0.6 ), radius, false, geometry );
 
 			}
 
@@ -2562,7 +2599,8 @@
 				strength.add( 1 ).log2().mul( 0.085 ).add( 0.1 ) );
 			const brightId = instanceIndex.mul( 353 );
 			const glint = mix( shaped( star( brightId ).position ), orbiting( brightId ).position, restFrame );
-			const glints = lights( Math.floor( count / 353 ), glint, radiance( brightId ).mul( 4.1 ).mul( opacity ), float( 0.24 ), true );
+			const glintWeight = backgroundWeight( brightId, 0, 0, glint );
+			const glints = lights( Math.floor( count / 353 ), glint, radiance( brightId ).mul( glintWeight ).mul( 4.1 ).mul( opacity ), float( 0.24 ), true );
 			// A tiling, multi-octave density field. Independent of the light sources,
 			// so switching between the two injections leaves the dust in place.
 			function clouds() {
@@ -2890,22 +2928,21 @@
 
 				const seed = uint( focus / 4 );
 				const origin = orbiting( seed ).position;
-				const angle = turnAt( positions.element( seed ).w );
+				const angle = familyAngle( seed );
 				const depth = cameraViewMatrix.mul( vec4( origin, 1 ) ).z.negate().max( 0.001 );
-				const resolved = focal.mul( detailScale ).mul( 0.009 ).div( depth ).pow2().clamp( 1, visibleMembers );
+				const resolved = focal.mul( detailScale ).mul( cellPitch ).mul( memberThreshold ).div( depth ).pow2().clamp( 1, visibleMembers );
 				const index = instanceIndex;
-				const offset = deep ? cellOffset( index ).mul( 0.072 ) : vec3( 0 );
-				const size = deep ? 0.072 : 0.72;
+				const offset = cellOffset( index ).mul( cellPitch );
 				const lines = new THREE.LineBasicNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
 				const group = origin.add( aroundY( offset, angle ) );
-				lines.positionNode = group.add( aroundY( positionLocal, angle ) );
+				lines.positionNode = group.add( aroundY( positionLocal.mul( cellPitch ), angle ) );
 				const weight = smoothstep( 0, 1, resolved.sub( float( index ) ) );
 				const distance = cameraViewMatrix.mul( vec4( group, 1 ) ).z.negate();
-				const nested = deep ? smoothstep( 0.5, 1, distance.div( focal.mul( 0.0007 ).mul( detailScale ) ) ).oneMinus() : float( 0 );
+				const nested = deep ? smoothstep( 0.5, 1, distance.div( focal.mul( cellPitch ).mul( leafThreshold ).mul( detailScale ) ) ).oneMinus() : float( 0 );
 				const shade = mix( vec3( 1, 0.48, 0.07 ), vec3( 0.38, 0.58, 1.6 ), nested );
 				lines.colorNode = varying( shade.mul( weight ).mul( smoothstep( 0.7, 1.2, resolved ) ) );
 				lines.opacity = deep ? 0.13 : 0.52;
-				const wire = new THREE.LineSegments( new THREE.EdgesGeometry( new THREE.BoxGeometry( size, size, size ) ), lines );
+				const wire = new THREE.LineSegments( new THREE.EdgesGeometry( new THREE.BoxGeometry( 1, 1, 1 ) ), lines );
 				wire.count = deep ? members : 1;
 				wire.frustumCulled = false;
 				scene.add( wire );
@@ -3217,11 +3254,23 @@
 			// One unit in the wide map represents a thousand light-years.
 			// Rebase on entry so a local disc always has a radius of 108 units.
 			const surveyRadius = 350000;
-			let webScale = surveyRadius * 216 / diameterOf( currentGalaxy );
-			const scaleFactor = uniform( webScale / surveyRadius );
+			const scaleFactor = uniform( 216 / diameterOf( currentGalaxy ) );
+			const expansion = uniform( 1 );
+			// Catalogue coordinates are comoving fractions of the survey radius.
+			// Expansion separates galaxies without stretching their bound discs.
+			const surveyScale = scaleFactor.mul( surveyRadius ).mul( expansion );
+
+			function webScale() {
+
+				return scaleFactor.value * surveyRadius * expansion.value;
+
+			}
+
 			const webOrigin = uniform( new THREE.Vector3() );
 			const skyRange = uniform( 15000 );
 			const skyTime = uniform( 0 );
+			let orbitalDays = 0;
+			const spinDays = [ 58.646, - 243.025, 0.99727, 1.02596, 0.41354, 0.444, - 0.7183, 0.6713 ];
 			// Illustrative flat matter + Lambda model. Ages are in Gyr. Radiation is
 			// omitted, so the very early universe and the future are approximations.
 			const { expansionAt, stellarFraction, emissionAt } = ( () => {
@@ -3383,6 +3432,7 @@
 				el( 'age' ).setAttribute( 'aria-valuetext', label );
 				const observed = el( 'lightcone' ).checked;
 				epochScale = expansionAt( age );
+				expansion.value = Math.max( 0.001, epochScale );
 				epochLight.value = stellarAge( age );
 				const early = 1 - THREE.MathUtils.smoothstep( age, 2, 13.8 );
 				const late = THREE.MathUtils.smoothstep( age, 13.8, 30 );
@@ -3485,6 +3535,7 @@
 			const skyFade = uniform( 0 );
 			const mapExposure = uniform( 1 );
 			const galaxyBlend = uniform( 0 );
+			const hostAspect = uniform( 1 );
 			// A warped Voronoi foam, after van de Weygaert (2007), arXiv:0707.2877.
 			// The central neighbourhood is illustrative. These are generated positions.
 			let map = makeMap();
@@ -3521,7 +3572,7 @@
 				const colours = new Float32Array( length * 4 );
 				const styles = new Float32Array( length * 4 );
 				const bases = new Float32Array( length * 3 );
-				const normals = new Float32Array( length * 3 );
+				const normals = new Float32Array( length * 4 );
 				const armTints = new Float32Array( length * 3 );
 				const coreTints = new Float32Array( length * 3 );
 				const colour = new THREE.Color();
@@ -3537,7 +3588,8 @@
 					}
 
 					const h = localHash( i );
-					centres[ j + 3 ] = physical( i, false ).diameter / 2000;
+					const dimensions = physical( i, false );
+					centres[ j + 3 ] = dimensions.diameter / 2000;
 					colours[ j ] = i ? map.colors[ k ] : 2;
 					colours[ j + 1 ] = i ? map.colors[ k + 1 ] : 1.6;
 					colours[ j + 2 ] = i ? map.colors[ k + 2 ] : 1;
@@ -3548,7 +3600,8 @@
 					styles[ j + 3 ] = g.spread;
 					const frame = discFrame( i ).elements;
 					bases.set( frame.slice( 0, 3 ), i * 3 );
-					normals.set( frame.slice( 3, 6 ), i * 3 );
+					normals.set( frame.slice( 3, 6 ), j );
+					normals[ j + 3 ] = dimensions.thickness / dimensions.diameter;
 					colour.set( g.armsColor ).toArray( armTints, i * 3 );
 					colour.set( g.core ).toArray( coreTints, i * 3 );
 
@@ -3558,25 +3611,39 @@
 				const light = instancedArray( colours, 'vec4' ).toReadOnly().element( instanceIndex );
 				const style = instancedArray( styles, 'vec4' ).toReadOnly().element( instanceIndex );
 				const basis = instancedArray( bases, 'vec3' ).toReadOnly().element( instanceIndex );
-				const normal = instancedArray( normals, 'vec3' ).toReadOnly().element( instanceIndex );
+				const normal = instancedArray( normals, 'vec4' ).toReadOnly().element( instanceIndex );
 				const armTint = instancedArray( armTints, 'vec3' ).toReadOnly().element( instanceIndex );
 				const coreTint = instancedArray( coreTints, 'vec3' ).toReadOnly().element( instanceIndex );
-				const centre = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyRadius ).mul( scaleFactor );
+				const centre = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
 				const view = cameraViewMatrix.mul( vec4( centre, 1 ) ).xyz;
 				const pixel = view.z.negate().max( 0.01 ).div( focal );
-				const apparent = centre.length().lessThan( 1 ).select( 108, data.w.mul( scaleFactor ) ).div( pixel );
-				const radius = apparent.pow2().add( mix( float( 13 ), float( 5 ), smoothstep( 16000, 260000, skyRange.div( scaleFactor ) ) ) ).sqrt().min( 360 );
+				const local = data.xyz.sub( webOrigin ).length().equal( 0 );
+				const apparent = local.select( 108, data.w.mul( scaleFactor ) ).div( pixel );
 				const fraction = smoothstep( 2.5, 12, apparent );
-				const plane = basis.mul( positionLocal.x ).add( basis.cross( normal ).mul( positionLocal.y ) );
-				const facing = cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz;
-				const offset = apparent.greaterThan( 3 ).and( light.w.notEqual( 0 ) ).select( worldToDisc.mul( plane ), facing );
-				const local = centre.length().lessThan( 1 );
+				// Filter unresolved lights only. A resolved disc spans its actual
+				// angular diameter, including during the handoff to local stars.
+				const blur = mix( float( 13 ), float( 5 ), smoothstep( 16000, 260000, skyRange.div( scaleFactor ) ) );
+				const radius = apparent.pow2().add( blur.mul( fraction.oneMinus() ) ).sqrt();
+
+				// Project an oblate disc. Rotate its in-plane basis onto the screen,
+				// then shorten the projected minor axis as the disc resolves. This
+				// avoids snapping an unresolved dot into an edge-on plane in one frame.
+				const plane = basis.mul( positionLocal.x ).add( basis.cross( normal.xyz ).mul( positionLocal.y ) );
+				const axis = cameraViewMatrix.mul( vec4( worldToDisc.mul( normal.xyz ), 0 ) ).xyz;
+				const vertex = cameraViewMatrix.mul( vec4( worldToDisc.mul( plane ), 0 ) ).xyz;
+				const side = axis.z.lessThan( 0 ).select( - 1, 1 );
+				const face = vertex.xy.sub( axis.xy.mul( side.mul( vertex.z ).div( axis.z.abs().add( 1 ) ) ) );
+				const aspect = local.select( hostAspect, normal.w );
+				const ratio = axis.z.pow2().add( axis.xy.dot( axis.xy ).mul( aspect.pow2() ) ).sqrt();
+				const minor = axis.xy.dot( face ).div( axis.xy.dot( axis.xy ).max( 1e-6 ) );
+				const projected = face.sub( axis.xy.mul( minor ).mul( ratio.oneMinus() ).mul( fraction ) );
+				const offset = cameraWorldMatrix.mul( vec4( projected, 0, 0 ) ).xyz;
 				// Keep the distant web present behind the disc. The same catalogue
 				// becomes fully exposed as the camera pulls out into the web.
 				const farGlow = smoothstep( 0.4, 1, view.length().div( skyRange ) ).mul( 0.62 ).oneMinus();
 				// The catalogue has a spherical cutoff. Dissolve its rim into the
 				// surrounding filaments and compensate for projected point density.
-				const range = skyRange.div( scaleFactor ).mul( 0.25 );
+				const range = skyRange.div( scaleFactor.mul( expansion.max( 0.001 ) ) ).mul( 0.25 );
 				const rim = smoothstep( 0.54, 1, data.xyz.length() ).mul( smoothstep( 260000, 790000, range ) ).oneMinus();
 				// Roll off as projected area, without a slope change at the handoff.
 				const density = float( 1 ).div( range.div( 740000 ).pow2().pow2().add( 1 ).sqrt() );
@@ -3743,24 +3810,38 @@
 
 			function travel( outward, destination = currentGalaxy ) {
 
+				if ( outward && planetary?.anchored && ! journey ) {
+
+					// Carry the live star system through the first leg of the pullback.
+					// Once even the host is unresolved, continue on the web trajectory.
+					planetary.selected = planetary.moon = - 1;
+					describePlanet();
+					beginDolly( 0.18, false );
+					systemFlight.web = true;
+					return;
+
+				}
+
+				if ( planetary?.anchored ) rebaseSystem( false );
 				if ( outward ) setScale( false );
 
 				setCinema( false );
 
-				const offset = galaxyLocation( destination ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale );
+				const offset = galaxyLocation( destination ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale() );
 				const from = camera.position.clone().sub( offset );
+				if ( from.lengthSq() === 0 ) camera.getWorldDirection( from ).multiplyScalar( - camera.near );
 				// Normalise the viewing ray before blending so a distant target
 				// cannot pull the camera around in the first few frames.
 				const aim = controls.target.clone().sub( camera.position ).setLength( from.length() ).add( from );
 				const ratio = diameterOf( currentGalaxy ) / diameterOf( destination );
-				const end = outward ? Math.min( 440000000, Math.max( 1060000, 1120000 / camera.aspect ) * scaleFactor.value ) :
+				const end = outward ? Math.max( 1060000, 1120000 / camera.aspect ) * scaleFactor.value * expansion.value :
 					trueScale ? standardDistance() : homeDistance( destination === currentGalaxy ? design.widthScale : 1 ) / ratio;
 
 				clearTarget();
 				flying = false;
 				choose( 'auto' );
 				frozen = false;
-				journey = { outward, elapsed: 0, from, aim, offset, end, destination, duration: outward ? 14 : 9 };
+				journey = { outward, elapsed: 0, from, aim, offset, end, destination, expansion: expansion.value, duration: outward ? 14 : 9 };
 				interfaceState();
 
 			}
@@ -3772,12 +3853,21 @@
 				const progress = Math.min( journey.elapsed / duration, 1 );
 				const u = THREE.MathUtils.smoothstep( progress, 0, 1 );
 
+				// A playing timeline can move the destination before the camera
+				// rebases. Keep its survey position and the camera path together.
+				if ( destination !== currentGalaxy && journey.expansion !== expansion.value ) {
+
+					offset.multiplyScalar( expansion.value / journey.expansion );
+					journey.expansion = expansion.value;
+
+				}
+
 				if ( destination !== currentGalaxy && progress >= 0.38 ) {
 
 					const rotation = discFrame( destination ).transpose().multiply( worldToDisc.value.clone().transpose() );
-					const previousScale = webScale;
+					const previousScale = scaleFactor.value;
 					switchGalaxy( destination );
-					const ratio = webScale / previousScale;
+					const ratio = scaleFactor.value / previousScale;
 					from.applyMatrix3( rotation ).multiplyScalar( ratio );
 					aim.applyMatrix3( rotation ).multiplyScalar( ratio );
 					offset.setScalar( 0 );
@@ -3785,7 +3875,7 @@
 
 				}
 
-				const distance = Math.max( 0.08, from.length() );
+				const distance = from.length();
 				const along = Math.pow( journey.end / distance, u );
 				camera.position.copy( from ).multiplyScalar( along ).add( offset );
 				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( progress, 0, 0.38 ) ) ).add( offset );
@@ -3820,7 +3910,7 @@
 				// Sample after rendering. Count projected centres, even if several overlap.
 				return function updateCensus() {
 
-					disc.setFromMatrix3( worldToDisc.value ).scale( scale.setScalar( webScale ) );
+					disc.setFromMatrix3( worldToDisc.value ).scale( scale.setScalar( webScale() ) );
 					clip.multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse ).multiply( disc );
 					const m = clip.elements, origin = webOrigin.value;
 					const showWeb = surveyMesh.visible && skyFade.value > 0;
@@ -3894,7 +3984,6 @@
 			const atlasOrigin = uniform( new THREE.Vector3() );
 			const atlasDetail = uniform( 0 );
 			const atlasOpacity = uniform( 0 );
-			const expansion = uniform( 1 );
 			let atlas, inAtlas = false;
 
 
@@ -3903,9 +3992,9 @@
 
 			function updateSurroundings( range ) {
 
-				const entry = THREE.MathUtils.smoothstep( range, 210000, 720000 );
 				// Keep a trace of the largest structures beneath the region centres.
 				const span = range / Math.max( expansion.value, 0.001 );
+				const entry = THREE.MathUtils.smoothstep( span, 210000, 720000 );
 				const remote = THREE.MathUtils.smoothstep( span, 550000, 2900000 );
 				const overview = THREE.MathUtils.smoothstep( span, 25000000, 138000000 );
 				const coverage = 1 / Math.sqrt( 1 + ( span / ( 4.8 * universeRadius ) ) ** 4 );
@@ -3964,13 +4053,12 @@
 				}
 
 				const data = instancedArray( points.subarray( 0, count * 4 ), 'vec4' ).toReadOnly().element( instanceIndex );
-				const scale = scaleFactor.mul( surveyRadius ).mul( expansion );
-				const location = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( scale );
+				const location = worldToDisc.mul( data.xyz.sub( webOrigin ) ).mul( surveyScale );
 				const view = cameraViewMatrix.mul( vec4( location, 1 ) ).xyz;
 				const pixel = view.z.negate().max( 0.01 ).div( focal );
 				// Reduce emission as a filament shrinks on screen. Keep the
 				// neighbouring scales overlapping throughout a continuous zoom.
-				const ratio = skyRange.mul( 0.25 ).div( scale.mul( data.xyz.length() ).max( 1 ) );
+				const ratio = skyRange.mul( 0.25 ).div( surveyScale.mul( data.xyz.length() ).max( 1 ) );
 				const weight = smoothstep( 0.18, 0.88, ratio ).div( ratio.div( 3.5 ).pow2().pow2().add( 1 ).sqrt() );
 				const distance = view.length().div( skyRange.mul( 0.25 ) );
 				const depth = smoothstep( 0.005, 0.12, distance ).mul( smoothstep( 0.6, 1.9, distance ).mul( 0.68 ).oneMinus() );
@@ -4159,6 +4247,13 @@
 				if ( comparing ) compare( false );
 				zooming = false;
 				travel( true );
+				if ( systemFlight?.web ) {
+
+					systemFlight.atlas = true;
+					return;
+
+				}
+
 				journey.end = atlasLimit();
 				journey.duration = distant ? 4 : 10;
 				if ( immediate || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) {
@@ -4175,7 +4270,7 @@
 
 			function atlasLimit() {
 
-				const bound = universeRadius + originRegion.length();
+				const bound = universeRadius + atlasOrigin.value.copy( originRegion ).addScaledVector( webOrigin.value, surveyRadius ).length();
 				return 3.42 * bound * Math.max( 1, epochScale ) * scaleFactor.value / Math.min( 1, camera.aspect );
 
 			}
@@ -4183,23 +4278,26 @@
 			function updateAtlas( range ) {
 
 				controls.maxDistance = atlasLimit();
+				// A small host can require far more local units for the same sky.
+				if ( camera.far < controls.maxDistance * 1.5 ) {
+
+					camera.far = controls.maxDistance * 2;
+					camera.updateProjectionMatrix();
+
+				}
+
 				expansion.value = intro ? THREE.MathUtils.smoothstep( intro.elapsed, 0, 8 ) : Math.max( 0.001, epochScale );
 				updateSurroundings( range );
 
-				const framing = range * Math.min( 1, camera.aspect );
+				const framing = range * Math.min( 1, camera.aspect ) / Math.max( expansion.value, 0.001 );
 				const fade = THREE.MathUtils.smoothstep( framing, 1250000, 4200000 );
 				atlasDetail.value = 0.42 * ( 1 - THREE.MathUtils.smoothstep( framing, 4200000, 18000000 ) );
 				// An early, small atlas projects many points onto the same pixels.
 				// Fade by its projected area before the unresolved core can clip.
-				const span = framing / Math.max( expansion.value * universeRadius, 1 );
+				const span = framing / universeRadius;
 				const coverage = 1 / Math.sqrt( 1 + ( span / 4.8 ) ** 4 );
 				atlasOpacity.value = fade * mapExposure.value * coverage * 1.14;
-				if ( fade > 0 ) {
-
-					atlas ??= buildAtlas();
-					atlasOrigin.value.copy( originRegion ).addScaledVector( webOrigin.value, surveyRadius );
-
-				}
+				if ( fade > 0 ) atlas ??= buildAtlas();
 
 				if ( atlas ) atlas.mesh.visible = fade > 0 && epochLight.value > 0 && expansion.value > 0;
 				const active = fade >= 0.5;
@@ -4296,9 +4394,11 @@
 
 				const distance = camera.position.length();
 				const wide = distance > 1450 && ! trueScale;
-				skyFade.value = 0.74 + 0.26 * THREE.MathUtils.smoothstep( distance, 400, 16000 );
+				const range = distance / scaleFactor.value;
+				skyFade.value = 0.74 + 0.26 * THREE.MathUtils.smoothstep( range, 200, 8000 );
 				skyRange.value = Math.max( 15000 * scaleFactor.value, 4 * distance );
 				galaxyBlend.value = THREE.MathUtils.smoothstep( distance, 550, 2300 );
+				hostAspect.value = currentStats.thickness / currentStats.diameter;
 				surveyMesh.visible = ( mode === 'auto' || mode === 'beauty' || wide ) && ! comparing;
 				if ( distant !== wide ) {
 
@@ -4313,8 +4413,8 @@
 				// At the same framing a smaller framebuffer packs more lights into each pixel.
 				const shortEdge = Math.min( renderer.domElement.width, renderer.domElement.height );
 				mapExposure.value = THREE.MathUtils.clamp( ( shortEdge / 920 ) ** 2, 0.085, 1 );
-				skyFade.value *= THREE.MathUtils.lerp( 1, mapExposure.value, THREE.MathUtils.smoothstep( distance / scaleFactor.value, 180000, 1060000 ) );
-				const atlasFade = updateAtlas( distance / scaleFactor.value );
+				const atlasFade = updateAtlas( range );
+				skyFade.value *= THREE.MathUtils.lerp( 1, mapExposure.value, THREE.MathUtils.smoothstep( range / Math.max( expansion.value, 0.001 ), 180000, 1060000 ) );
 				skyFade.value *= 1 - atlasFade;
 				if ( atlasFade === 1 ) surveyMesh.visible = false;
 				homeFade.value = 1 - galaxyBlend.value;
@@ -4343,7 +4443,7 @@
 
 					}
 
-					const region = distance / scaleFactor.value > 170000 ? 'Cosmic web' : distance > 16000 ? 'Galaxy clusters' : 'Nearby galaxies';
+					const region = range > 170000 ? 'Cosmic web' : range > 8000 ? 'Galaxy clusters' : 'Nearby galaxies';
 					el( 'caption' ).textContent = region + ' · Select a galaxy to see its stats or visit';
 					el( 'web' ).textContent = 'Return to galaxy';
 
@@ -4355,7 +4455,7 @@
 
 			// Linear emissive radiance and opacity. Composite as rgb + galaxy * (1 - a).
 			const nucleusLens = wgslFn( `
-			fn nucleusLens(p: vec2f, tilt: f32, yaw: f32, clock: f32, primary: f32, span: vec3f, pixel: f32) -> vec4f {
+			fn nucleusLens(p: vec2f, tilt: f32, yaw: f32, clock: f32, primary: f32, span: vec3f, magnification: vec2f, pixel: f32) -> vec4f {
 
 				let elevation = clamp(abs(tilt), 0.028, 1.55);
 				let boost = vec4f(5.88, 5.88, 5.88, 1.0);
@@ -4366,14 +4466,16 @@
 				// Barycentric offsets in total Schwarzschild radii.
 				let a = primary;
 				let b = 1.0 - a;
-				let q = p + b * span.xy;
-				let r = p - a * span.xy;
+				let q = p + b * span.xy * magnification.x;
+				let r = p - a * span.xy * magnification.y;
+				let ra = a * magnification.x;
+				let rb = b * magnification.y;
 
 				// Thin-lens displacement of the rear disc, with isolated metrics for each body.
 				let warpA = r * (2.0 * b * max(span.z, 0.0) / (dot(r,r) + 4.0*b*b));
 				let warpB = q * (2.0 * a * max(-span.z, 0.0) / (dot(q,q) + 4.0*a*a));
-				let first = nucleusTrace(nucleusRotate(q - warpA, -0.17)/a, max(0.03,elevation*0.46), yaw, clock, pixel/a, 0.0);
-				let second = nucleusTrace(nucleusRotate(r - warpB, 0.17)/b, elevation*0.75 + 0.045, yaw, clock, pixel/b, 1.0);
+				let first = nucleusTrace(nucleusRotate(q - warpA, -0.17)/ra, max(0.03,elevation*0.46), yaw, clock, pixel/ra, 0.0);
+				let second = nucleusTrace(nucleusRotate(r - warpB, 0.17)/rb, elevation*0.75 + 0.045, yaw, clock, pixel/rb, 1.0);
 				if (span.z > 0.0) {
 					return boost * (second + first * (1.0-second.a));
 				}
@@ -4483,16 +4585,16 @@
 			// Screen-space thin-lens approximation. Sum the deflections, not
 			// two samples of the same sky. At large radii the masses add to one.
 			const nucleusBend = wgslFn( `
-			fn nucleusBend(p: vec2f, primary: f32, span: vec2f) -> vec3f {
+			fn nucleusBend(p: vec2f, primary: f32, span: vec2f, magnification: vec2f) -> vec3f {
 
 				if (primary <= 0.0) {
 					return vec3f(p * (14.0 / (dot(p,p) + 4.0)), length(p));
 				}
 
-				let a = primary;
-				let b = 1.0 - a;
-				let q = p + b * span;
-				let r = p - a * span;
+				let a = primary * magnification.x;
+				let b = (1.0 - primary) * magnification.y;
+				let q = p + (1.0 - primary) * span * magnification.x;
+				let r = p - primary * span * magnification.y;
 				let offsetA = q * (14.0*a / (dot(q,q) + 4.0*a*a));
 				let offsetB = r * (14.0*b / (dot(r,r) + 4.0*b*b));
 				return vec3f(offsetA + offsetB, min(length(q)/a, length(r)/b));
@@ -4507,9 +4609,32 @@
 			const lensView = uniform( new THREE.Vector4() );
 			const pairOrbit = uniform( new THREE.Vector4() );
 			const pairDirection = new THREE.Vector3();
+			const pairProjection = uniform( new THREE.Vector2( 1, 1 ) );
 			const discAxis = uniform( new THREE.Vector2() );
 			const centreView = new THREE.Vector3();
 			const normalView = new THREE.Vector3();
+
+			// 2 GM / c² for one nominal solar mass, in kilometres.
+			const solarHorizonKm = 2.953250076;
+			const criticalImpact = 1.5 * Math.sqrt( 3 );
+
+			function horizonRadius( id, mass ) {
+
+				const units = id === currentGalaxy ? scaleFactor.value : 216 / diameterOf( id );
+				return solarHorizonKm * mass * units / ( 1000 * kmPerLightYear );
+
+			}
+
+			// Synge's angular shadow radius for a static Schwarzschild observer.
+			// The shader traces rays in units of R_s, with b_crit = 3√3 / 2.
+			function horizonPixels( focalLength, horizon, distance ) {
+
+				const inverse = horizon / distance;
+				const sine = criticalImpact * inverse * Math.sqrt( 1 - inverse );
+				return focalLength * sine / ( criticalImpact * Math.sqrt( 1 - sine * sine ) );
+
+			}
+
 			function updateLens( enabled ) {
 
 				camera.updateMatrixWorld();
@@ -4518,12 +4643,18 @@
 				const centred = controls.target.length() < 0.035;
 				// Keep both members in frame even at maximum projected separation.
 				const binary = enabled && binaryFor( currentGalaxy, currentStats.mass );
-				controls.minDistance = enabled && centred && canFollowCentre() ? coreDistance() * ( binary ? 1 : 0.55 ) : 0.001;
+				const rs = horizonRadius( currentGalaxy, currentStats.mass );
+				controls.minDistance = enabled && centred && canFollowCentre() ?
+					( binary ? coreDistance() : 11 * rs ) : 0.001;
 				lensView.value.w = 0;
-				if ( ! enabled || depth < 0.001 || depth > 20 ) return;
-
+				// This is a post-process. Project XY independently of the sky's near
+				// clip plane, which can be well outside the observer at this scale.
+				if ( ! enabled || depth <= 0 ) return;
+				const distance = camera.position.length();
+				if ( distance <= 1.5 * rs ) return;
+				const radiusPixels = horizonPixels( focal.value, rs, distance ) * distance / depth;
+				if ( radiusPixels < 0.002 ) return;
 				const width = renderer.domElement.width, height = renderer.domElement.height;
-				const radiusPixels = focal.value * 0.0043 / depth;
 				centreView.applyMatrix4( camera.projectionMatrix );
 				lensOrigin.value.set( ( 1 + centreView.x ) * 0.5, ( 1 - centreView.y ) * 0.5 );
 				lensSize.value.set( width, height );
@@ -4537,12 +4668,19 @@
 					// A circular orbit in the local XZ plane. Project once per frame.
 					// Keep signed depth for occultation and reverse the apparent orbit
 					// naturally when the observer passes through the plane.
-					const phase = 0.2 + skyTime.value * turn / binary.period;
+					// Accelerated presentation clock, as for stellar orbits. Keep
+					// close pairs from aliasing and massive pairs visibly in motion.
+					const cycle = THREE.MathUtils.clamp( binary.period / 1440, 12, 48 );
+					const phase = 0.2 + skyTime.value * turn / cycle;
 					pairDirection.set( Math.cos( phase ), 0, Math.sin( phase ) )
 						.transformDirection( camera.matrixWorldInverse ).multiplyScalar( binary.separation );
 					const { x, y, z } = pairDirection;
 					const axis = discAxis.value;
-					pairOrbit.value.set( binary.primary / currentStats.mass, x * axis.x + y * axis.y, y * axis.x - x * axis.y, z );
+					const primary = binary.primary / currentStats.mass;
+					pairOrbit.value.set( primary, x * axis.x + y * axis.y, y * axis.x - x * axis.y, z );
+					// Each member lies at its own depth relative to the barycentre.
+					const dz = z * rs / depth;
+					pairProjection.value.set( 1 / Math.max( 0.5, 1 + ( 1 - primary ) * dz ), 1 / Math.max( 0.5, 1 - primary * dz ) );
 
 				} else {
 
@@ -4553,28 +4691,42 @@
 			}
 
 			const pipeline = new THREE.RenderPipeline( renderer );
-			const beauty = pass( scene, camera ).getTextureNode();
+			// Same lens and viewpoint, different origins. The depth buffer for a planet
+			// must resolve kilometres even when the background spans billions of ly.
+			renderer.setClearColor( 0x000000, 0 );
+			const sky = pass( scene, camera ).getTextureNode();
+			const orbitalScene = new THREE.Scene();
+			const orbitalCamera = camera.clone();
+			const orbitalPass = pass( orbitalScene, orbitalCamera, { samples: 4 } );
+			const foreground = orbitalPass.getTextureNode();
+			const beauty = vec4( foreground.rgb.add( sky.rgb.mul( foreground.a.oneMinus() ) ), 1 );
 			const litScene = beauty.add( bloom( beauty, 0.52, 0.52, 0.28 ) );
 			pipeline.outputNode = Fn( () => {
 
 				const result = litScene.toVar();
 				const delta = screenUV.sub( lensOrigin );
+				// Fade an unresolved nucleus by projected area. Keep the lens
+				// invisible until the shadow is large enough to sample.
+				const resolved = smoothstep( 0.22, 1.7, lensView.w );
+				const kernel = delta.mul( lensSize );
+				const light = kernel.dot( kernel ).mul( - 0.38 ).exp().mul( lensView.w.pow2().mul( 12 ).min( 1 ) ).mul( resolved.oneMinus() );
+				result.rgb.addAssign( vec3( 2.3, 1.2, 0.58 ).mul( light ) );
 				const pixel = lensView.w.max( 0.01 ).reciprocal();
 				const xy = delta.mul( lensSize ).mul( vec2( 1, - 1 ) ).mul( pixel );
 				const p = vec2( xy.dot( discAxis ), xy.y.mul( discAxis.x ).sub( xy.x.mul( discAxis.y ) ) );
 				const radius = p.length();
 				If( lensView.w.greaterThan( 0.22 ).and( radius.lessThan( 32 ) ), () => {
 
-					const ray = nucleusLens( p, lensView.x, lensView.y, lensView.z, pairOrbit.x, pairOrbit.yzw, pixel ).toVar();
-					const mask = smoothstep( 20, 32, radius ).oneMinus().mul( smoothstep( 0.22, 1.7, lensView.w ) );
-					const bend = nucleusBend( p, pairOrbit.x, pairOrbit.yz ).toVar();
+					const ray = nucleusLens( p, lensView.x, lensView.y, lensView.z, pairOrbit.x, pairOrbit.yzw, pairProjection, pixel ).toVar();
+					const mask = smoothstep( 20, 32, radius ).oneMinus().mul( resolved );
+					const bend = nucleusBend( p, pairOrbit.x, pairOrbit.yz, pairProjection ).toVar();
 					// Undo the disc basis and the Y flip before sampling the scene.
 					const offset = vec2(
 						bend.x.mul( discAxis.x ).sub( bend.y.mul( discAxis.y ) ),
 						bend.x.mul( discAxis.y ).add( bend.y.mul( discAxis.x ) ).negate()
 					).mul( smoothstep( 12, 32, radius ).oneMinus() ).div( lensSize.mul( pixel ) );
 					const uv = screenUV.sub( offset ).clamp( 0, 1 );
-					const stars = beauty.sample( uv ).level( 0 ).rgb;
+					const stars = sky.sample( uv ).level( 0 ).rgb;
 					const halo = ray.rgb.mul( float( 0.78 ).add( lensView.w.mul( 0.015 ).min( 0.22 ) ) );
 					const behind = stars.mul( ray.a.oneMinus() ).mul( smoothstep( 1, 15, bend.z ).mul( 0.84 ).add( 0.16 ) );
 					result.rgb.assign( mix( result.rgb, halo.add( behind ), mask ) );
@@ -4637,7 +4789,29 @@
 
 			function updateCameraSpeed() {
 
-				if ( intro || systemFlight ) return resetCameraSpeed();
+				if ( intro ) return resetCameraSpeed();
+				if ( systemFlight && planetary?.weight > 0 ) {
+
+					const remaining = Math.max( 0, systemFlight.duration - systemFlight.elapsed );
+					const au = orbitalCamera.position.distanceTo( selectedBody()?.mesh.position || planetary.sunMesh.position );
+					cameraSpeed.textContent = ( au < 0.02 ? integer.format( au * AU_KM ) + ' km' : precision.format( au ) + ' AU' ) +
+						' · ETA ' + remaining.toFixed( 1 ) + ' s';
+					speedTime = 0;
+					return;
+
+				}
+
+				if ( planetary && ! systemPanel.hidden ) {
+
+					const target = selectedBody();
+					const distance = orbitalCamera.position.distanceTo( target?.mesh.position || planetary.sunMesh.position );
+					const range = target ? distance - target.mesh.scale.x : distance;
+					cameraSpeed.textContent = ( target ? 'Altitude · ' : 'Range · ' ) + ( range < 0.01 ?
+						integer.format( Math.max( 0, range ) * AU_KM ) + ' km' : precision.format( range ) + ' AU' );
+					speedTime = 0;
+					return;
+
+				}
 
 				// Undo the disc orientation and zoom scale. Both origins and
 				// distances here are in thousands of model light-years.
@@ -4770,7 +4944,7 @@
 				flying = false;
 				dustOn = true;
 				seconds = 0;
-				skyTime.value = 0;
+				skyTime.value = orbitalDays = 0;
 				dirty = true;
 				frozen = false;
 				choose( 'auto' );
@@ -4806,6 +4980,7 @@
 			// list changes every frame, so recover the stable IDs on the GPU.
 			function createStarPicker() {
 
+				const pickerEye = uniform( new THREE.Vector3() );
 				const projection = uniform( new THREE.Matrix4() );
 				const cursor = uniform( new THREE.Vector4() );
 				const live = storage( hierarchy.indirect, 'uint', 4 ).toReadOnly().element( 1 );
@@ -4831,7 +5006,8 @@
 
 							const distance = clip.xy.div( clip.w ).mul( cursor.zw ).sub( cursor.xy ).length().toVar();
 
-							If( distance.lessThanEqual( 20 ).and( star.intensity.length().greaterThan( 0.0000001 ) ), () => {
+							const weight = backgroundWeight( star.id, star.child, star.leaf, star.position, pickerEye );
+							If( distance.lessThanEqual( 20 ).and( star.intensity.length().mul( weight ).greaterThan( 0.0000001 ) ), () => {
 
 								// Nine bits encode distance in ~0.07 CSS pixel steps.
 								// Reserve 511 for a miss. 23 bits address 8M slots.
@@ -4863,7 +5039,7 @@
 
 				} )().compute( 1 );
 
-				return { projection, cursor, passes: [ reset, search, resolve ], result };
+				return { projection, pickerEye, cursor, passes: [ reset, search, resolve ], result };
 
 			}
 
@@ -4872,7 +5048,8 @@
 				if ( ! hierarchy ) return null;
 
 				starPicker ??= createStarPicker();
-				const { projection, cursor, passes, result } = starPicker;
+				const { projection, pickerEye, cursor, passes, result } = starPicker;
+				pickerEye.value.copy( camera.position );
 				const rect = renderer.domElement.getBoundingClientRect();
 				cursor.value.set( x - rect.left - rect.width / 2, y - rect.top - rect.height / 2, rect.width / 2, - rect.height / 2 );
 				projection.value.multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse );
@@ -4908,34 +5085,52 @@
 
 			}
 
-			function orbitPoint( index, t ) {
+			function orbitPoint( index, t, child = 0, leaf = 0 ) {
 
 				const focus = index * 4;
 				const r = orbitRadius( index );
 				const sector = colours[ focus + 2 ];
 				const phase = sector < 0 ? orbits[ focus + 1 ] : Math.floor( sector * design.arms ) * turn / design.arms +
 						3.7 * Math.log( 1 + r / 14 ) * design.twist + orbits[ focus + 1 ] * design.spread;
-				const y = orbits[ focus + 2 ] + 0.42 * Math.sin( orbits[ focus + 3 ] );
-				const a = handedness.value * ( ( shapeType.value === 1 ? orbits[ focus + 3 ] : phase ) + galaxyPhase.value ) -
-					orbitAngle( t, r );
-				let height = y;
-				if ( shapeType.value === 1 ) {
+				const spin = orbitAngle( t, r );
+				const a = handedness.value * ( ( shapeType.value === 1 ? orbits[ focus + 3 ] : phase ) + galaxyPhase.value ) - spin;
+				const irregular = shapeType.value === 2;
+				const wave = Math.sin( orbits[ focus + 3 ] );
+				const h = ( irregular ? orbits[ focus + 2 ] * 1.8 + 4 * wave : orbits[ focus + 2 ] ) + 0.42 * wave;
+				const taper = Math.sqrt( Math.max( 0, 1 - ( r / 108 ) ** 2 ) );
+				const height = shapeType.value === 1 ? ( orbitRandom( index + 101 ) * 2 - 1 ) * orbitRandom( index + 57 ) ** 0.82 :
+					h / Math.sqrt( h * h + ( irregular ? 36 : 4 ) ) * taper;
+				const point = new THREE.Vector3( r * Math.cos( a ), height * 14 * depthRatio.value, r * Math.sin( a ) );
+				if ( ! child && ! leaf ) return point;
 
-					height = ( orbitRandom( index + 101 ) * 2 - 1 ) * orbitRandom( index + 57 ) ** 0.82 * 14 + 0.42 * Math.sin( orbits[ focus + 3 ] );
+				// Rebuild old visit links from their stable IDs, including when
+				// a new diameter or thickness changes the physical cell width.
+				const family = index * members + child;
+				const delta = new THREE.Vector3();
+				if ( child ) {
 
-				} else if ( shapeType.value === 2 ) {
-
-					height = THREE.MathUtils.clamp( orbits[ focus + 2 ] * 1.8 + 4 * Math.sin( orbits[ focus + 3 ] ), - 14, 14 ) + 0.42 * Math.sin( orbits[ focus + 3 ] );
+					const middle = Math.floor( columns / 2 ) + columns * ( 2 + rows * Math.floor( layers / 2 ) );
+					const code = ( child * 147 + middle ) % members;
+					delta.set( code % columns - Math.floor( columns / 2 ), Math.floor( code / columns ) % rows - 2,
+						Math.floor( code / ( columns * rows ) ) - Math.floor( layers / 2 ) );
+					for ( let k = 0; k < 3; k ++ ) delta.setComponent( k, delta.getComponent( k ) + 0.2 * ( orbitRandom( family * 7 + k + 1 ) - 0.5 ) );
 
 				}
 
-				return new THREE.Vector3( r * Math.cos( a ), height * depthRatio.value, r * Math.sin( a ) );
+				if ( leaf ) {
+
+					const key = Math.imul( family, 2654435761 ) ^ Math.imul( leaf, 2246822519 );
+					delta.add( new THREE.Vector3( orbitRandom( key ), orbitRandom( key + 1 ), orbitRandom( key + 2 ) ).subScalar( 0.5 ) );
+
+				}
+
+				return point.add( delta.multiplyScalar( cellPitch.value ).applyAxisAngle( new THREE.Vector3( 0, 1, 0 ), spin + orbitRandom( index ) * turn ) );
 
 			}
 
 			function targetPoint() {
 
-				if ( pick.galaxy !== undefined ) return galaxyLocation( pick.galaxy ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale );
+				if ( pick.galaxy !== undefined ) return galaxyLocation( pick.galaxy ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale() );
 				const r = orbitRadius( pick.id );
 				return pick.position.clone().applyAxisAngle( new THREE.Vector3( 0, 1, 0 ), orbitAngle( seconds, r ) - orbitAngle( pick.time, r ) );
 
@@ -4943,6 +5138,7 @@
 
 			function formatDistance( value ) {
 
+				if ( value > 0 && value < 1 ) return precision.format( value * kmPerLightYear / AU_KM ) + ' AU';
 				if ( value >= 1000000 ) return ( value / 1000000 ).toFixed( 2 ) + ' Mly';
 				if ( value >= 10000 ) return ( value / 1000 ).toFixed( 1 ) + 'k ly';
 				return Math.round( value ).toLocaleString( 'en-US' ) + ' ly';
@@ -4952,9 +5148,9 @@
 			function followLabel() {
 
 				if ( ! pick || ! systemPanel.hidden ) return;
-				const world = targetPoint();
-				const range = pick.galaxy !== undefined ?
-					formatDistance( galaxyLocation( pick.galaxy ).length() * surveyRadius * 1000 ) + ( regionId ? ' from region centre' : ' from Milky Way' ) :
+				const world = planetary?.anchored ? planetary.center.value.clone() : targetPoint();
+				const range = pick.galaxy !== undefined && pick.galaxy !== currentGalaxy ?
+					formatDistance( world.length() * 1000 / scaleFactor.value ) + ' from ' + el( 'location' ).textContent :
 					formatDistance( world.distanceTo( camera.position ) * 1000 / scaleFactor.value ) + ' from camera';
 				if ( el( 'survey-distance' ).textContent !== range ) el( 'survey-distance' ).textContent = range;
 				const pos = world.project( camera );
@@ -5025,12 +5221,13 @@
 
 				if ( inAtlas ) return pickRegion( x, y );
 				if ( planetary && ! systemPanel.hidden ) return pickPlanet( x, y );
+				if ( planetary?.anchored ) rebaseSystem( false );
 				const instant = seconds;
 				const point = ! distant && mode === 'auto' ? await pickStar( x, y ) : null;
 				if ( stamp !== surveyRequest ) return;
 				if ( ! point && surveyMesh.visible ) {
 
-					const index = pickGalaxy( camera, map.positions, webOrigin.value, webScale, x, y, innerWidth, innerHeight );
+					const index = pickGalaxy( camera, map.positions, webOrigin.value, webScale(), x, y, innerWidth, innerHeight );
 					if ( index === null ) return clearTarget();
 					setLock( false );
 					journey = null;
@@ -5116,7 +5313,7 @@
 				frozen = true;
 				if ( values.length === 8 ) {
 
-					view.sub( galaxyLocation( id ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale ) );
+					view.sub( galaxyLocation( id ).sub( webOrigin.value ).applyMatrix3( worldToDisc.value ).multiplyScalar( webScale() ) );
 					view.applyMatrix3( discFrame( id ).transpose().multiply( worldToDisc.value.clone().transpose() ) );
 					if ( id !== currentGalaxy ) switchGalaxy( id );
 					if ( view.lengthSq() < 1e-8 ) view.copy( surveyView );
@@ -5130,7 +5327,7 @@
 
 					seconds = values[ 6 ];
 					const sol = ! regionId && ! currentGalaxy && ! id && ! child && ! leaf;
-					pick = { id, child, leaf, position: new THREE.Vector3().fromArray( values, 10 ), time: values[ 13 ] };
+					pick = { id, child, leaf, position: orbitPoint( id, values[ 13 ], child, leaf ), time: values[ 13 ] };
 					const centre = targetPoint();
 					view.sub( centre );
 					if ( view.lengthSq() < 1e-8 ) view.copy( surveyView );
@@ -5996,15 +6193,18 @@
 
 			}
 
-			// Compressed orbital distances and magnified radii keep the planets legible
-			// beside their star. All positions stay in the galaxy camera's coordinates.
+			// The camera moves in galactic units. Once we are near a tracked star,
+			// store its offset from the star separately so adding a few metres
+			// never cancels against a position thousands of light-years away.
+			const kmPerLightYear = 9460730472580.8;
+			const unitsPerAU = () => AU_KM * scaleFactor.value / ( kmPerLightYear * 1000 );
 			let planetary = null, systemFlight = null;
 			// The surface and cockpit draw into the renderer's linear framebuffer.
 			// Use that same buffer for the background, then apply the display
 			// transform once. A direct pipeline pass bypasses the shared buffer.
 			const flightSky = new THREE.QuadMesh( new THREE.MeshBasicNodeMaterial() );
 			flightSky.material.fragmentNode = pipeline.outputNode;
-			const expedition = createFlight( renderer, soundtrack, () => flightSky.render( renderer ), ( x, y ) => {
+			const expedition = createFlight( renderer, soundtrack, renderFlightSky, ( x, y ) => {
 
 				surveyAt( x, y, ++ surveyRequest );
 
@@ -6014,19 +6214,25 @@
 				interfaceState();
 
 			} );
-			let launchRequest = null, descentArmed = true, transferPlanet = - 1;
+			let launchRequest = null, descentArmed = true, transferPlanet = - 1, transferMoon = - 1;
 			const travelMenu = el( 'flight-route' );
-			let menuSource = null, menuIndex = - 2;
+			let menuSource = null, menuIndex = - 2, menuMoon = - 1;
 			function refreshRoutes() {
 
 				const selected = planetary?.selected ?? - 1;
-				if ( menuSource === planetary && menuIndex === selected ) return;
+				if ( menuSource === planetary && menuIndex === selected && menuMoon === planetary?.moon ) return;
+				menuMoon = planetary?.moon;
 				menuSource = planetary;
 				menuIndex = selected;
 				travelMenu.replaceChildren( new Option( 'Warp to…', '' ) );
 				planetary?.bodies.forEach( ( target, i ) => {
 
-					if ( i !== selected ) travelMenu.add( new Option( target.planet.name, String( i ) ) );
+					if ( i !== selected || menuMoon >= 0 ) travelMenu.add( new Option( target.planet.name, String( i ) ) );
+					target.moons.forEach( ( moon, j ) => {
+
+						if ( i !== selected || j !== menuMoon ) travelMenu.add( new Option( ' · ' + moon.name, i + '/' + j ) );
+
+					} );
 
 				} );
 				travelMenu.hidden = travelMenu.options.length < 2;
@@ -6036,16 +6242,17 @@
 			travelMenu.onchange = () => {
 
 				if ( ! travelMenu.value || ! planetary ) return;
-				const index = Number( travelMenu.value );
+				const [ index, moon = - 1 ] = travelMenu.value.split( '/' ).map( Number );
 				travelMenu.value = '';
 				travelMenu.blur();
 				if ( expedition.cruising ) {
 
-					moveToPlanet( index );
+					moveToPlanet( index, moon );
 
 				} else if ( expedition.active ) {
 
 					transferPlanet = index;
+					transferMoon = moon;
 					expedition.orbit( true );
 
 				}
@@ -6086,8 +6293,25 @@
 			el( 'land-planet' ).onclick = () => launchShip( true );
 			el( 'pilot-planet' ).onclick = () => launchShip( false, true );
 			const systemPanel = el( 'system-panel' );
-			const starRadius = 0.0032;
-			const systemDistance = () => 0.2 / Math.min( 1, camera.aspect );
+			const orbitMap = createOrbitMap( el( 'orbit-map' ), moveToPlanet );
+			const systemDistance = () => ( planetary?.outerRadius || 30.08 ) * unitsPerAU() * 3.25 / Math.min( 1, camera.aspect );
+
+			const moonRoute = el( 'moon-route' );
+			moonRoute.onchange = () => {
+
+				if ( planetary && moonRoute.value !== '' ) moveToPlanet( planetary.selected, Number( moonRoute.value ) );
+
+			};
+
+			el( 'low-orbit' ).onclick = startLowOrbit;
+
+			function startLowOrbit() {
+
+				if ( ! planetary || planetary.selected < 0 || planetary.moon >= 0 || systemFlight ) return;
+				el( 'pilot-space' ).click();
+				expedition.lowOrbit();
+
+			}
 
 			// Ring radii in equatorial planet radii. Integrate fine gaps out as
 			// they fall below a pixel. Use the same density field for the shadow.
@@ -6170,7 +6394,7 @@
 				let shadowCloud = 1.0 - 0.48*max(0.0, grain.w-detail.b);
 				let contrast = (1.0 - detail.r) * (0.54 + 0.28*ground + 0.42*detail.b);
 				let pigment = albedo * (1.0 + flecks*contrast);
-				var radiance = pigment * (ambient + sunTint * (3.35*direct*shadowCloud));
+				var radiance = pigment * (ambient + sunTint * (5.25*direct*shadowCloud));
 
 				// Specular glint on exposed water, masked by clouds in the data map.
 				let glint = max(0.0,dot(reflect(-light,n),v));
@@ -6181,7 +6405,7 @@
 				// A warm twilight belt and a cooler, longer path through the limb.
 				let dusk = smoothstep(-0.24,0.18,mu);
 				let path = pow(1.0-viewCos,3.1);
-				let haze = air.a * (0.10 + 1.65*path) * dusk * shadow;
+				let haze = air.a * (0.17 + 2.15*path) * dusk * shadow;
 				radiance += air.rgb * sunlight * haze;
 				radiance += vec3f(0.52,0.115,0.027) * terminator * (0.23+path);
 				radiance += vec3f(2.4,1.10,0.36) * cities * (1.0-detail.b) * (1.0-smoothstep(-0.24,0.03,mu));
@@ -6198,11 +6422,11 @@
 				let tangent = (point - dot(ray,point)*ray)*1.046;
 				let altitude = max(0.0,length(tangent)-1.0);
 				let cosine = dot(light,tangent);
-				let brightness = exp(-altitude*95.0) * (1.0-smoothstep(0.03,0.046,altitude));
+				let brightness = exp(-altitude*340.0) * (1.0-smoothstep(0.03,0.046,altitude));
 				let scatter = smoothstep(-0.26,0.27,cosine);
 				let tint = mix(vec3f(1.0,0.24,0.07),air.rgb,smoothstep(-0.15,0.18,cosine));
 				// The ground atmosphere takes over inside the limb shell.
-				let outside = smoothstep(1.046,1.10,length(eye));
+				let outside = smoothstep(1.018,1.064,length(eye));
 				return tint * air.a * brightness * scatter * 1.46 * outside;
 
 			}
@@ -6301,20 +6525,7 @@
 
 			function moonsFor( planet, mass, solar ) {
 
-				if ( solar ) {
-
-					// Selected moons. JPL mean radii (km) and rounded orbital periods (days).
-					const known = {
-						Earth: [[ 'Moon', 1737, 27.322 ]],
-						Mars: [[ 'Phobos', 11, 0.319 ], [ 'Deimos', 6, 1.262 ]],
-						Jupiter: [[ 'Io', 1822, 1.769 ], [ 'Europa', 1561, 3.551 ], [ 'Ganymede', 2631, 7.155 ], [ 'Callisto', 2410, 16.689 ]],
-						Saturn: [[ 'Enceladus', 252, 1.37 ], [ 'Rhea', 764, 4.518 ], [ 'Titan', 2575, 15.945 ]],
-						Uranus: [[ 'Titania', 789, 8.706 ], [ 'Oberon', 761, 13.463 ]],
-						Neptune: [[ 'Triton', 1353, 5.877 ]]
-					};
-					return ( known[ planet.name ] || [] ).map( ( [ name, radius, period ] ) => ( { name, radius, period } ) );
-
-				}
+				if ( solar ) return solarMoons( planet.name );
 
 				// Leave room within the Hill sphere, and clear the planetary rings.
 				const draw = salt => localHash( planet.seed ^ salt ) / 4294967296;
@@ -6329,7 +6540,7 @@
 					const name = planet.name + ' ' + [ 'I', 'II', 'III', 'IV', 'V' ][ i ];
 					const size = Math.min( 3200, radius * 0.17 ) * ( 0.06 + draw( 510 + i ) ** 2 );
 					const period = 365.256 * Math.sqrt( ( orbit / 149597871 ) ** 3 * 332946 / planet.mass );
-					moons.push( { name, radius: Math.round( size ), period } );
+					moons.push( { name, radius: Math.max( 1, Math.round( size ) ), period, orbitKm: orbit } );
 					orbit *= 1.85 + draw( 520 + i );
 
 				}
@@ -6338,68 +6549,61 @@
 
 			}
 
-			const moonSurface = wgslFn( `
-			fn moonSurface(point: vec3f, light: vec3f, tint: vec3f, sun: vec3f) -> vec3f {
+			let lunarMap;
 
-				let n = normalize(point);
-				let ridges = sin(19.0*n.x + 3.0*sin(8.0*n.y)) * sin(n.z*23.0 + 2.0*sin(n.x*36.0));
-				let stone = 0.69 + 0.18*ridges + 0.13*sin(12.0*n.y + 4.0*ridges);
-				return tint * stone * (vec3f(0.085,0.11,0.16) + sun * max(dot(n,light),0.0) * 2.7);
+			function moonSurface( moon, seed, color, light, sun ) {
 
-			}` );
+				const n = positionGeometry.normalize();
+				const flux = n.dot( light ).max( 0 );
+				let albedo;
+				if ( moon.name === 'Moon' ) {
+
+					// LROC WAC colour mosaic, equirectangular, centred on the near side.
+					if ( ! lunarMap ) {
+
+						lunarMap = new THREE.TextureLoader().load( 'textures/asteria/lroc_color_2k.jpg' );
+						lunarMap.colorSpace = THREE.SRGBColorSpace;
+						lunarMap.wrapS = THREE.RepeatWrapping;
+
+					}
+
+					albedo = texture( lunarMap ).rgb;
+
+				} else {
+
+					const q = n.xy.add( n.z.mul( vec2( 0.38, 0.61 ) ) ).add( ( seed & 255 ) / 256 );
+					const rock = texture( noiseMap, q.mul( 0.42 ) ).r;
+					const soil = texture( noiseMap, q.yx.mul( 4.3 ).add( rock.mul( 0.05 ) ) ).r;
+					const grain = texture( noiseMap, q.mul( 32 ) ).r;
+					albedo = uniform( new THREE.Color( color ) ).mul( rock.mul( 0.54 ).add( soil.mul( 0.4 ) ).add( grain.mul( 0.19 ) ).add( 0.25 ) );
+
+				}
+
+				return albedo.mul( sun.mul( flux.mul( 3.3 ) ).add( vec3( 0.047, 0.062, 0.085 ) ) );
+
+			}
 
 			function addMoons( group, body, starlight ) {
 
 				const { planet, button } = body;
-				let edge = planet.rings ? 2.25 : 1.05;
 				const tints = { Io: 0xe7bd62, Titan: 0xe7a450, Europa: 0xefdec4, Enceladus: 0xe4f3ff };
 				button.dataset.moons = planet.moons.length;
 				button.title = planet.moons.map( moon => moon.name + ' · ' + integer.format( moon.radius ) + ' km radius · ' + precision.format( moon.period ) + ' days' ).join( '\n' );
-				body.moons = planet.moons.map( ( moon, i ) => {
+				body.moons = body.moons.map( ( moon, i ) => {
 
 					const seed = localHash( planet.seed ^ ( 620 + i ) );
 					const color = tints[ moon.name ] ?? [ 0xb4aaa1, 0xc9b598, 0xa9b4bd, 0xd6d4c9 ][ seed % 4 ];
 					const light = uniform( new THREE.Vector3() );
 					const material = new THREE.MeshBasicNodeMaterial();
-					material.colorNode = moonSurface( positionGeometry, light, uniform( new THREE.Color( color ) ), starlight );
-					const mesh = new THREE.Mesh( new THREE.SphereGeometry( 1, 28, 16 ), material );
+					material.colorNode = moonSurface( moon, seed, color, light, starlight );
+					const mesh = new THREE.Mesh( new THREE.SphereGeometry( 1, 96, 64 ), material );
 					mesh.name = moon.name;
 					group.add( mesh );
-					const size = Math.max( 0.08, Math.sqrt( moon.radius / ( 6371 * planet.radius ) ) * 0.52 );
-					const d = edge + size + ( i ? 0.24 : 0.41 );
-					edge = d + size;
 					const tilt = moon.name === 'Moon' ? 0.09 : planet.tilt + 0.09 * Math.sin( seed );
 					const phase = seed / 4294967296 * turn;
-					const rate = ( moon.name === 'Triton' ? - 1 : 1 ) * 1.65 / moon.period ** 0.4;
-					return { mesh, size, d, phase, rate, tilt, light };
+					return { ...moon, mesh, phase, tilt, light };
 
 				} );
-				return edge * body.size;
-
-			}
-
-			function arrangeOrbits( group, bodies, starlight ) {
-
-				// Pack non-overlapping annuli, retaining the original orbit spacing
-				// wherever possible. Leave a central opening for a pair of stars.
-				let edge = 0.008;
-				for ( const body of bodies ) {
-
-					const reach = addMoons( group, body, starlight );
-					body.orbit = Math.max( body.d, edge + reach + 0.0004 );
-					edge = body.orbit + reach;
-
-				}
-
-				const fit = Math.min( 1, 0.062 / ( edge - 0.008 ) );
-				for ( const body of bodies ) {
-
-					const distance = 0.008 + ( body.orbit - 0.008 ) * fit;
-					body.path.scale.setScalar( distance / body.d );
-					body.d = distance;
-					body.size *= fit;
-
-				}
 
 			}
 
@@ -6408,12 +6612,16 @@
 				if ( star.name === 'Sol' ) prepareEarth();
 
 				const planets = planetsFor( star );
-				const binary = orbitalFamily( star, planets );
+				const family = orbitalFamily( star, planets );
+				const model = scaleSystem( star, planets, family );
+				const { binary, outerRadius, radius } = model;
+				const au = unitsPerAU();
 				const group = new THREE.Group();
 				const sun = new THREE.Color( star.temperature > 8200 ? 0xbddaff : star.temperature < 4000 ? 0xff8042 : 0xffdc91 );
 				const sunLight = uniform( sun );
 				const sphere = new THREE.SphereGeometry( 1, 96, 64 );
-				const starlight = uniform( new THREE.Color( 0xffffff ).lerp( sun, 0.28 ) );
+				const luminosity = star.radius ** 2 * ( star.temperature / 5772 ) ** 4 * ( 1 + ( binary ? binary.ratio ** 3.5 : 0 ) );
+				const irradiance = new THREE.Color( 0xffffff ).lerp( sun, 0.28 );
 				const nightFallback = new THREE.DataTexture( new Uint8Array( 4 ), 1, 1 );
 				nightFallback.minFilter = nightFallback.magFilter = THREE.LinearFilter;
 				nightFallback.wrapS = THREE.RepeatWrapping;
@@ -6452,12 +6660,13 @@
 				strip.replaceChildren( overview );
 				overview.onclick = () => moveToPlanet( - 1 );
 				const isSol = star.name === 'Sol';
-				const start = Math.log( planets[ 0 ].orbit );
-				const width = Math.max( 0.01, Math.log( planets[ planets.length - 1 ].orbit ) - start );
 				const bodies = planets.map( ( planet, i ) => {
 
-					const d = planets.length === 1 ? 0.03 : 0.012 + 0.05 * ( 0.6 * i / ( planets.length - 1 ) + 0.4 * ( Math.log( planet.orbit ) - start ) / width );
-					const size = 0.00093 * planet.radius ** 0.34;
+					const { d, size, moons, rate, orbitKm } = model.bodies[ i ];
+					// Compress lighting contrast for dark outer worlds, without
+					// changing their apparent diameter or their orbit.
+					const flux = luminosity / ( d * d );
+					const starlight = uniform( irradiance.clone().multiplyScalar( THREE.MathUtils.clamp( flux ** 0.22, 0.17, 2.4 ) ) );
 					const material = new THREE.MeshBasicNodeMaterial();
 					const map = intro?.maps.get( planet.seed ) ?? planetTexture( planet, i, isSol );
 					intro?.maps.delete( planet.seed );
@@ -6516,13 +6725,23 @@
 					button.style.setProperty( '--planet', planet.color );
 					button.onclick = () => moveToPlanet( i );
 					strip.append( button );
-					return { mesh, path, button, size, d, map, planet, albedo, mask, night, localLight, localEye, previousEye: new THREE.Vector3() };
+					const body = {
+						mesh, path, button, size, d, moons, rate, orbitKm, map, planet, albedo, mask, night, localLight, localEye,
+						spin: isSol ? spinDays[ i ] : 0.4 + 2.8 * planet.seed / 4294967296,
+						previousEye: new THREE.Vector3(), worldSize: size * au, worldCenter: new THREE.Vector3(), sunRadiusAU: radius
+					};
+					addMoons( group, body, starlight );
+					return body;
 
 				} );
-				arrangeOrbits( group, bodies, starlight );
 				overview.dataset.stars = binary ? 2 : 1;
-				scene.add( group );
-				return { group, star, center, sunMesh, corona, binary, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback, selected: - 1, focus: new THREE.Vector3() };
+				orbitalScene.add( group );
+				const system = {
+					group, star, center, sunMesh, corona, binary, lightOrigin: new THREE.Vector3(), orbitLine, bodies, nightFallback,
+					au, radius, outerRadius, selected: - 1, moon: - 1, focus: new THREE.Vector3(), origin: new THREE.Vector3(), anchored: false, weight: 0
+				};
+				system.photometry = createPhotometry( system );
+				return system;
 
 			}
 
@@ -6530,7 +6749,9 @@
 
 				if ( ! planetary ) return;
 				const { group, bodies, sunMesh, orbitLine } = planetary;
-				scene.remove( group );
+				if ( planetary.anchored ) rebaseSystem( false );
+				orbitMap.close();
+				orbitalScene.remove( group );
 				sunMesh.geometry.dispose();
 				orbitLine.dispose();
 				group.traverse( object => {
@@ -6559,6 +6780,7 @@
 				systemPanel.hidden = ! visible;
 				document.body.classList.toggle( 'planetary', visible );
 				if ( visible ) describePlanet();
+				else orbitMap.close();
 
 			}
 
@@ -6571,7 +6793,7 @@
 				el( 'system-name' ).textContent = planet ? planet.name : star.name;
 				el( 'system-stats' ).textContent = planet ?
 					planet.kind + ' · ' + precision.format( planet.radius ) + ' R⊕ · ' + precision.format( planet.orbit ) + ' AU · ' + precision.format( planet.period ) + ' days · ' + precision.format( planet.gravity ) + ' g · ≈' + Math.round( planet.temperature ) + ' K equilibrium' + ( planet.name === 'Earth' ? ' · NASA Earth Observatory' : '' ) :
-					star.type + ' · ' + bodies.length + ( bodies.length === 1 ? ' planet' : ' planets' ) + ' · Compressed orbits';
+					star.type + ' · ' + bodies.length + ( bodies.length === 1 ? ' planet' : ' planets' ) + ' · Physical scale';
 				const { binary } = planetary;
 				const total = bodies.reduce( ( count, body ) => count + body.moons.length, 0 );
 				const stats = el( 'system-stats' );
@@ -6595,73 +6817,197 @@
 				}
 
 				el( 'system-overview' ).textContent = star.name;
+				const moon = bodies[ selected ]?.moons[ planetary.moon ];
+				moonRoute.hidden = ! planet?.moons.length;
+				moonRoute.replaceChildren( new Option( 'Visit a moon', '' ) );
+				if ( planet ) {
+
+					if ( moon ) moonRoute.add( new Option( planet.name, '-1' ) );
+					planet.moons.forEach( ( satellite, index ) => {
+
+						if ( planetary.moon !== index ) moonRoute.add( new Option( satellite.name, String( index ) ) );
+
+					} );
+
+				}
+
+				if ( moon ) {
+
+					el( 'system-name' ).textContent = moon.name;
+					stats.textContent = 'Moon of ' + planet.name + ' · ' + integer.format( moon.radius * 2 ) + ' km across · ' +
+						integer.format( moon.orbitKm ) + ' km from ' + planet.name + ' · ' + precision.format( moon.period ) + ' days';
+
+				} else if ( planet ) {
+
+					stats.textContent += ' · ' + precision.format( orbitalSpeedKmS( bodies[ selected ].orbitKm, planet.period ) ) + ' km/s';
+
+				}
+
 				const destination = destinationBody();
+				el( 'low-orbit' ).hidden = ! planet || !! moon;
+				el( 'pilot-planet' ).hidden = !! moon;
 				el( 'boarding' ).hidden = ! destination;
 				if ( destination ) {
 
-					el( 'land-planet' ).hidden = ! canLand( destination.planet );
+					el( 'land-planet' ).hidden = !! moon || ! canLand( destination.planet );
 					el( 'land-planet' ).textContent = destination.night ? 'Land at Earth outpost' : 'Land on ' + destination.planet.name;
 					el( 'pilot-planet' ).textContent = canLand( destination.planet ) ? 'Fly above surface' : 'Fly through clouds';
-					if ( planet ) el( 'system-stats' ).textContent += ' · ' + Math.round( planet.radius * 12742 ).toLocaleString( 'en' ) + ' km across';
+					if ( planet && ! moon ) el( 'system-stats' ).textContent += ' · ' + Math.round( planet.radius * 12742 ).toLocaleString( 'en' ) + ' km across';
 
 				}
 
 			}
 
+			// Only the offset is integrated while anchored. Reconstitute the distant
+			// viewpoint for the star field, never the other way round.
+			const localPosition = new THREE.Vector3();
+			const localTarget = new THREE.Vector3();
+			const viewOffset = new THREE.Vector3();
+
+			function rebaseSystem( anchored ) {
+
+				if ( planetary.anchored === anchored ) return;
+				const origin = anchored ? targetPoint() : planetary.origin;
+				const sign = anchored ? - 1 : 1;
+				expedition.rebase( origin, sign );
+				camera.position.addScaledVector( origin, sign );
+				controls.target.addScaledVector( origin, sign );
+				planetary.anchored = anchored;
+				if ( anchored ) {
+
+					planetary.origin.copy( origin );
+					planetary.center.value.setScalar( 0 );
+
+				} else planetary.center.value.copy( origin );
+				camera.updateMatrixWorld();
+				resetCameraSpeed();
+
+			}
+
+			function worldView() {
+
+				if ( ! planetary?.anchored ) return;
+				localPosition.copy( camera.position );
+				localTarget.copy( controls.target );
+				const host = planetary.origin.copy( targetPoint() );
+				camera.position.add( host );
+				controls.target.add( host );
+				camera.updateMatrixWorld();
+
+			}
+
+			function localView() {
+
+				if ( ! planetary?.anchored ) return;
+				camera.position.copy( localPosition );
+				controls.target.copy( localTarget );
+				camera.updateMatrixWorld();
+
+			}
+
+			function selectedBody() {
+
+				const body = planetary?.bodies[ planetary.selected ];
+				return body?.moons[ planetary.moon ] || body;
+
+			}
+
 			function updateBodies() {
 
-				const { group, bodies, center, sunMesh, orbitLine, corona } = planetary;
-				center.value.copy( targetPoint() );
-				group.position.copy( center.value );
-				const range = camera.position.distanceTo( center.value );
-				const weight = 1 - THREE.MathUtils.smoothstep( range, 0.34, 1.7 );
-				group.visible = weight > 0 && epochLight.value > 0;
-				const { binary, lightOrigin } = planetary;
-				const radius = starRadius * weight * ( binary ? 0.74 : 1 );
+				const { bodies, center, radius, sunMesh, corona, binary, lightOrigin } = planetary;
+				if ( ! planetary.anchored ) center.value.copy( targetPoint() );
+				const au = planetary.au = unitsPerAU();
+				// During exploration a minute advances one orbital day. During
+				// piloted flight the orbital clock runs at real time.
+				const days = planetary.days;
 				sunMesh.scale.setScalar( radius );
-				corona.scale.setScalar( radius * ( binary ? 11 : 19 ) );
+				corona.scale.setScalar( radius * 19 );
 				if ( binary ) {
 
-					const angle = 0.7 + skyTime.value * 1.8 / binary.period ** 0.4;
-					const distance = 0.0078 / ( 1 + binary.ratio );
-					binary.mesh.position.set( Math.cos( angle ) * distance, 0, Math.sin( angle ) * distance );
-					sunMesh.position.copy( binary.mesh.position ).multiplyScalar( - binary.ratio );
+					positionAt( sunMesh.position, binary, days, 0.7, 0, - binary.primaryD );
+					positionAt( binary.mesh.position, binary, days, 0.7, 0, binary.secondaryD );
 					binary.corona.position.copy( binary.mesh.position );
 					corona.position.copy( sunMesh.position );
-					binary.mesh.scale.setScalar( radius * binary.ratio ** 0.65 );
-					binary.corona.scale.setScalar( binary.mesh.scale.x * 11 );
-					// Approximate the two sources with a luminosity-weighted centre.
+					binary.mesh.scale.setScalar( binary.size );
+					binary.corona.scale.setScalar( binary.size * 19 );
 					const flux = binary.ratio ** 3.5;
 					lightOrigin.lerpVectors( sunMesh.position, binary.mesh.position, flux / ( 1 + flux ) );
 
 				}
 
-				orbitLine.opacity = 0.34 * weight * THREE.MathUtils.smoothstep( range, 0.012, 0.099 );
-				for ( const { planet, mesh, size, d, moons, localLight, localEye } of bodies ) {
+				for ( const body of bodies ) {
 
-					const phase = planet.seed * 2.3283064365386963e-10 * turn + skyTime.value * 0.21 * ( 365.256 / planet.period ) ** 0.4;
-					mesh.position.set( d * Math.cos( phase ), 0, d * Math.sin( phase ) );
-					mesh.rotation.y = skyTime.value * 0.12 - ( planet.name === 'Earth' ? Math.PI / 2 : 0 );
-					mesh.scale.setScalar( size * weight );
-
-					// Keep both vectors in the same planet-local basis as the surface and rings.
+					const { planet, mesh, size, moons, localLight } = body;
+					positionAt( mesh.position, body, days, planet.seed * turn / 4294967296 );
+					mesh.rotation.y = days * turn / body.spin - ( planet.name === 'Earth' ? Math.PI / 2 : 0 );
+					mesh.scale.setScalar( size );
+					body.worldSize = size * au;
+					body.worldCenter.copy( center.value ).addScaledVector( mesh.position, au );
 					planetInverse.copy( mesh.quaternion ).invert();
-					localLight.value.subVectors( lightOrigin, mesh.position ).normalize().applyQuaternion( planetInverse );
+					localLight.value.copy( lightOrigin ).sub( mesh.position ).normalize().applyQuaternion( planetInverse );
 					for ( const moon of moons ) {
 
-						const angle = moon.phase + skyTime.value * moon.rate;
-						const x = Math.cos( angle );
-						moon.mesh.position.set( x * Math.cos( moon.tilt ), x * Math.sin( moon.tilt ), Math.sin( angle ) )
-							.multiplyScalar( moon.d * size ).add( mesh.position );
-						moon.mesh.scale.setScalar( moon.size * size * weight );
-						moon.light.value.subVectors( lightOrigin, moon.mesh.position ).normalize();
+						positionAt( moon.mesh.position, moon, days, moon.phase, moon.tilt, moon.d * size ).add( mesh.position );
+						moon.worldSize = moon.size * body.worldSize;
+						moon.mesh.scale.setScalar( moon.size * size );
+						// Orient the same hemisphere toward the parent throughout the orbit.
+						moon.mesh.rotation.set( 0, half - moon.phase + days * moon.rate, moon.tilt, 'ZYX' );
+						planetInverse.copy( moon.mesh.quaternion ).invert();
+						moon.light.value.copy( lightOrigin ).sub( moon.mesh.position ).normalize().applyQuaternion( planetInverse );
 
 					}
 
-					localEye.value.subVectors( camera.position, center.value ).sub( mesh.position )
-						.applyQuaternion( planetInverse ).divideScalar( Math.max( mesh.scale.x, 1e-9 ) );
+				}
+
+			}
+
+			function syncSky( dt, hiddenBody ) {
+
+				backgroundLight.value = 1;
+				orbitalPass.setResolutionScale( 0.01 );
+				if ( ! planetary ) return;
+				const { au, group, center, bodies, outerRadius, orbitLine } = planetary;
+				const offset = viewOffset.subVectors( camera.position, center.value ).length();
+				const start = Math.max( 0.001, outerRadius * au * 8 );
+				const weight = planetary.weight = 1 - THREE.MathUtils.smoothstep( offset, start, start * 5 );
+				group.visible = weight > 0 && epochLight.value > 0;
+				if ( ! group.visible ) return;
+
+				const eye = orbitalCamera.position.copy( viewOffset ).divideScalar( au );
+				orbitalCamera.quaternion.copy( camera.quaternion );
+				orbitalCamera.fov = camera.fov;
+				orbitalCamera.aspect = camera.aspect;
+				orbitalCamera.zoom = camera.zoom;
+				let clearance = Math.max( 0, eye.distanceTo( planetary.sunMesh.position ) - planetary.radius );
+				if ( planetary.binary ) clearance = Math.min( clearance, eye.distanceTo( planetary.binary.mesh.position ) - planetary.binary.size );
+				for ( const { mesh, localEye, size, moons } of bodies ) {
+
+					planetInverse.copy( mesh.quaternion ).invert();
+					localEye.value.subVectors( eye, mesh.position ).applyQuaternion( planetInverse ).divideScalar( size );
+					clearance = Math.min( clearance, eye.distanceTo( mesh.position ) - size );
+					for ( const moon of moons ) clearance = Math.min( clearance, eye.distanceTo( moon.mesh.position ) - moon.mesh.scale.x );
 
 				}
+
+				orbitalCamera.near = Math.max( 1e-12, clearance * 0.08 );
+				orbitalCamera.far = eye.length() + outerRadius * 3;
+				orbitalCamera.updateProjectionMatrix();
+				orbitalPass.setResolutionScale( 1 );
+				const ratio = camera.position.distanceTo( controls.target ) / ( au * outerRadius );
+				orbitLine.opacity = 0.22 * THREE.MathUtils.smoothstep( ratio, 0.012, 0.32 ) * ( 1 - THREE.MathUtils.smoothstep( ratio, 6, 50 ) );
+				if ( expedition.cruising || hiddenBody ) orbitLine.opacity = 0;
+				backgroundLight.value = planetary.photometry.update( orbitalCamera, renderer, weight, dt );
+				if ( hiddenBody ) hiddenBody.mesh.visible = false;
+
+			}
+
+			function renderFlightSky( view, body ) {
+
+				if ( ! planetary ) return;
+				syncSky( 0, body );
+				worldView();
+				flightSky.render( renderer );
+				localView();
 
 			}
 
@@ -6674,49 +7020,51 @@
 
 				}
 
-				// The previous frame's target already includes the orbital translation.
 				const distance = camera.position.distanceTo( controls.target );
-				if ( expedition.cruising && planetary?.source === pick && ! systemFlight ) {
-
-					// Record the relative start of the sweep before the planets advance.
-					for ( const body of planetary.bodies ) {
-
-						body.previousEye.subVectors( camera.position, planetary.center.value ).sub( body.mesh.position );
-
-					}
-
-					updateBodies();
-					const body = planetary.bodies[ planetary.selected ];
-					if ( body ) planetary.focus.copy( body.mesh.position );
-					return;
-
-				}
-
-				if ( planetary && ( planetary.source !== pick || ( distance > 2.4 && ! systemFlight ) ) ) disposeSystem();
+				if ( planetary && ( planetary.source !== pick || distance > 2.4 && ! systemFlight ) ) disposeSystem();
 				if ( ! planetary && ( distance < 2 || systemFlight ) ) {
 
 					planetary = createSystem( starObject( currentGalaxy, pick.id, pick.child || 0, pick.leaf || 0, pick.link ) );
 					planetary.source = pick;
+					planetary.days = orbitalDays;
+					planetary.center.value.copy( targetPoint() );
 
 				}
 
 				if ( ! planetary ) return;
-				if ( systemFlight || planetary.selected >= 0 ) updateBodies();
-				const body = planetary.bodies[ planetary.selected ];
-				if ( ! systemFlight ) {
+				if ( ! intro && ! zooming && ! approach && ! systemFlight ) {
 
-					// On a reverse dolly the point of interest drifts back to the host
-					// continuously. Tracking never changes the eye-to-target distance.
-					const weight = body ? 1 - THREE.MathUtils.smoothstep( camera.position.distanceTo( controls.target ), body.size * 12 / Math.min( 1, camera.aspect ), 0.18 / Math.min( 1, camera.aspect ) ) : 0;
-					if ( ! body ) planetary.focus.multiplyScalar( Math.exp( - 12 * dt ) );
-					if ( body && weight === 0 ) {
+					if ( ! planetary.anchored && distance < 0.02 ) rebaseSystem( true );
+					else if ( planetary.anchored && distance > 0.1 ) rebaseSystem( false );
 
-						planetary.selected = - 1;
-						describePlanet();
+				}
 
-					}
+				const cruise = expedition.cruising && ! systemFlight;
+				if ( cruise ) {
 
-					if ( body ) planetary.focus.copy( body.mesh.position ).multiplyScalar( weight );
+					for ( const body of planetary.bodies ) body.previousEye.subVectors( camera.position, body.worldCenter );
+
+				}
+
+				planetary.days = orbitalDays;
+				updateBodies();
+				if ( systemFlight ) return;
+				const body = selectedBody();
+				if ( ! body ) {
+
+					planetary.focus.multiplyScalar( Math.exp( - 12 * dt ) );
+					return;
+
+				}
+
+				const span = body.mesh.position.length() * planetary.au;
+				const full = Math.max( body.worldSize * 12, span * 0.4 );
+				const weight = cruise ? 1 : 1 - THREE.MathUtils.smoothstep( distance, full, Math.max( span * 3, full * 2 ) );
+				planetary.focus.copy( body.mesh.position ).multiplyScalar( weight * planetary.au );
+				if ( weight === 0 ) {
+
+					planetary.selected = planetary.moon = - 1;
+					describePlanet();
 
 				}
 
@@ -6734,9 +7082,9 @@
 				let first = Infinity;
 				for ( let i = 0; i < bodies.length; i ++ ) {
 
-					const { previousEye, mesh, size } = bodies[ i ];
+					const { previousEye, worldCenter, worldSize: size } = bodies[ i ];
 					if ( previousEye.dot( pilotStep ) >= 0 ) continue;
-					relativeStep.subVectors( camera.position, center.value ).sub( mesh.position ).sub( previousEye );
+					relativeStep.subVectors( camera.position, worldCenter ).sub( previousEye );
 					const inward = - previousEye.dot( relativeStep );
 					if ( inward <= 0 ) continue;
 
@@ -6770,7 +7118,8 @@
 
 				}
 
-				focus.copy( body.mesh.position );
+				planetary.moon = - 1;
+				focus.copy( body.mesh.position ).multiplyScalar( planetary.au );
 				controls.target.copy( center.value ).add( focus );
 				camera.position.copy( controls.target ).add( entryPoint );
 				launchShip( false, ! returnToSite );
@@ -6779,21 +7128,22 @@
 
 			function cameraTarget() {
 
-				const target = targetPoint();
-				return planetary && planetary.source === pick ? target.add( planetary.focus ) : target;
+				if ( planetary && planetary.source === pick ) return planetary.center.value.clone().add( planetary.focus );
+				return targetPoint();
 
 			}
 
-			function moveToPlanet( index ) {
+			function moveToPlanet( index, moon = - 1 ) {
 
 				launchRequest = null;
-
 				if ( ! planetary ) return;
+				orbitMap.close();
 				planetary.selected = index;
+				planetary.moon = moon;
 				if ( index >= 0 ) promotePlanet( planetary, index );
 				describePlanet();
-				const body = planetary.bodies[ index ];
-				const end = body ? body.size * ( body.planet.rings ? 9.8 : 6.8 ) / Math.min( 1, camera.aspect ) : systemDistance();
+				const body = selectedBody();
+				const end = body ? body.worldSize * ( body.planet?.rings ? 9.8 : 6.8 ) / Math.min( 1, camera.aspect ) : systemDistance();
 				beginDolly( end, false );
 
 			}
@@ -6801,17 +7151,21 @@
 			function beginDolly( end, direct ) {
 
 				const delta = camera.position.clone().sub( controls.target );
-				const distance = Math.max( delta.length(), 0.00001 );
-				const start = controls.target.clone().sub( targetPoint() );
+				const distance = Math.max( delta.length(), 1e-22 );
+				const start = controls.target.clone().sub( planetary?.center.value || targetPoint() );
+				const goal = selectedBody()?.mesh.position;
+				const span = goal ? viewOffset.copy( goal ).multiplyScalar( planetary.au ).distanceTo( start ) : start.length();
+				const peak = Math.max( distance, end, span * 1.35 );
 				const duration = direct || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ? 0 :
-					THREE.MathUtils.clamp( Math.abs( Math.log( end / distance ) ) * 0.42, 1.25, 4.5 );
-				systemFlight = { direction: delta.normalize(), distance, end, start, elapsed: 0, duration };
+					THREE.MathUtils.clamp( Math.log( peak * peak / ( end * distance ) ) * 0.3, 1.25, 7 );
+				systemFlight = { direction: delta.normalize(), distance, end, peak, start, elapsed: 0, duration };
 
 			}
 
 			function enterSystem( direct = false ) {
 
 				if ( pick?.id === undefined || document.querySelector( 'dialog[open]' ) ) return;
+				if ( planetary?.anchored ) rebaseSystem( false );
 				setScale( false );
 				setCinema( false );
 				journey = approach = nucleusFlight = null;
@@ -6820,7 +7174,16 @@
 				const previous = controls.target.clone();
 				setLock( true );
 				controls.target.copy( previous );
-				if ( planetary ) planetary.selected = - 1;
+				if ( planetary ) planetary.selected = planetary.moon = - 1;
+				if ( ! planetary ) {
+
+					planetary = createSystem( starObject( currentGalaxy, pick.id, pick.child || 0, pick.leaf || 0, pick.link ) );
+					planetary.source = pick;
+					planetary.days = orbitalDays;
+					updateBodies();
+
+				}
+
 				beginDolly( systemDistance(), direct );
 				interfaceState();
 
@@ -6831,9 +7194,24 @@
 				const flight = systemFlight;
 				flight.elapsed += dt;
 				const u = flight.duration ? THREE.MathUtils.smoothstep( flight.elapsed, 0, flight.duration ) : 1;
-				const { direction, distance, end, start } = flight;
-				const offset = planetary.bodies[ planetary.selected ]?.mesh.position || new THREE.Vector3();
-				const t = planetary.selected < 0 ? THREE.MathUtils.smoothstep( u, 0, 0.46 ) : u;
+				const { direction, distance, end, start, peak } = flight;
+				const body = selectedBody();
+				const offset = viewOffset.setScalar( 0 );
+				if ( body ) offset.copy( body.mesh.position ).multiplyScalar( planetary.au );
+				// Open the view before crossing a large gap. Settle on the new
+				// centre while the target is still a point, then follow its orbit.
+				const rise = Math.log( peak / distance );
+				const fall = Math.log( peak / end );
+				const pivot = rise / Math.max( 1e-12, rise + fall );
+				// Round the turn at the top of the transfer instead of reversing
+				// dolly velocity in a single frame.
+				const leg = Math.abs( u * ( rise + fall ) - rise );
+				const ease = Math.min( 0.65, rise, fall );
+				const range = peak * Math.exp( - ( leg < ease ? 0.5 * ( ease + leg * leg / ease ) : leg ) );
+				const turnWidth = Math.min( 0.28, 2.1 / Math.max( rise + fall, 1 ) );
+				const t = THREE.MathUtils.smoothstep( u, Math.max( 0, pivot - turnWidth ), Math.min( 1, pivot + turnWidth ) );
+				if ( ! planetary.anchored && range < 0.02 ) rebaseSystem( true );
+				else if ( planetary.anchored && range > 0.1 ) rebaseSystem( false );
 				planetary.focus.copy( start ).lerp( offset, t );
 				controls.target.copy( cameraTarget() );
 				// Arc towards the illuminated hemisphere during an explicit visit.
@@ -6849,27 +7227,39 @@
 
 				}
 
-				camera.position.copy( controls.target ).addScaledVector( view, distance * ( end / distance ) ** u );
+				camera.position.copy( controls.target ).addScaledVector( view, range );
 				camera.lookAt( controls.target );
-				if ( u === 1 ) systemFlight = null;
+				if ( u === 1 ) {
+
+					systemFlight = null;
+					if ( flight.atlas ) showUniverse();
+					else if ( flight.web ) travel( true );
+					else if ( flight.orbit ) planetary.startOrbit = true;
+
+				}
 
 			}
 
 			function pickPlanet( x, y ) {
 
 				const ndc = new THREE.Vector2( 2 * x / innerWidth - 1, 1 - 2 * y / innerHeight );
-				const ray = new THREE.Raycaster();
-				ray.setFromCamera( ndc, camera );
+				const hit = planetary.photometry.pick( ndc, matchMedia( '(pointer: coarse)' ).matches ? 14 : 7 );
+				if ( hit === planetary.star || hit && hit === planetary.binary ) return moveToPlanet( - 1 );
 				const bodies = planetary.bodies;
-				const targets = [ planetary.sunMesh ];
-				if ( planetary.binary ) targets.push( planetary.binary.mesh );
-				for ( const body of bodies ) targets.push( body.mesh, ...body.moons.map( moon => moon.mesh ) );
-				const hit = ray.intersectObjects( targets )[ 0 ];
-				if ( hit ) {
+				for ( let i = 0; i < bodies.length; i ++ ) {
 
-					moveToPlanet( bodies.findIndex( body => body.mesh === hit.object || body.mesh === hit.object.parent || body.moons.some( moon => moon.mesh === hit.object ) ) );
+					const body = bodies[ i ];
+					if ( hit === body ) return moveToPlanet( i );
+					const moon = body.moons.indexOf( hit );
+					if ( moon >= 0 ) return moveToPlanet( i, moon );
 
 				}
+
+				const ray = new THREE.Raycaster();
+				ray.setFromCamera( ndc, orbitalCamera );
+				const rings = bodies.filter( b => b.mesh.visible && b.planet.rings ).map( b => b.mesh );
+				const ring = ray.intersectObjects( rings )[ 0 ];
+				if ( ring ) moveToPlanet( bodies.findIndex( b => b.mesh === ring.object || b.mesh === ring.object.parent ) );
 
 			}
 
@@ -6894,7 +7284,11 @@
 				if ( id !== nearbyBinary && id !== 11502 && ( mass < 1e7 || h % 31 !== 0 ) ) return null;
 				const ratio = 1.2 + 0.8 * ( ( h >>> 8 ) & 255 ) / 255;
 				const primary = Math.round( mass * ratio / ( 1 + ratio ) );
-				return { primary, secondary: mass - primary, period: 19 + ( ( h >>> 16 ) & 255 ) / 32, separation: 9 + ( h >>> 24 ) / 85 };
+				// Centre separation in Schwarzschild radii of the total mass.
+				// Circular Kepler period in seconds, using GM = c² R_s / 2.
+				const separation = 13 + ( h >>> 24 ) / 51;
+				const period = turn * Math.sqrt( 2 * separation ** 3 ) * solarHorizonKm * mass / 299792.458;
+				return { primary, secondary: mass - primary, period, separation };
 
 			}
 
@@ -6984,8 +7378,10 @@
 			let nucleusFlight = null;
 			function coreDistance( id = currentGalaxy, mass = currentStats.mass ) {
 
-				const framed = binaryFor( id, mass ) ? ( camera.aspect > 1 ? 0.12 : 0.154 ) : 0.086;
-				return framed / Math.min( 1, camera.aspect * 1.25 );
+				const binary = binaryFor( id, mass );
+				const halfWidth = binary ? binary.separation * binary.primary / mass + 5 : 7.5;
+				const focalLength = camera.projectionMatrix.elements[ 5 ];
+				return horizonRadius( id, mass ) * halfWidth * focalLength / Math.min( 1, camera.aspect );
 
 			}
 
@@ -7042,13 +7438,14 @@
 				journey = null;
 				choose( 'auto' );
 				const from = camera.position.clone();
-				if ( from.lengthSq() < 1e-10 ) from.copy( surveyView );
 				const end = coreDistance();
+				if ( from.lengthSq() === 0 ) from.copy( surveyView ).multiplyScalar( end );
 				const target = controls.target.clone();
 				// Keep the viewing ray until the origin has been centred.
 				const aim = target.sub( from ).setLength( from.length() ).add( from );
-				nucleusFlight = { from, aim, end, elapsed: 0 };
-				if ( immediate === true || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) approachNucleus( 3.8 );
+				const duration = THREE.MathUtils.clamp( Math.abs( Math.log( end / from.length() ) ) * 0.31, 1.25, 9 );
+				nucleusFlight = { from, aim, end, elapsed: 0, duration };
+				if ( immediate === true || matchMedia( '(prefers-reduced-motion: reduce)' ).matches ) approachNucleus( duration );
 
 			}
 
@@ -7056,7 +7453,7 @@
 
 				const { from, aim, end } = nucleusFlight;
 				nucleusFlight.elapsed += dt;
-				const t = THREE.MathUtils.smoothstep( nucleusFlight.elapsed, 0, 3.8 );
+				const t = THREE.MathUtils.smoothstep( nucleusFlight.elapsed, 0, nucleusFlight.duration );
 				const along = ( end / from.length() ) ** t;
 				camera.position.copy( from ).multiplyScalar( along );
 				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( t, 0, 0.25 ) ) );
@@ -7386,6 +7783,13 @@
 
 			function frame( dt ) {
 
+				if ( planetary?.startOrbit ) {
+
+					planetary.startOrbit = false;
+					startLowOrbit();
+
+				}
+
 				if ( launchRequest && ! systemFlight ) {
 
 					if ( ! reliefReady( launchRequest ) ) return;
@@ -7395,6 +7799,7 @@
 					if ( planetary && planetary.bodies[ planetary.selected ] === body ) {
 
 						descentArmed = false;
+						orbitMap.close();
 						refreshRoutes();
 						controls.enabled = false;
 						body.atSite = ! natural;
@@ -7417,8 +7822,8 @@
 
 						const index = transferPlanet;
 						transferPlanet = - 1;
-						moveToPlanet( index );
-						launchShip( false, true );
+						moveToPlanet( index, transferMoon );
+						if ( transferMoon < 0 ) launchShip( false, true );
 
 					}
 
@@ -7432,6 +7837,7 @@
 					seconds += dt * design.speed;
 					flightTime += dt;
 					skyTime.value += dt;
+					orbitalDays += dt / ( expedition.cruising ? 86400 : 60 );
 					dirty = true;
 
 				}
@@ -7529,11 +7935,11 @@
 					if ( expedition.cruising && ! launchRequest ) {
 
 						const body = planetary?.bodies[ planetary.selected ];
-						const min = body ? 2.52 * body.size : planetary ? starRadius * 2.6 : controls.minDistance;
+						const min = body ? selectedBody().worldSize * 1.0001 : planetary ? planetary.radius * planetary.au * 1.01 : controls.minDistance;
 						cruiseOffset.subVectors( camera.position, controls.target );
-						expedition.navigate( dt, camera, controls.target, locked && pick ? cameraTarget() : null, min, atlasLimit() );
+						expedition.navigate( dt, camera, controls.target, locked && pick ? cameraTarget() : null, min, atlasLimit(), planetary );
 						pilotStep.subVectors( camera.position, controls.target ).sub( cruiseOffset );
-						if ( planetary && ! piloting && pilotStep.lengthSq() > 1e-20 ) interceptPlanet();
+						if ( planetary && ! piloting && ! expedition.orbiting && pilotStep.lengthSq() > 0 ) interceptPlanet();
 
 					} else if ( ! expedition.cruising ) {
 
@@ -7543,6 +7949,20 @@
 
 				}
 
+				syncSky( dt );
+				if ( planetary ) {
+
+					const offset = camera.position.distanceTo( planetary.center.value );
+					const body = selectedBody();
+					const range = camera.position.distanceTo( controls.target );
+					if ( ! body || range > body.worldSize * 2.84 ) descentArmed = true;
+					if ( ! expedition.cruising && descentArmed && body?.planet && ! systemFlight && ! launchRequest && range <= body.worldSize * 2.61 ) launchShip( canLand( body.planet ), true );
+					setSystemPanel( ! intro && offset < systemDistance() * 18 );
+					orbitMap.update( ! systemPanel.hidden && ! expedition.cruising ? planetary : null );
+
+				}
+
+				worldView();
 				const goal = mode === 'merged' ? 1 : 0;
 				if ( mode === 'auto' || mode === 'clouds' ) amount = 0;
 				amount += Math.sign( goal - amount ) * Math.min( Math.abs( goal - amount ), dt * 1.4 );
@@ -7601,29 +8021,30 @@
 				updateLens( hasNucleus );
 				if ( planetary ) {
 
-					updateBodies();
-					const offset = camera.position.distanceTo( planetary.center.value );
-					const body = planetary.bodies[ planetary.selected ];
-					controls.minDistance = ( body ? body.size : starRadius ) * 2.6;
-					if ( ! body || camera.position.distanceTo( controls.target ) > body.size * 2.84 ) descentArmed = true;
-					if ( ! expedition.cruising && descentArmed && body && ! systemFlight && ! launchRequest && camera.position.distanceTo( controls.target ) <= body.size * 2.61 ) launchShip( canLand( body.planet ), true );
-					setSystemPanel( ! intro && offset < Math.max( 0.46, systemDistance() * 1.4 ) );
+					const body = selectedBody();
+					controls.minDistance = body ? body.worldSize * ( expedition.cruising || ! body.planet ? 1.0001 : 2.6 ) :
+						planetary.au * planetary.radius * 1.1;
 
 				}
 
 				const readout = hasNucleus && distanceToCore < 1.5 && controls.target.length() < 0.25 ?
 					( ! regionId && ! currentGalaxy ? 'Sagittarius A*' : binaryFor( currentGalaxy, currentStats.mass ) ? 'Binary black holes' : 'Galactic nucleus' ) +
-					' · ' + compact.format( currentStats.mass ) + ' solar masses · Exaggerated scale' : trueScale ? formatDistance( standardDistance() * 1000 / scaleFactor.value ) + ' from centre · ' + readoutText : inAtlas ? '2.5 million regions · 700 million light-years each' : distant ? 'Procedural cosmic web · ' + formatDistance( surveyRadius * 2000 ) + ' across' :
+					' · ' + compact.format( currentStats.mass ) + ' M☉ · ' + precision.format( distanceToCore / unitsPerAU() ) + ' AU from centre' : trueScale ? formatDistance( standardDistance() * 1000 / scaleFactor.value ) + ' from centre · ' + readoutText : inAtlas ? '2.5 million regions · 700 million light-years each' : distant ? 'Procedural cosmic web · ' + formatDistance( surveyRadius * expansion.value * 2000 ) + ' across' :
 						readoutText;
 				if ( el( 'measure' ).textContent !== readout ) el( 'measure' ).textContent = readout;
 				selectedCore.visible = ! outside && auto && pick !== null && pick.id !== undefined;
 				if ( selectedCore.visible ) {
 
+					hostAddress.value.set( pick.id, pick.child || 0, pick.leaf || 0 );
 					selectedPosition.value.copy( targetPoint() );
 					const distance = selectedPosition.value.distanceTo( camera.position );
 					const amount = 1 - THREE.MathUtils.smoothstep( distance, 0.2, 8 );
 					const index = colours[ pick.id * 4 + 1 ];
-					selectedTint.value.copy( palette[ index ] ).lerp( whiteCore, 0.25 ).multiplyScalar( ( 0.08 + amount * 4.8 ) * ( planetary ? THREE.MathUtils.smoothstep( distance, 0.21, 1.14 ) : 1 ) );
+					selectedTint.value.copy( palette[ index ] ).lerp( whiteCore, 0.25 ).multiplyScalar( ( 0.08 + amount * 4.8 ) * ( 1 - ( planetary?.weight || 0 ) ) );
+
+				} else {
+
+					hostAddress.value.setScalar( - 1 );
 
 				}
 
@@ -7663,18 +8084,22 @@
 				if ( expedition.cruising ) {
 
 					flightSky.render( renderer );
-
+					localView();
 					refreshRoutes();
 					const body = planetary?.bodies[ planetary.selected ];
 					const name = ! systemPanel.hidden ? body?.planet.name || el( 'system-name' ).textContent :
 						inAtlas ? 'Observable universe' : distant ? 'Cosmic web' : galaxyProfile( currentGalaxy ).name;
-					const label = ! systemPanel.hidden ? 'Planetary system · Compressed orbits' : inAtlas ? '93 billion light-years across' :
+					const label = ! systemPanel.hidden ? 'Planetary system · Physical scale' : inAtlas ? '93 billion light-years across' :
 						distant ? 'Select a galaxy' : 'Select a star';
-					expedition.renderSpace( dt, camera, controls.target, scaleFactor.value, body, name, label, warp, inTransit, planetary?.bodies.at( - 1 ) );
+					const trip = systemFlight || journey || nucleusFlight;
+					const eta = trip ? trip.duration - trip.elapsed : approach ? flightDuration - zoomTime : null;
+					expedition.renderSpace( dt, camera, controls.target, scaleFactor.value, body, name, label, warp, inTransit,
+						kmPerLightYear * 1e6 / scaleFactor.value, eta, planetary );
 
 				} else {
 
 					pipeline.render();
+					localView();
 
 				}
 
@@ -8219,8 +8644,9 @@
 			const introChapters = [
 				[ 1.87, 5.03, 'The Big Bang' ],
 				[ 5.5, 9.3, 'The observable universe' ],
-				[ 11.4, 14.7, 'The cosmic web' ],
-				[ 18, 21.2, 'The Milky Way' ],
+				[ 9.8, 12.9, 'The cosmic web' ],
+				[ 13.5, 16.9, 'The Milky Way' ],
+				[ 19, 22.2, 'Orion Spur' ],
 				[ 23, 26.8, 'Sol' ]
 			];
 
@@ -8362,7 +8788,7 @@
 				const progress = introProgress( t );
 				const distance = far * ( systemDistance() / far ) ** progress;
 
-				controls.target.copy( targetPoint() ).multiplyScalar( smooth( t, 18.5, 21.7 ) );
+				controls.target.copy( targetPoint() ).multiplyScalar( smooth( t, 14.6, 16.8 ) );
 				camera.position.copy( surveyView ).applyAxisAngle( north, 0.49 * ( 1 - smooth( t, 0, 27 ) ) );
 				camera.position.y += 0.18 * smooth( t, 17, 26.5 );
 				camera.position.setLength( distance ).add( controls.target );
@@ -8403,7 +8829,7 @@
 				if ( query.has( 'time' ) ) {
 
 					const at = Number( query.get( 'time' ) );
-					skyTime.value = seconds = Number.isFinite( at ) ? at : 0;
+					skyTime.value = orbitalDays = seconds = Number.isFinite( at ) ? at : 0;
 					frozen = true;
 
 				}
@@ -8469,6 +8895,7 @@
 
 						moveToPlanet( index );
 						if ( query.has( 'land' ) ) launchShip( true );
+						else if ( query.has( 'loworbit' ) ) systemFlight.orbit = true;
 						else if ( query.has( 'lat' ) && query.has( 'lon' ) && canLand( planetary.bodies[ index ].planet ) ) {
 
 							const lat = Number( query.get( 'lat' ) ), lon = Number( query.get( 'lon' ) );
@@ -8496,6 +8923,12 @@
 					// decoded the first tile. Start their clock with the atlas ready.
 					if ( query.has( 'system' ) ) await Promise.all( [ earthAtlas.ready, earthAtlas.elevation.patch?.loading ] );
 					window.galaxy = {
+						get system() {
+
+							return planetary;
+
+						},
+						orbitalCamera,
 						get planets() {
 
 							return planetary?.bodies;

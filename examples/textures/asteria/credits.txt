@@ -61,3 +61,9 @@ same packed RGB metre encoding as earth-elevation.png.
 
 SHA-256
 f2cecbfa21bb67ac7f1889f225e99b14d393eca9d8b95742d96cb0e2f8785281  himalaya.png
+
+Moon — CGI Moon Kit, lunar colour map, 2048 × 1024
+NASA's Scientific Visualization Studio. Visualization by Ernie Wright.
+Lunar Reconnaissance Orbiter Camera (LROC), NASA/GSFC/Arizona State University.
+https://science.nasa.gov/svs/cgi-moon-kit/
+https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_2k.jpg

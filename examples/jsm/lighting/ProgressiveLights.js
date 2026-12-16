@@ -51,6 +51,7 @@ class ProgressiveLights {
 		const density = uniform( 1 );
 		const resolving = members > 1;
 		const footprint = uniform( 1 );
+		const extent = uniform( radius );
 		const deep = leaves > 1;
 		const fine = uniform( 1 );
 		const format = deep ? 'uvec4' : 'uvec2';
@@ -87,7 +88,7 @@ class ProgressiveLights {
 			const i = instanceIndex;
 			const clip = projection.mul( vec4( emitter( i ).position, 1 ) ).toVar();
 			const visible = clip.xy.abs().lessThan( margin.mul( clip.w ).add( padding ) ).all()
-				.and( clip.z.greaterThanEqual( - radius ) ).and( clip.z.lessThanEqual( clip.w ) );
+				.and( clip.z.greaterThanEqual( extent.negate() ) ).and( clip.z.lessThanEqual( clip.w ) );
 
 			If( visible, () => {
 
@@ -139,13 +140,15 @@ class ProgressiveLights {
 						// stable star ID inside that subgroup, even as the draw compacts.
 						const entry = list.element( slot );
 						entry.assign( uvec4( id, power, 0, floatBitsToUint( float( 1 ) ) ) );
-						If( clip.w.lessThan( fine.add( radius ) ), () => {
+						If( clip.w.lessThan( fine.add( extent ) ), () => {
 
 							const group = member( i, id.mod( uint( members ) ), emitter( i ) );
 							const sub = projection.mul( vec4( group.position, 1 ) ).toVar();
-							const depth = sub.w.max( 0.001 );
-							const inView = sub.xy.abs().lessThan( margin.mul( depth ).add( padding.mul( 0.16 ) ) ).all();
-							If( inView.and( sub.w.greaterThan( 0 ) ).and( sub.w.lessThan( fine ) ), () => {
+							// A subgroup can straddle the eye. Its foreground stars
+							// must survive the instant the anchor moves behind us.
+							const depth = sub.w.abs().max( 0.001 );
+							const inView = sub.xy.abs().lessThan( margin.mul( sub.w ).add( padding.mul( 0.16 ) ) ).all();
+							If( inView.and( sub.w.greaterThan( extent.mul( - 0.16 ) ) ).and( depth.lessThan( fine ) ), () => {
 
 								const area = fine.div( depth ).pow2().min( activeLeaves ).max( 1 );
 								const n = uint( area.ceil() ).sub( 1 ).toVar();
@@ -254,7 +257,7 @@ class ProgressiveLights {
 		this._projection = projection;
 		this._margin = margin;
 		this._padding = padding;
-		this._radius = radius;
+		this._extent = extent;
 		this._scale = scale;
 		this._density = density;
 		this._fraction = budget / count;
@@ -325,6 +328,29 @@ class ProgressiveLights {
 	}
 
 	/**
+	 * Resizes a procedural group and both of its projected detail thresholds
+	 * without rebuilding the selection passes or losing member IDs.
+	 *
+	 * @param {number} radius - Conservative world-space bounding radius.
+	 * @param {number} [detail] - Member detail spacing in world units.
+	 * @param {number} [leafDetail] - Leaf detail spacing in world units.
+	 */
+	setGroupSize( radius, detail = this._detail, leafDetail = this._leafDetail ) {
+
+		if ( ! Number.isFinite( radius ) || radius < 0 || ! Number.isFinite( detail ) || detail <= 0 ||
+			! Number.isFinite( leafDetail ) || leafDetail <= 0 ) {
+
+			throw new RangeError( 'ProgressiveLights: Invalid group radius or spacing.' );
+
+		}
+
+		this._extent.value = radius;
+		this._detail = detail;
+		this._leafDetail = leafDetail;
+
+	}
+
+	/**
 	 * @param {WebGPURenderer} renderer - Native WebGPU renderer.
 	 * @param {PerspectiveCamera} camera - Viewing camera.
 	 * @param {number} height - Viewport height in pixels.
@@ -336,7 +362,7 @@ class ProgressiveLights {
 		this._projection.value.multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse );
 		this._margin.value.set( 1 + 84 / ( height * camera.aspect ), 1 + 84 / height );
 		const m = camera.projectionMatrix.elements;
-		this._padding.value.set( Math.hypot( m[ 0 ], this._margin.value.x ), Math.hypot( m[ 5 ], this._margin.value.y ) ).multiplyScalar( this._radius );
+		this._padding.value.set( Math.hypot( m[ 0 ], this._margin.value.x ), Math.hypot( m[ 5 ], this._margin.value.y ) ).multiplyScalar( this._extent.value );
 		this._density.value = Math.min( 1, this._fraction * quality );
 		this._fine.value = height * camera.projectionMatrix.elements[ 5 ] * 0.5 * this._leafDetail * quality;
 		this._footprint.value = height * camera.projectionMatrix.elements[ 5 ] * 0.5 * this._detail * quality;

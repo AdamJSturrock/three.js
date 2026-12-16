@@ -23,6 +23,29 @@ export default QUnit.module( 'Addons', () => {
 
 		} );
 
+		QUnit.test( 'resizes the culling bounds and detail thresholds together', assert => {
+
+			const lod = new ProgressiveLights( { ...options, radius: 1, detail: 2, leafDetail: 0.1 } );
+			const camera = new PerspectiveCamera();
+			const renderer = { compute() {} };
+			lod.update( renderer, camera, 720 );
+			const padding = lod._padding.value.clone();
+			const footprint = lod._footprint.value;
+			const fine = lod._fine.value;
+			const passes = lod._passes;
+			lod.setGroupSize( 2, 4, 0.2 );
+			lod.update( renderer, camera, 720 );
+			assert.strictEqual( lod._passes, passes );
+			assert.ok( lod._padding.value.equals( padding.multiplyScalar( 2 ) ) );
+			assert.strictEqual( lod._footprint.value, 2 * footprint );
+			assert.strictEqual( lod._fine.value, 2 * fine );
+			assert.throws( () => lod.setGroupSize( - 1 ), RangeError );
+			assert.throws( () => lod.setGroupSize( 1, Infinity ), RangeError );
+			assert.throws( () => lod.setGroupSize( 1, 1, 0 ), RangeError );
+			lod.dispose();
+
+		} );
+
 		QUnit.test( 'reuses reset and selection passes and disposes both buffers', assert => {
 
 			const lod = new ProgressiveLights( options );
