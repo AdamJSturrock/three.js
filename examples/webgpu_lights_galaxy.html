@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<title>Asteria · Lighting a galaxy</title>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<link rel="icon" href="data:,">
+		<style>
+			* { box-sizing: border-box }
+			body { margin:0; background:#02040a; color:#f1f5fb; font:14px system-ui,sans-serif; overflow:hidden }
+			canvas { display:block; cursor:grab }
+			canvas:active { cursor:grabbing }
+			header, footer { position:fixed; inset:0 0 auto; display:flex; justify-content:space-between; align-items:flex-start; padding:30px 3vw 68px; background:linear-gradient(#01030bba,transparent); pointer-events:none }
+			h1 { font-weight:500; font-size:22px; margin:0; letter-spacing:.19em }
+			small, dt, #timing { color:#a2b3cc; font:11px ui-monospace,monospace; letter-spacing:.09em; text-transform:uppercase }
+			small { display:block; margin-top:6px }
+			dl { display:flex; gap:3vw; margin:0; text-align:right }
+			dd { margin:4px 0 0; font-size:21px; font-variant-numeric:tabular-nums }
+			dd#factor { color:#95e6dc }
+			footer { inset:auto 0 0; flex-direction:column; align-items:center; padding:58px 12px 20px; background:linear-gradient(transparent,#020511e0); gap:12px }
+			nav { display:flex; flex-wrap:wrap; justify-content:center; gap:3px; border:1px solid #a7ceef35; padding:5px; background:#0b1121dc; border-radius:22px; pointer-events:auto; backdrop-filter:blur(18px) }
+			select { border:0; color:inherit; background:transparent; padding:0; font:inherit; cursor:pointer; pointer-events:auto; text-align:right; color-scheme:dark }
+			option { color:#f4f7fe; background:#0b1121 }
+			button { font:500 13px system-ui; padding:10px 15px; border:none; border-radius:18px; background:transparent; color:#dee9fa; cursor:pointer }
+			button:hover { background:#93aecc30 }
+			[aria-pressed=true], [aria-pressed=true]:hover { color:#05171a; background:#b8f5e8 }
+			#caption { text-align:center; text-shadow:0 1px 5px #000; color:#d4deef; font-size:13px }
+			#timing { padding-bottom:3px; font-variant-numeric:tabular-nums }
+			#hint { position:fixed; inset:48% 0 auto; text-align:center }
+			#divide { position:fixed; inset:0; pointer-events:none }
+			#divide span { position:absolute; top:24%; background:#05111ed9; padding:8px; border-radius:6px; font-size:12px }
+			#divide span:first-child { left:3% }
+			#divide span:nth-child(2) { right:3% }
+			#bar { position:absolute; top:14%; height:56%; width:1px; background:#effaffad; left:50% }
+			#split { pointer-events:auto; position:absolute; top:69%; width:100%; margin:0; accent-color:#b8f5e8; cursor:ew-resize }
+			body.clean header,body.clean footer { display:none }
+			@media(max-width:720px){
+				header { padding:15px 14px; flex-direction:column; gap:16px }
+				h1 { font-size:17px } small { display:none } dl { gap:18px;text-align:left } dt,#timing { font-size:10px } dd { font-size:16px }
+				footer { gap:7px; padding-bottom:10px } button { padding:8px 10px;font-size:12px } nav { max-width:440px }
+			}
+		</style>
+	</head>
+	<body>
+		<header>
+			<div><h1>ASTERIA</h1><small>Spiral galaxy · WebGPU</small></div>
+			<dl>
+				<div><dt>Stars</dt><dd><select id="population" aria-label="Moving stars">
+					<option value="1">1,000,000</option><option value="2">2,000,000</option>
+					<option value="4">4,000,000</option><option value="8">8,000,000</option>
+				</select></dd></div>
+				<div><dt>Lit cells</dt><dd id="cells">…</dd></div>
+				<div><dt>Avg. per cell</dt><dd id="factor">…</dd></div>
+			</dl>
+		</header>
+		<div id="divide" hidden><span>Unmerged dust</span><span>Merged dust</span><i id="bar"></i><input type="range" id="split" aria-label="Lighting split" min="0" max="100" value="50"></div>
+		<footer>
+			<div id="caption"></div>
+			<nav>
+				<button id="pause" aria-label="Pause or resume motion">Pause</button>
+				<button id="beauty">Galaxy</button>
+				<button id="grid">Grid</button>
+				<button id="merged">Merged</button>
+				<button id="dust">Dust light</button>
+				<button id="smooth" aria-pressed="true">Smooth</button>
+				<button id="compare">Compare</button>
+				<button id="fly">Fly through</button>
+				<button id="reset">Reset</button>
+			</nav>
+			<div id="timing">Preparing the first frame</div>
+		</footer>
+		<div role="status" id="hint">Preparing the stars…</div>
+		<script type="importmap">
+			{
+				"imports": {
+					"three": "../build/three.webgpu.js",
+					"three/webgpu": "../build/three.webgpu.js",
+					"three/tsl": "../build/three.tsl.js",
+					"three/addons/": "./jsm/"
+				}
+			}
+		</script>
+		<script type="module">
+			import * as THREE from 'three/webgpu';
+			import {
+				attributeArray, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
+				instancedArray, mix, pass, positionLocal, positionWorld, screenUV, sin, smoothstep,
+				texture, texture3D, textureStore, ivec3, storage, uint, uniform, uv, varying, vec3, vec4
+			} from 'three/tsl';
+			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+			import { ManyLights } from 'three/addons/lighting/ManyLights.js';
+			import { LightBins } from 'three/addons/lighting/LightBins.js';
+			import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+
+			const query = new URLSearchParams( location.search );
+			const el = id => document.getElementById( id );
+			const population = el( 'population' );
+			population.value = [ '1', '2', '4', '8' ].includes( query.get( 'millions' ) ) ? query.get( 'millions' ) : '1';
+			const count = Number( population.value ) * 1000000;
+			const gain = 1000000 / count;
+			population.onchange = () => {
+
+				query.set( 'millions', population.value );
+				location.search = query.toString();
+
+			};
+
+			const scene = new THREE.Scene();
+			const camera = new THREE.PerspectiveCamera( 41, 1, 0.05, 1350 );
+			camera.up.set( 0.24, 1, 0 ).normalize();
+			const renderer = new THREE.WebGPURenderer();
+			renderer.toneMapping = THREE.ACESFilmicToneMapping;
+			scene.background = new THREE.Color( 0x03050d );
+			const controls = new OrbitControls( camera, renderer.domElement );
+			controls.minDistance = 1;
+			controls.maxDistance = 680;
+			controls.enableDamping = true;
+			const timer = new THREE.GPUTimer( renderer );
+			const time = uniform( 0 ), focal = uniform( 1 ), opacity = uniform( 1 );
+			const collapse = uniform( 0 ), tracers = uniform( 0 );
+			const split = uniform( 0.5 ), dustPower = uniform( 1 );
+			const binSize = 4;
+			const min = new THREE.Vector3( - 112, - 16, - 112 );
+			const max = new THREE.Vector3( 112, 16, 112 );
+			const half = Math.PI, turn = 2 * half;
+			let seed = 851009;
+
+			function random() {
+
+				seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0;
+				return seed / 4294967296;
+
+			}
+
+			function noise() {
+
+				return random() + random() + random() + random() - 2;
+
+			}
+
+			// Orbits are seeded once. The GPU moves the stars and bins the same
+			// positions the vertex shader uses. Keep every orbit inside the box.
+			const orbits = new Float32Array( count * 4 );
+			const colours = new Float32Array( count * 4 );
+			const palette = [ 0xffb463, 0xffdea6, 0xfff2da, 0x6bc8ff, 0x528bff, 0xa3ceff, 0xe975b4, 0x7362e4 ].map( c => new THREE.Color( c ) );
+
+			for ( let i = 0; i < count; i ++ ) {
+
+				const component = random();
+				const bulge = component < 0.105;
+				const field = component > 0.785;
+				const u = random(), v = random();
+				const r = bulge ? 0.24 + 22 * u ** 1.17 : 6 + 101 * ( 0.15 * u + 0.85 * ( u + v ) * 0.5 );
+				const arm = Math.floor( random() * 4 );
+				const braid = Math.sin( r * 0.137 + arm * 8.2 ) * 0.114 + Math.sin( r * 0.5 + arm ) * 0.036 + Math.sin( r * 1.35 ) * 0.009;
+				const lane = random() < 0.24;
+				const spread = noise() * ( 0.18 + 1.4 / r ) * ( lane ? 0.38 : 1 );
+				const phase = arm * half / 2 + 3.7 * Math.log( 1 + r / 14 ) + braid + spread + ( lane ? 0.36 + Math.cos( r * 0.24 + arm ) * 0.08 : 0 );
+				const theta = bulge || field ? random() * turn : phase;
+				const h = noise() * ( bulge ? 3.8 : field ? 4.5 : 0.86 + 0.014 * r );
+				const hot = random(), spark = random() ** 14;
+				const knot = Math.sin( r * 0.31 + arm * 6.8 ) + Math.sin( r * 1.21 - 2 * arm ) * 0.45;
+				const warm = bulge || r < 18 + 21 * random() || lane && random() < 0.34;
+				const index = warm ? ( hot < 0.46 ? 0 : hot < 0.78 ? 1 : 2 ) :
+					knot > 0.86 && hot < 0.56 ? 6 : ( hot < 0.18 ? 7 : hot < 0.37 ? 3 : hot < 0.76 ? 4 : 5 );
+				const tint = palette[ index ];
+				const energy = gain * ( 0.084 + 0.43 * random() ** 3 + 1.28 * spark ) *
+					( field ? 0.32 : bulge ? 0.33 : 0.63 + 0.36 * knot );
+				const j = i * 4;
+				orbits[ j ] = r;
+				orbits[ j + 1 ] = theta;
+				orbits[ j + 2 ] = h;
+				orbits[ j + 3 ] = random() * turn;
+				colours[ j ] = tint.r * energy;
+				colours[ j + 1 ] = tint.g * energy;
+				colours[ j + 2 ] = tint.b * energy;
+				colours[ j + 3 ] = spark;
+
+			}
+
+			const seedData = instancedArray( orbits, 'vec4' ).toReadOnly();
+			const colorData = instancedArray( colours, 'vec4' ).toReadOnly();
+			const moved = attributeArray( count, 'vec4' );
+			const positions = storage( moved.value, 'vec4', count ).toReadOnly();
+			const advance = Fn( () => {
+
+				const p = seedData.element( instanceIndex ).toVar();
+				// Outer arms wind toward increasing angles. Rotate the other way so they trail.
+				// Bound the extra inner rotation to keep the illustration readable over time.
+				const shear = time.div( time.add( 32 ) ).mul( 1.6 );
+				const angle = p.y.sub( time.mul( 0.062 ) ).sub( shear.mul( p.x.div( 108 ).oneMinus() ) );
+				const y = p.z.add( sin( time.mul( 0.21 ).add( p.w ) ).mul( 0.42 ) );
+				moved.element( instanceIndex ).assign( vec4( cos( angle ).mul( p.x ), y, sin( angle ).mul( p.x ), 1 ) );
+
+			} )().compute( count ).setName( 'Stellar orbits' );
+
+			const star = i => ( { position: positions.element( i ).xyz, intensity: colorData.element( i ).rgb } );
+			const bins = new LightBins( { min, max, count, emitter: star, spacing: binSize, maxIntensity: 2.1 * gain } );
+			const settings = { min, max, spacing: 2.5, radius: 5 };
+			const grid = new ManyLights( { ...settings, count: bins.count, emitter: bins.emitter, maxIntensity: 640 } );
+			// Retain individual source positions inside a small camera-local sphere.
+			// The 8-unit margin covers both the cutoff and trilinear interpolation.
+			const eye = uniform( new THREE.Vector3() );
+			const localEmitter = i => {
+
+				const s = star( i );
+				return { position: s.position, intensity: s.position.distance( eye ).lessThan( 26 ).select( s.intensity, vec3( 0 ) ) };
+
+			};
+
+			const local = new ManyLights( { ...settings, count, emitter: localEmitter, maxIntensity: 2.1 * gain } );
+			const useLocal = uniform( 0 );
+			const values = attributeArray( bins.count, 'float' );
+			const census = Fn( () => {
+
+				values.element( instanceIndex ).assign( bins.emitter( instanceIndex ).intensity.length() );
+
+			} )().compute( bins.count ).setName( 'Occupied cells' );
+
+			// A camera-facing triangle covers a smoothly filtered point, even when
+			// its physical radius is smaller than a pixel. Preserve integrated flux.
+			const triangle = new THREE.BufferGeometry();
+			triangle.setAttribute( 'position', new THREE.Float32BufferAttribute( [ - 1.732051, - 1, 0, 1.732051, - 1, 0, 0, 2, 0 ], 3 ) );
+			triangle.setAttribute( 'uv', new THREE.Float32BufferAttribute( [ - 1.732051, - 1, 1.732051, - 1, 0, 2 ], 2 ) );
+
+
+			function lights( amount, center, rgb, radius, rays = false ) {
+
+				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false } );
+				const pixel = cameraViewMatrix.mul( vec4( center, 1 ) ).z.negate().max( 0.001 ).div( focal );
+				const size = radius.div( pixel ).min( rays ? 8 : 5 );
+				const area = size.pow2().add( 0.64 );
+				const offset = cameraWorldMatrix.mul( vec4( positionLocal, 0 ) ).xyz;
+				mat.positionNode = center.add( offset.mul( pixel.mul( area.sqrt() ).mul( rays ? 9 : 2.8 ) ) );
+				const energy = varying( rgb.mul( size.pow2().div( area ) ) );
+				const d = uv().dot( uv() );
+				let profile = d.mul( rays ? - 81 : - 7.84 ).exp();
+
+				if ( rays ) {
+
+					const axis = uv().x.abs().min( uv().y.abs() );
+					profile = profile.add( axis.mul( - 90 ).sub( d.mul( 6 ) ).exp().mul( 0.38 ) ).add( d.mul( - 7 ).exp().mul( 0.04 ) );
+
+				}
+
+				mat.colorNode = energy.mul( profile );
+				const mesh = new THREE.Mesh( triangle, mat );
+				mesh.count = amount;
+				mesh.frustumCulled = false;
+				scene.add( mesh );
+
+				return mesh;
+
+			}
+
+			const id = instanceIndex;
+			const source = star( id );
+			const cell = source.position.sub( vec3( min ) ).div( binSize ).floor();
+			const key = uint( cell.z.mul( 8 ).add( cell.y ).mul( 56 ).add( cell.x ) );
+			const group = bins.emitter( key );
+			const current = mix( source.position, group.position, collapse );
+			const sparkle = colorData.element( id ).w;
+			const points = lights( count, current, source.intensity.mul( opacity ).mul( 0.6 ), sparkle.mul( 0.103 ).add( 0.043 ) );
+			const beacon = bins.emitter( id );
+			const strength = beacon.intensity.length();
+			const markers = lights( bins.count, beacon.position, beacon.intensity.div( strength.add( 0.001 ) ).mul( tracers ).mul( 2.1 ),
+				strength.add( 1 ).log2().mul( 0.085 ).add( 0.1 ) );
+			const brightId = instanceIndex.mul( 353 );
+			const glints = lights( Math.floor( count / 353 ), star( brightId ).position, star( brightId ).intensity.mul( 4.1 ).mul( opacity ), float( 0.24 ), true );
+			// A tiling, multi-octave density field. Independent of the light sources,
+			// so switching between the two injections leaves the dust in place.
+			function clouds() {
+
+				const n = 512;
+				const sum = new Float32Array( n * n );
+				const bytes = new Uint8Array( n * n );
+
+				for ( let size = 4; size <= 256; size *= 2 ) {
+
+					const field = Float32Array.from( { length: size ** 2 }, () => random() - 0.5 );
+					const at = ( x, y ) => field[ x % size + y % size * size ];
+					const weight = ( 4 / size ) ** 0.38;
+
+					for ( let i = 0; i < bytes.length; i ++ ) {
+
+						const x = i % n * size / n, y = Math.floor( i / n ) * size / n;
+						const a = Math.floor( x ), b = Math.floor( y );
+						const tx = THREE.MathUtils.smoothstep( x - a, 0, 1 ), ty = THREE.MathUtils.smoothstep( y - b, 0, 1 );
+						sum[ i ] += weight * ( ( 1 - ty ) * ( at( a, b ) * ( 1 - tx ) + at( a + 1, b ) * tx ) +
+							ty * ( at( a, b + 1 ) * ( 1 - tx ) + at( a + 1, b + 1 ) * tx ) );
+
+					}
+
+				}
+
+				for ( let i = 0; i < bytes.length; i ++ ) bytes[ i ] = Math.min( 255, Math.max( 0, 128 + 132 * sum[ i ] ) );
+				const map = new THREE.DataTexture( bytes, n, n, THREE.RedFormat );
+				map.wrapS = map.wrapT = THREE.RepeatWrapping;
+				map.minFilter = THREE.LinearMipmapLinearFilter;
+				map.magFilter = THREE.LinearFilter;
+				map.generateMipmaps = true;
+				map.needsUpdate = true;
+				return map;
+
+			}
+
+			const noiseMap = clouds();
+			const volume = new THREE.PlaneGeometry( 222, 222, 132, 132 ).rotateX( - half / 2 );
+			const pos = volume.attributes.position;
+
+			for ( let i = 0; i < pos.count; i ++ ) {
+
+				const x = pos.getX( i ), z = pos.getZ( i );
+				pos.setY( i, Math.sin( x / 9 + z / 12 ) * 0.87 + Math.cos( z / 4 ) * 0.3 );
+
+			}
+
+			const gas = new THREE.MeshBasicNodeMaterial( {
+				transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
+			} );
+			gas.forceSinglePass = true;
+			const dust = new THREE.Mesh( volume, gas );
+			dust.count = 5;
+			dust.frustumCulled = false;
+			const level = float( instanceIndex ).sub( 2 );
+			gas.positionNode = positionLocal.add( vec3( 0, level.mul( 1.45 ), 0 ) );
+			const st = positionWorld.xz.mul( 0.017 ).add( positionWorld.y.mul( 0.029 ) );
+			const cloud = texture( noiseMap, st ).r.mul( 0.68 ).add( texture( noiseMap, st.mul( 3.8 ) ).r.mul( 0.26 ) );
+			const density = cloud.pow( 3.3 ).mul( varying( level.abs().mul( - 0.26 ).add( 1 ) ) ).mul( dustPower );
+			const diffuse = volume => volume.irradiance( positionWorld, vec3( 0 ) );
+			// Filter at probe resolution, independent of viewport size and the number of
+			// dust layers. Four half-texel offsets give a separable tent in the disc.
+			const size = max.clone().sub( min ).divideScalar( settings.spacing ).ceil().addScalar( 1 );
+			const filtered = new THREE.Storage3DTexture( size.x, size.y, size.z );
+			filtered.type = THREE.HalfFloatType;
+			filtered.generateMipmaps = false;
+			const smoothing = uniform( query.get( 'smooth' ) === '0' ? 0 : 1 );
+			const filterDust = Fn( () => {
+
+				const i = instanceIndex;
+				const pixel = ivec3( i.mod( uint( size.x ) ), i.div( uint( size.x ) ).mod( uint( size.y ) ), i.div( uint( size.x * size.y ) ) );
+				const center = vec3( pixel ).mul( settings.spacing ).add( vec3( min ) ).toVar();
+				const sample = ( x, z ) => grid.irradiance( center.add( vec3( x, 0, z ).mul( settings.spacing / 2 ) ), vec3( 0 ) );
+				const tent = sample( - 1, - 1 ).add( sample( 1, - 1 ) ).add( sample( - 1, 1 ) ).add( sample( 1, 1 ) ).mul( 0.25 );
+				textureStore( filtered, pixel, vec4( tent, 1 ) );
+
+			} )().compute( size.x * size.y * size.z ).setName( 'Dust smoothing' );
+			const coords = positionWorld.sub( vec3( min ) ).div( settings.spacing ).add( 0.5 ).div( vec3( size ) );
+			const dustLight = mix( diffuse( grid ), texture3D( filtered, coords, 0 ).rgb, smoothing );
+			const tint = density.mul( 0.12 );
+			const near = smoothstep( 7, 17, positionWorld.distance( eye ) ).oneMinus().mul( useLocal );
+			const mergedGas = mix( dustLight, diffuse( local ), near ).mul( tint );
+			gas.colorNode = mergedGas;
+			scene.add( dust );
+
+			const edges = new THREE.EdgesGeometry( new THREE.BoxGeometry( binSize, binSize, binSize ) );
+			const lines = new THREE.LineBasicNodeMaterial( { transparent: true, opacity: 0.021, blending: THREE.AdditiveBlending, depthWrite: false } );
+			const center = beacon.position.sub( vec3( min ) ).div( binSize ).floor().add( 0.5 ).mul( binSize ).add( vec3( min ) );
+			lines.positionNode = center.add( positionLocal.mul( smoothstep( 0, 0.05, strength ) ) );
+			lines.colorNode = varying( mix( vec3( 0.07, 0.45, 0.71 ), vec3( 1, 0.59, 0.17 ), hash( id ).pow( 6 ) ) );
+			const boxes = new THREE.LineSegments( edges, lines );
+			boxes.count = bins.count;
+			boxes.frustumCulled = false;
+			scene.add( boxes );
+
+			const pipeline = new THREE.RenderPipeline( renderer );
+			const beauty = pass( scene, camera ).getTextureNode();
+			pipeline.outputNode = beauty.add( bloom( beauty, 0.52, 0.52, 0.28 ) );
+
+			let mode = 'beauty', frozen = false, comparing = false, flying = false, dustOn = true;
+			let seconds = 0, flightTime = 0, amount = 0, raw, dirty = true;
+			const lastEye = new THREE.Vector3( Infinity, 0, 0 );
+			let running = false, nextCount = 0, reading = false, occupied = 0;
+			const info = {
+				beauty: 'Drag to orbit · Scroll to zoom · H hides controls',
+				grid: 'The cells stay still as the stars cross their boundaries.',
+				merged: 'One point per lit cell, placed by brightness and sized by combined intensity.'
+			};
+
+			function resize() {
+
+				renderer.setPixelRatio( Math.min( devicePixelRatio, 1920 / innerWidth, 1200 / innerHeight ) );
+				renderer.setSize( innerWidth, innerHeight );
+				camera.aspect = innerWidth / innerHeight;
+				camera.updateProjectionMatrix();
+				focal.value = renderer.domElement.height * camera.projectionMatrix.elements[ 5 ] / 2;
+
+			}
+
+			function home() {
+
+				controls.target.set( 0, 0, 0 );
+
+				camera.position.set( 0.09, 0.64, 0.77 ).setLength( Math.max( 297, 347 / camera.aspect ) );
+				controls.update();
+
+			}
+
+			function interfaceState() {
+
+				for ( const id of Object.keys( info ) ) el( id ).setAttribute( 'aria-pressed', mode === id );
+				el( 'pause' ).textContent = frozen || comparing ? 'Play' : 'Pause';
+				el( 'smooth' ).setAttribute( 'aria-pressed', !! smoothing.value );
+				el( 'smooth' ).disabled = ! dustOn;
+				el( 'dust' ).setAttribute( 'aria-pressed', dustOn );
+				el( 'fly' ).setAttribute( 'aria-pressed', flying );
+				el( 'compare' ).setAttribute( 'aria-pressed', comparing );
+				el( 'divide' ).hidden = ! comparing;
+				el( 'caption' ).textContent = comparing ? 'Frozen at the same instant · Drag to compare the light on the dust' : info[ mode ];
+				controls.enabled = ! flying;
+
+			}
+
+			function compare( active ) {
+
+				if ( active === comparing ) return;
+				comparing = active;
+				if ( comparing ) {
+
+					mode = 'beauty';
+					flying = false;
+					dustOn = true;
+					amount = 0;
+					raw ??= new ManyLights( { ...settings, count, emitter: star, maxIntensity: 2.1 * gain } );
+					gas.colorNode = mix( diffuse( raw ), dustLight, screenUV.x.greaterThanEqual( split ).select( 1, 0 ) ).mul( tint );
+					dirty = true;
+
+				} else {
+
+					gas.colorNode = mergedGas;
+
+				}
+
+				gas.needsUpdate = true;
+				interfaceState();
+
+			}
+
+			function choose( value ) {
+
+				compare( false );
+				mode = value;
+				interfaceState();
+
+			}
+
+			function reset() {
+
+				flying = false;
+				dustOn = true;
+				seconds = 0;
+				dirty = true;
+				frozen = false;
+				choose( 'beauty' );
+				home();
+
+			}
+
+			function actions() {
+
+				for ( const id of Object.keys( info ) ) el( id ).onclick = () => choose( id );
+				el( 'reset' ).onclick = reset;
+				el( 'compare' ).onclick = () => compare( ! comparing );
+				el( 'pause' ).onclick = () => {
+
+					if ( comparing ) {
+
+						compare( false );
+						frozen = false;
+
+					} else {
+
+						frozen = ! frozen;
+
+					}
+
+					interfaceState();
+
+				};
+
+				el( 'smooth' ).onclick = () => {
+
+					smoothing.value = 1 - smoothing.value;
+					if ( smoothing.value ) renderer.compute( filterDust );
+					interfaceState();
+
+				};
+
+				el( 'dust' ).onclick = () => {
+
+					compare( false );
+					dustOn = ! dustOn;
+					dirty = true;
+					interfaceState();
+
+				};
+
+				el( 'split' ).oninput = event => {
+
+					split.value = event.target.valueAsNumber / 100;
+					el( 'bar' ).style.left = event.target.value + '%';
+
+				};
+
+				el( 'fly' ).onclick = () => {
+
+					compare( false );
+					flying = ! flying;
+					flightTime = 0;
+					if ( flying ) {
+
+						frozen = false;
+						home();
+
+					}
+
+					interfaceState();
+
+				};
+
+				window.addEventListener( 'keydown', e => {
+
+					if ( e.key.toLowerCase() === 'h' ) document.body.classList.toggle( 'clean' );
+					if ( e.key === 'Escape' ) reset();
+
+				} );
+				window.addEventListener( 'resize', resize );
+
+			}
+
+			function countBins() {
+
+				reading = true;
+				renderer.compute( census );
+				return renderer.getArrayBufferAsync( values.value ).then( buffer => {
+
+					const a = new Float32Array( buffer );
+					let total = 0;
+					for ( let i = 0; i < a.length; i ++ ) if ( a[ i ] > 0 ) total ++;
+					occupied = total;
+					el( 'cells' ).textContent = total.toLocaleString( 'en-US' );
+					el( 'factor' ).textContent = total ? ( count / total ).toFixed( 1 ) : '–';
+					reading = false;
+
+				} );
+
+			}
+
+			function frame( dt ) {
+
+				if ( ! frozen && ! comparing ) {
+
+					seconds += dt;
+					flightTime += dt;
+					dirty = true;
+
+				}
+
+				if ( flying ) {
+
+					const p = Math.min( 1, flightTime / 26 );
+					const k = Math.sin( half * p ) ** 2;
+					const d = Math.max( 297, 347 / camera.aspect ) / 297;
+					camera.position.set( 26.6 * d - k * 68, 2.5 + 186 * d * ( 1 - k ) ** 2,
+						( 226 * d * ( 1 - k ) + 25 * k ) * Math.cos( p * turn * 0.52 ) );
+					controls.target.set( - 22 * k, 0, - 27 * k );
+					camera.lookAt( controls.target );
+					if ( p === 1 ) {
+
+						flying = false;
+						interfaceState();
+
+					}
+
+				} else {
+
+					controls.update();
+
+				}
+
+				const goal = mode === 'merged' ? 1 : 0;
+				amount += Math.sign( goal - amount ) * Math.min( Math.abs( goal - amount ), dt * 1.4 );
+				collapse.value = THREE.MathUtils.smoothstep( amount, 0, 1 );
+				opacity.value = ( 1 - THREE.MathUtils.smoothstep( amount, 0.32, 0.95 ) ) * ( comparing ? 0.045 : mode === 'grid' ? 0.46 : 1 );
+				tracers.value = mode === 'grid' ? 0.48 : THREE.MathUtils.smoothstep( amount, 0.45, 1 );
+				points.visible = glints.visible = opacity.value > 0;
+				markers.visible = tracers.value > 0;
+				boxes.visible = mode === 'grid';
+				dustPower.value = comparing ? 1.5 : mode === 'grid' ? 0.16 : 1 - 0.82 * amount;
+				dust.visible = dustOn;
+				if ( dirty ) {
+
+					time.value = seconds;
+					renderer.compute( advance );
+					bins.update( renderer );
+					if ( dustOn ) {
+
+						grid.update( renderer );
+						if ( smoothing.value ) renderer.compute( filterDust );
+
+					}
+
+					if ( comparing ) raw.update( renderer );
+					dirty = false;
+
+				}
+
+				const active = ! comparing && dustOn && Math.abs( camera.position.y ) < 34 && camera.position.length() < 130;
+				useLocal.value = active ? 1 : 0;
+				if ( active && ( ! frozen || ! lastEye.equals( camera.position ) ) ) {
+
+					eye.value.copy( camera.position );
+					lastEye.copy( camera.position );
+					local.update( renderer );
+
+				}
+
+				pipeline.render();
+
+			}
+
+			async function init() {
+
+				if ( ! navigator.gpu || ! await navigator.gpu.requestAdapter() ) throw new Error( 'Hardware WebGPU is required. Open in a WebGPU browser.' );
+				await renderer.init();
+				document.body.appendChild( renderer.domElement );
+				resize();
+				home();
+				actions();
+				choose( Object.hasOwn( info, query.get( 'view' ) ) ? query.get( 'view' ) : 'beauty' );
+				if ( query.has( 'clean' ) ) document.body.classList.add( 'clean' );
+				if ( query.has( 'time' ) ) {
+
+					seconds = Number( query.get( 'time' ) ) || 0;
+					frozen = true;
+
+				}
+
+				amount = mode === 'merged' ? 1 : 0;
+				interfaceState();
+				frame( 0 );
+				await countBins();
+				el( 'hint' ).hidden = true;
+				el( 'timing' ).textContent = 'WebGPU · ' + bins.count.toLocaleString( 'en-US' ) + ' grid cells';
+				if ( query.has( 'benchmark' ) ) {
+
+					window.galaxy = {
+						renderer, timer, frame, countBins, camera, controls, bins, positions, colorData, count, smoothing,
+						get nearby() {
+
+							return useLocal.value;
+
+						},
+						get occupied() {
+
+							return occupied;
+
+						},
+						get seconds() {
+
+							return seconds;
+
+						}
+					};
+					return;
+
+				}
+
+				let last = performance.now(), mark = last, frames = 0, sum = 0, samples = 0;
+				renderer.setAnimationLoop( async () => {
+
+					if ( running ) return;
+					running = true;
+					const now = performance.now();
+					const dt = Math.min( 0.05, ( now - last ) / 1000 );
+					last = now;
+					const measure = frames % 8 === 0;
+					if ( measure ) timer.begin();
+					frame( dt );
+					if ( measure ) timer.end().then( result => {
+
+						if ( result ) {
+
+							sum += result.delta;
+							samples ++;
+
+						}
+
+					} );
+
+					if ( now >= nextCount && ! reading && ! comparing && ! frozen ) {
+
+						nextCount = now + 750;
+						countBins();
+
+					}
+
+					frames ++;
+					if ( now - mark >= 900 ) {
+
+						el( 'timing' ).textContent = Math.round( frames * 1000 / ( now - mark ) ) + ' FPS' +
+							( samples ? ' · ' + ( sum / samples ).toFixed( 1 ) + ' ms GPU' : '' ) + ( comparing || frozen ? ' · Frozen' : useLocal.value ? ' · Nearby detail' : ' · Merged light' );
+						mark = now;
+						frames = sum = samples = 0;
+
+					}
+
+					await renderer.backend.device.queue.onSubmittedWorkDone();
+					running = false;
+
+				} );
+
+			}
+
+			init().catch( error => {
+
+				el( 'hint' ).textContent = error.message;
+				console.error( error );
+
+			} );
+		</script>
+	</body>
+</html>

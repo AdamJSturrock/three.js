@@ -369,6 +369,7 @@
 		"webgpu_lights_clustered_city",
 		"webgpu_lights_custom",
 		"webgpu_lights_dynamic",
+		"webgpu_lights_galaxy",
 		"webgpu_lights_ies_spotlight",
 		"webgpu_lights_many",
 		"webgpu_lights_phong",
