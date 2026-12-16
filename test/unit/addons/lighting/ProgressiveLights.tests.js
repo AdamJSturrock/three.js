@@ -1,5 +1,5 @@
 import { PerspectiveCamera } from 'three/webgpu';
-import { Fn, If, attributeArray, float, instanceIndex, uniform, uvec2, vec3, vec4 } from 'three/tsl';
+import { Fn, If, attributeArray, float, instanceIndex, uniform, uvec2, uvec4, vec3, vec4 } from 'three/tsl';
 import { ProgressiveLights } from '../../../../examples/jsm/lighting/ProgressiveLights.js';
 import { rawComputeTest } from '../../src/nodes/tsl/gpu-raw-test-utils.js';
 
@@ -210,6 +210,108 @@ export default QUnit.module( 'Addons', () => {
 				await read( 0, members );
 				await read( 700, 1 );
 				await read( 0, members );
+
+			} finally {
+
+				sample.dispose();
+				ids.value.dispose();
+				flux.value.dispose();
+				lod.dispose();
+
+			}
+
+		} );
+
+		QUnit.test( 'rejects oversized leaf groups and missing leaf emitters', assert => {
+
+			const nested = { ...options, members: 2, member: options.emitter };
+			assert.throws( () => new ProgressiveLights( { ...nested, leaves: 1001, leaf: options.emitter } ), RangeError );
+			assert.throws( () => new ProgressiveLights( { ...nested, leaves: 1000 } ), RangeError );
+
+		} );
+
+		rawComputeTest( 'splits just the closest subgroup of a 400 billion-source catalogue', {}, async ( { assert, renderer } ) => {
+
+			if ( ! renderer.backend.isWebGPUBackend ) {
+
+				assert.ok( true, 'WebGPU required for indirect draws' );
+				return;
+
+			}
+
+			const camera = new PerspectiveCamera( 90, 1, 0.01, 1000 );
+			const members = 400;
+			const leaves = 1000;
+			const capacity = members - 1 + leaves;
+			const lod = new ProgressiveLights( {
+				count: 1000000, members, leaves, detail: 1, leafDetail: 0.01, spacing: 2,
+				emitter: i => ( {
+					position: vec3( 0, 0, i.equal( 999999 ).select( - 0.1, 800 ) ),
+					intensity: vec3( 1 )
+				} ),
+				member: ( id, child, parent ) => ( {
+					position: vec3( 0, 0, child.equal( 399 ).select( - 0.1, - 20 ) ),
+					intensity: parent.intensity
+				} ),
+				leaf: ( id, child, leaf, group ) => ( { position: group.position, intensity: group.intensity } )
+			} );
+
+			const live = uniform( 0, 'uint' );
+			const ids = attributeArray( capacity, 'uvec4' );
+			const flux = attributeArray( capacity, 'float' );
+			const sample = Fn( () => {
+
+				If( instanceIndex.lessThan( live ), () => {
+
+					const light = lod.emitter( instanceIndex );
+					ids.element( instanceIndex ).assign( uvec4( light.id, light.child, light.leaf, 0 ) );
+					flux.element( instanceIndex ).assign( light.intensity.x );
+
+				} );
+
+			} )().compute( capacity );
+
+			async function read( distance, expected ) {
+
+				camera.position.z = distance;
+				lod.update( renderer, camera, 1000 );
+				const draw = new Uint32Array( await renderer.getArrayBufferAsync( lod.indirect ) );
+				assert.deepEqual( Array.from( draw ), [ 3, expected, 0, 0 ] );
+				live.value = Math.min( draw[ 1 ], capacity );
+				renderer.compute( sample );
+
+				const data = new Uint32Array( await renderer.getArrayBufferAsync( ids.value ) );
+				const powers = new Float32Array( await renderer.getArrayBufferAsync( flux.value ) );
+				const catalogue = new Set();
+				let valid = true;
+				let total = 0;
+				for ( let j = 0; j < live.value; j ++ ) {
+
+					const parent = data[ 4 * j ];
+					const child = data[ 4 * j + 1 ];
+					const leaf = data[ 4 * j + 2 ];
+					if ( parent !== 999999 || child >= members || leaf >= leaves ) valid = false;
+					if ( child !== 399 && leaf !== 0 ) valid = false;
+					// Compose in JS since the catalogue ID exceeds a GPU uint.
+					catalogue.add( ( parent * members + child ) * leaves + leaf );
+					total += powers[ j ];
+
+				}
+
+				assert.ok( valid, 'only the closest subgroup can expand' );
+				assert.strictEqual( catalogue.size, expected );
+				assert.ok( catalogue.has( 399999600000 ), 'anchor of the final parent' );
+				if ( expected === capacity ) assert.ok( catalogue.has( 399999999999 ), 'final leaf' );
+				assert.ok( Math.abs( total - 1 ) < 0.01, 'one parent worth of flux at ' + distance );
+
+			}
+
+			try {
+
+				assert.strictEqual( lod.catalogueSize, 400000000000 );
+				await read( 0, capacity );
+				await read( 700, 1 );
+				await read( 0, capacity );
 
 			} finally {
 

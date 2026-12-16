@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 	<head>
-		<title>Asteria · Lighting a galaxy</title>
+		<title>Asteria · Cosmic explorer</title>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1">
 		<link rel="icon" href="data:,">
@@ -24,6 +24,7 @@
 			button { font:500 13px system-ui; padding:10px 15px; border:none; border-radius:18px; background:transparent; color:#dee9fa; cursor:pointer }
 			button:hover { background:#93aecc30 }
 			[aria-pressed=true], [aria-pressed=true]:hover { color:#05171a; background:#b8f5e8 }
+			#measure { color:#a6c6d9; font:11px ui-monospace,monospace; text-align:center }
 			#caption { text-align:center; text-shadow:0 1px 5px #000; color:#d4deef; font-size:13px }
 			#timing { padding-bottom:3px; font-variant-numeric:tabular-nums }
 			#hint { position:fixed; inset:48% 0 auto; text-align:center }
@@ -67,11 +68,61 @@
 				#galaxy-settings { top:101px; left:14px }
 				.gs-panel { width:min(302px,100vw - 28px) }
 			}
+					nav { max-width:calc(100vw - 24px); border-radius:20px; gap:2px }
+			nav button { padding:9px 10px; font-size:12px }
+			#home,#here,#web {color:#a0e7dc}
+			#web[aria-pressed=true] {color:#07131d}
+			#gs-direction { color:#b8f5e8; font-size:12px; margin:6px 0 10px }
+			@media(max-width:720px){ nav button {font-size:11px;padding:6px 8px} footer {padding:26px 6px 6px} #caption {font-size:11px} #timing {font-size:9px} #location {display:inline;font-size:10px} h1 {display:inline;margin-right:8px} dl {width:100%;justify-content:space-between} dd {font-size:14px} }
+
+			body.clean #survey { display:none }
+			#survey { position:fixed; inset:0; pointer-events:none; user-select:none; color:#b8f5e8; z-index:1; visibility:hidden }
+			#survey svg { position:absolute; inset:0; filter:drop-shadow(0 1px 2px #000) }
+			#survey-distance { font:11px ui-monospace,monospace;color:#b8f5e8;margin-top:6px }
+			#survey-card { position:absolute; left:0; top:0; width:min(226px,100vw - 24px); padding:13px 15px; border-radius:14px; border:1px solid #b8f5e846; background:linear-gradient(118deg,#102035f5,#080f20ea); box-shadow:0 6px 25px #01071640; overflow-wrap:anywhere }
+			#survey-kind { color:#a4e7dc; font:10px/1.4 ui-monospace,monospace; letter-spacing:.12em; text-transform:uppercase; padding-right:25px }
+			#survey-title { margin:4px 0 0; padding-right:18px; font:500 18px/1.25 system-ui,sans-serif; color:#f3f7ff; font-variant-numeric:tabular-nums }
+			#survey-description:not(:empty) { margin-top:5px; font:12px/1.45 system-ui,sans-serif; color:#c1d1e8 }
+			#survey button { pointer-events:auto; touch-action:manipulation }
+			#survey button:focus-visible { outline:2px solid #b8f5e8; outline-offset:2px }
+			#survey-close { position:absolute; right:2px; top:2px; padding:0; width:36px; height:36px; font:20px/1 system-ui; color:#c1d1e8 }
+			#lock { margin:8px 0 0 4px; padding:7px 9px; border:1px solid #b8f5e859; font-size:12px }
+			#survey-visit { margin-top:11px; padding:8px 13px; font-size:12px; background:#b8f5e8; color:#05171a }
+			#survey-visit:hover { background:#dcfff8 }
+			#survey-visit::after { content:'↗'; margin-left:8px }
+			@media(max-width:720px), (max-height:500px) {
+				#survey-card { width:min(201px,100vw - 24px); padding:10px 12px }
+				#survey-title { font-size:16px }
+				#survey-visit { margin-top:8px }
+			}
+			body.clean #explorer-log, body:has(#explorer-log[open]) #survey { display:none }
+			#explorer-log { position:fixed; z-index:3; top:96px; left:3vw; --log-offset:162px; font:500 13px system-ui,sans-serif; color:#dee9fa; pointer-events:none }
+			#explorer-log summary, #explorer-log section { pointer-events:auto; background:#0b1121ed; border:1px solid #a7ceef35; border-radius:20px; backdrop-filter:blur(18px) }
+			#explorer-log summary { list-style:none; display:flex; align-items:center; gap:7px; margin-left:var(--log-offset); width:max-content; padding:10px 14px; cursor:pointer; user-select:none }
+			#explorer-log summary::-webkit-details-marker { display:none }
+			#explorer-log summary svg { color:#b8f5e8 }
+			#explorer-log summary:hover, #explorer-log[open] summary { border-color:#b8f5e89c }
+			#explorer-log :focus-visible { outline:2px solid #b8f5e8; outline-offset:-2px }
+			#explorer-log section { width:min(302px,94vw); margin-top:7px; padding:8px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; max-height:calc(100vh - 160px); max-height:min(480px,100dvh - 160px) }
+			.log-head { display:flex; align-items:center; justify-content:space-between; padding:0 0 5px 8px; min-height:36px }
+			.log-head h2 { font:500 15px system-ui; margin:0 }
+			#log-clear { color:#a9e9dd; font-size:12px; padding:9px 10px }
+			#explorer-log p { margin:5px 8px 9px; font:13px/1.5 system-ui; color:#a2b3cc }
+			#log-places { list-style:none; margin:0; padding:0 }
+			#log-places li { display:flex; align-items:center; border-top:1px solid #a7ceef25; padding:2px 0 }
+			#log-places a { flex:1; min-width:0; padding:8px; border-radius:11px; color:#f1f5fb; text-decoration:none; overflow-wrap:anywhere }
+			#log-places a:hover { background:#93aecc25 }
+			#log-places span { display:block; font:10px/1.5 ui-monospace,monospace; letter-spacing:.09em; text-transform:uppercase; color:#a4e7dc }
+			#log-places button { flex:none; width:36px; height:36px; padding:0; font-size:18px; color:#a2b3cc }
+			@media(max-width:720px) {
+				#explorer-log { left:14px; top:101px }
+				#explorer-log section { width:min(302px,100vw - 28px) }
+			}
 		</style>
 	</head>
 	<body>
 		<header>
-			<div><h1>ASTERIA</h1><small>Spiral galaxy · WebGPU</small></div>
+			<div><h1>ASTERIA</h1><small id="location">Milky Way</small></div>
 			<dl>
 				<div><dt>Stars</dt><dd><select id="population" aria-label="Moving stars">
 					<option value="1">1,000,000</option><option value="2">2,000,000</option>
@@ -79,6 +130,7 @@
 					<optgroup label="Procedural catalogues">
 						<option value="20">20M procedural</option><option value="100">100M procedural</option>
 						<option value="1000">1B procedural</option>
+						<option value="100000">100B procedural</option><option value="400000">400B procedural</option>
 					</optgroup>
 				</select></dd></div>
 				<div><dt>Lit cells</dt><dd id="cells">…</dd></div>
@@ -89,19 +141,25 @@
 		<footer>
 			<div id="caption"></div>
 			<nav>
+				<button id="home">Home</button>
+				<button id="here">You are here</button>
+				<button id="web">Cosmic web</button>
 				<button id="pause" aria-label="Pause or resume motion">Pause</button>
 				<button id="auto">Auto LOD</button>
+				<button id="lodGrid" title="Overlay dust cells and the tracked group during Auto LOD">LOD grid</button>
 				<button id="beauty">Stars</button>
-				<button id="grid">Grid</button>
+				<button id="grid" title="View the world-space light bins">Grid</button>
 				<button id="merged">Merged</button>
 				<button id="clouds">Dust only</button>
 				<button id="dust">Dust light</button>
 				<button id="smooth" aria-pressed="true">Smooth</button>
 				<button id="compare">Compare</button>
 				<button id="zoom">Zoom in</button>
+				<button id="cinematic" title="Orbit the tracked object or the current view centre">Cinematic</button>
 				<button id="fly">Fly through</button>
-				<button id="reset">Reset</button>
+
 			</nav>
+			<div id="measure"></div>
 			<div id="timing">Preparing the first frame</div>
 		</footer>
 		<div role="status" id="hint">Preparing the stars…</div>
@@ -114,8 +172,11 @@
 				<input type="range" id="gs-twist" min="0.4" max="1.8" step="0.01" value="1">
 				<label for="gs-spread">Spread<output for="gs-spread" id="gs-spread-value"></output></label>
 				<input type="range" id="gs-spread" min="0.3" max="2" step="0.01" value="1">
+				<label for="gs-direction">Direction from above
+					<select id="gs-direction"><option value="ccw">Anticlockwise</option><option value="cw">Clockwise</option></select>
+				</label>
 				<label for="gs-speed">Orbit speed<output for="gs-speed" id="gs-speed-value"></output></label>
-				<input type="range" id="gs-speed" min="-2" max="2" step="0.05" value="1">
+				<input type="range" id="gs-speed" min="0" max="2" step="0.05" value="1">
 				<div class="gs-row gs-colours">
 					<label>Core<input type="color" id="gs-core" value="#ffb463"></label>
 					<label>Arms<input type="color" id="gs-armsColor" value="#528bff"></label>
@@ -131,6 +192,35 @@
 				<div role="status" id="gs-status"></div>
 			</div>
 		</details>
+				<div id="survey" hidden>
+			<svg aria-hidden="true" width="100%" height="100%" fill="none" stroke="currentColor">
+				<path id="survey-leader" stroke-opacity=".74"/>
+				<circle id="survey-anchor" r="2.25" fill="currentColor" stroke="none"/>
+				<g id="survey-reticle">
+					<circle r="10.5" stroke-opacity=".62"/>
+					<path d="M-16 0h9 M7 0h9 M0-16v9 M0 7v9"/>
+				</g>
+			</svg>
+			<section id="survey-card" aria-labelledby="survey-title">
+				<div aria-live="polite" aria-atomic="true">
+					<div id="survey-kind"></div>
+					<h2 id="survey-title"></h2>
+					<div id="survey-description"></div><div id="survey-distance"></div>
+				</div>
+				<button id="survey-visit" type="button" hidden></button>
+				<button id="lock" type="button">Track</button>
+				<button id="survey-close" type="button" aria-label="Stop tracking">×</button>
+			</section>
+		</div>
+		<details id="explorer-log">
+			<summary><svg width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v5h5 M3 8a7.5 7.5 0 1 1 .7 6 M10 6v4l3 2"/></svg>Log</summary>
+			<section aria-label="Exploration log">
+				<div class="log-head"><h2>Exploration log</h2><button type="button" id="log-clear">Clear log</button></div>
+				<p id="log-empty">Select a star or galaxy to save your first stop.</p>
+				<ol id="log-places"></ol>
+				<p id="log-memory" role="status" hidden>New visits are saved only in this tab.</p>
+			</section>
+		</details>
 		<script type="importmap">
 			{
 				"imports": {
@@ -144,9 +234,9 @@
 		<script type="module">
 			import * as THREE from 'three/webgpu';
 			import {
-				attributeArray, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
+				atan, If, atomicLoad, atomicMin, atomicStore, attributeArray, cameraViewMatrix, cameraWorldMatrix, cos, float, Fn, hash, instanceIndex,
 				instancedArray, mix, pass, positionGeometry, positionLocal, positionWorld, screenUV, sin, smoothstep,
-				texture, texture3D, textureStore, ivec3, storage, uint, uniform, uniformArray, uv, varying, vec3, vec4
+				texture, texture3D, textureStore, ivec3, storage, uint, uniform, uniformArray, uv, varying, vec2, vec3, vec4
 			} from 'three/tsl';
 			import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 			import { ProgressiveLights } from 'three/addons/lighting/ProgressiveLights.js';
@@ -156,13 +246,463 @@
 
 			const query = new URLSearchParams( location.search );
 			const el = id => document.getElementById( id );
-			const design = { arms: 4, twist: 1, spread: 1, speed: 1, core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
+			// Fictional survey. The hash selects styling only. Catalogue fields stay separate
+			// so matching names or 32-bit hash collisions never alias two sources.
+			const surveyRoots = 'Ael Bel Cor Del El Fen Gal Hal Ilyr Jun Kel Lor Mir Nov Or Pyr Quel Ryn Sol Tal Ul Ver Wyn Xel Ys Zan Cael Eos Nyx Vel Sil Aur'.split( ' ' );
+			const surveyEndings = 'a ae an ar as eon era es ia iel in ion is ora os un'.split( ' ' );
+			const surveyMiddles = 'ad al an ar av el en er eth il ir ol or os ul yn'.split( ' ' );
+			const surveyArmTitles = 'Arc Reach Veil Spur Ribbon Drift Tide Wake'.split( ' ' );
+			const surveyPalettes = {
+				Spiral: [
+					[ '#ffb463', '#528bff', '#e975b4' ], [ '#ffcb8a', '#68bbff', '#ff8f94' ],
+					[ '#ffbe87', '#767cef', '#f595cd' ], [ '#ffdfaf', '#668ef4', '#c77eff' ]
+				],
+				Elliptical: [
+					[ '#ffa46d', '#ffd49d', '#ffe2c1' ], [ '#ffb982', '#f4c49a', '#ffecd2' ],
+					[ '#ffb970', '#ffdda7', '#fff3d8' ], [ '#ffad86', '#ffc6a0', '#ffdbba' ]
+				],
+				Irregular: [
+					[ '#ffe7be', '#58caff', '#ff73a6' ], [ '#ffd09a', '#659aff', '#ff8cdc' ],
+					[ '#ffdfa1', '#85c4ff', '#f47484' ], [ '#ffdbba', '#79adff', '#ff90ae' ]
+				]
+			};
+
+			function surveyHash( x ) {
+
+				x = Math.imul( x ^ ( x >>> 16 ), 0x7feb352d );
+				x = Math.imul( x ^ ( x >>> 15 ), 0x846ca68b );
+				return ( x ^ ( x >>> 16 ) ) >>> 0;
+
+			}
+
+			function surveyCode( n, width ) {
+
+				return n.toString( 36 ).toUpperCase().padStart( width, '0' );
+
+			}
+
+			function galaxyProfile( id ) {
+
+				if ( id === 0 ) return { name: 'Milky Way', type: 'Spiral', arms: 4, twist: 1, spread: 1, speed: 1, direction: 'ccw', core: '#ffb463', armsColor: '#528bff', knots: '#e975b4' };
+
+				const h = surveyHash( id );
+				const shape = surveyHash( id + 0x9e3779b9 );
+				const motion = surveyHash( id + 0x243f6a88 );
+				const name = surveyRoots[ h & 31 ] + surveyMiddles[ ( h >>> 5 ) & 15 ] + surveyEndings[ ( h >>> 9 ) & 15 ] + ' G' + surveyCode( id, 4 );
+				const roll = h >>> 24;
+				const type = roll < 158 ? 'Spiral' : roll < 218 ? 'Elliptical' : 'Irregular';
+				const [ core, armsColor, knots ] = surveyPalettes[ type ][ ( h >>> 16 ) & 3 ];
+				const direction = motion & 1 ? 'cw' : 'ccw';
+
+				// Match the designer's ranges and slider increments. On the disc renderer,
+				// overlapping broad arms stand in for diffuse light in elliptical profiles.
+				let arms, twist, spread, speed;
+				if ( type === 'Spiral' ) {
+
+					arms = [ 2, 2, 2, 3, 3, 4, 4, 5 ][ shape & 7 ];
+					twist = ( 54 + ( shape >>> 8 & 255 ) % 122 ) / 100;
+					spread = ( 48 + ( shape >>> 16 ) % 76 ) / 100;
+					speed = ( 9 + ( motion >>> 1 ) % 19 ) / 20;
+
+				} else if ( type === 'Elliptical' ) {
+
+					arms = 8;
+					twist = ( 40 + shape % 18 ) / 100;
+					spread = ( 181 + ( shape >>> 16 ) % 20 ) / 100;
+					speed = ( 1 + ( motion >>> 1 ) % 5 ) / 20;
+
+				} else {
+
+					arms = 1 + shape % 3;
+					twist = ( 40 + ( shape >>> 8 & 255 ) % 40 ) / 100;
+					spread = ( 136 + ( shape >>> 16 ) % 65 ) / 100;
+					speed = ( 6 + ( motion >>> 1 ) % 25 ) / 20;
+
+				}
+
+				return { name, type, arms, twist, spread, speed, direction, core, armsColor, knots };
+
+			}
+
+			function armName( galaxyId, armIndex ) {
+
+				if ( galaxyId === 0 ) {
+
+					// The Sun's Orion Spur lies between Sagittarius and Perseus.
+					switch ( armIndex ) {
+
+						case 0: return 'Sagittarius Arm';
+						case 1: return 'Perseus Arm';
+						case 2: return 'Norma Arm';
+						case 3: return 'Scutum-Centaurus Arm';
+
+					}
+
+				}
+
+				const h = surveyHash( galaxyId + 0x85ebca6b ) + armIndex * 13;
+				return surveyRoots[ h & 31 ] + surveyEndings[ ( h >>> 5 ) & 15 ] + ' ' + surveyArmTitles[ h & 7 ];
+
+			}
+
+			function starName( galaxyId, seed, child, leaf ) {
+
+				const h = surveyHash( surveyHash( surveyHash( surveyHash( galaxyId ) ^ seed ) ^ child ) ^ leaf );
+				const shortName = surveyRoots[ h & 31 ] + surveyEndings[ ( h >>> 5 ) & 15 ];
+				return shortName + ' G' + surveyCode( galaxyId, 4 ) + '-' + surveyCode( seed, 4 ) + '-' + surveyCode( child, 2 ) + '-' + surveyCode( leaf, 2 );
+
+			}
+
+			// A fictional main sequence, with rounded anchors for subtype, K and solar radii.
+			// Scale reference: Pecaut & Mamajek, A Modern Mean Dwarf Stellar Color and
+			// Effective Temperature Sequence. The spark mapping is an artistic choice.
+			const surveyDwarfs = [
+				[ 'M7', 2700, 0.12 ], [ 'M5', 3100, 0.20 ], [ 'M3', 3400, 0.36 ],
+				[ 'M0', 3850, 0.59 ], [ 'K5', 4450, 0.70 ], [ 'K0', 5250, 0.82 ],
+				[ 'G2', 5750, 1.00 ], [ 'F5', 6550, 1.47 ], [ 'A5', 8100, 1.80 ],
+				[ 'A0', 9700, 2.20 ], [ 'B5', 15700, 3.40 ], [ 'B2', 20600, 4.10 ], [ 'B0', 31400, 7.20 ]
+			];
+
+			function stellarStats( galaxyId, seed, child, leaf, spark ) {
+
+				if ( galaxyId === 0 && seed === 0 && child === 0 && leaf === 0 ) return 'G2 V · 5,772 K · 1 R☉';
+
+				// Intrinsic spark is skewed towards zero. Vary siblings by stable catalogue
+				// address, never by apparent brightness, distance or exposure.
+				const h = surveyHash( surveyHash( surveyHash( surveyHash( galaxyId ) ^ seed ) ^ child ) ^ leaf );
+				const value = Number.isFinite( spark ) ? Math.min( 1, Math.max( 0, spark ) ) : 0;
+				const index = Math.pow( value, 0.24 ) * ( surveyDwarfs.length - 3 ) + 2 * h / 4294967296;
+				const i = Math.floor( index );
+				const [ type, kelvin, radius ] = surveyDwarfs[ i ];
+				const [ nextType, nextKelvin, nextRadius ] = surveyDwarfs[ i + 1 ];
+				const t = index - i;
+				const temperature = Math.round( ( kelvin + t * ( nextKelvin - kelvin ) ) / 50 ) * 50;
+				const size = Math.round( ( radius + t * ( nextRadius - radius ) ) * 100 ) / 100;
+				// Subtype numbers run down towards zero as temperature rises.
+				const start = Number( type[ 1 ] );
+				const end = Number( nextType[ 1 ] ) - ( type[ 0 ] === nextType[ 0 ] ? 0 : 10 );
+				const subtype = Math.round( start + t * ( end - start ) );
+				const spectral = subtype < 0 ? nextType[ 0 ] + ( 10 + subtype ) : type[ 0 ] + subtype;
+				return 'Model · ' + spectral + ' V · ' + temperature.toLocaleString( 'en-US' ) + ' K · ' + size + ' R☉';
+
+			}
+
+			function diameterOf( id ) {
+
+				if ( ! id ) return 100;
+				const h = surveyHash( id );
+				return Math.round( 68 + 156 * ( ( h >>> 9 ) % 256 / 255 ) ** 2 );
+
+			}
+
+			function galaxyStats( id ) {
+
+				const profile = galaxyProfile( id );
+				// Each visual radius unit stands for 1,000 light-years in the fictional
+				// survey. Home uses the familiar approximate diameter of the stellar disc.
+				const diameter = diameterOf( id );
+				const arms = profile.type === 'Spiral' ? ' · ' + profile.arms + ( profile.arms === 1 ? ' arm' : ' arms' ) : '';
+				return 'Model · ' + profile.type + arms + ' · ' + diameter + 'k ly across';
+
+			}
+
+			const survey = el( 'survey' );
+			const surveyCard = el( 'survey-card' );
+			const surveyLeader = el( 'survey-leader' );
+			const surveyAnchor = el( 'survey-anchor' );
+			const surveyReticle = el( 'survey-reticle' );
+			const surveyHeader = document.querySelector( 'header dl' );
+			const surveySettings = el( 'galaxy-settings' );
+			let surveyBounds, surveySide = '';
+
+			el( 'survey-close' ).onclick = () => clearTarget();
+			el( 'survey-visit' ).onclick = () => visitTarget();
+
+			const surveyObserver = new ResizeObserver( () => {
+
+	surveyBounds = null;
+
+} );
+			for ( const part of [ survey, surveyCard, surveyHeader, surveySettings, el( 'caption' ) ] ) {
+
+				if ( part ) surveyObserver.observe( part );
+
+			}
+
+			function trackTarget( data ) {
+
+				if ( data && pick ) rememberVisit( data );
+
+				if ( ! data ) {
+
+					survey.hidden = true;
+					survey.style.visibility = 'hidden';
+					surveySide = '';
+					return;
+
+				}
+
+				el( 'survey-title' ).textContent = data.title;
+				el( 'survey-kind' ).textContent = data.kind;
+				el( 'survey-description' ).textContent = data.description || '';
+				el( 'survey-visit' ).textContent = data.action || '';
+				el( 'survey-visit' ).hidden = ! data.action;
+				survey.hidden = false;
+				surveyBounds = null;
+
+			}
+
+			function positionTarget( x, y ) {
+
+				if ( survey.hidden ) return;
+				if ( ! Number.isFinite( x + y ) || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight ||
+					surveySettings?.open || document.body.classList.contains( 'clean' ) ) {
+
+					survey.style.visibility = 'hidden';
+					return;
+
+				}
+
+				// Read layout only on new selections, text reflow or a resized viewport.
+				if ( ! surveyBounds ) {
+
+					const card = surveyCard.getBoundingClientRect();
+					const settings = surveySettings?.getBoundingClientRect();
+					const log = el( 'explorer-log' ).querySelector( 'summary' ).getBoundingClientRect();
+					surveyBounds = {
+						w: card.width, h: card.height,
+						top: ( surveyHeader?.getBoundingClientRect().bottom || 0 ) + 10,
+						bottom: ( el( 'caption' )?.getBoundingClientRect().top || innerHeight ) - 10,
+						settingsRight: Math.max( settings?.right || 0, log.right ) + 10,
+						settingsBottom: Math.max( settings?.bottom || 0, log.bottom ) + 10
+					};
+
+				}
+
+				const { w, h, top, bottom, settingsRight, settingsBottom } = surveyBounds;
+				const clamp = ( v, a, b ) => Math.max( a, Math.min( b, v ) );
+				const margin = 12;
+				const room = { right: innerWidth - margin - x - w, left: x - margin - w, above: y - top - h, below: bottom - y - h };
+				// Prefer a sideways leader on desktop. Retain its side until the target approaches it.
+				if ( ! surveySide || room[ surveySide ] < 35 ) {
+
+					surveySide = room.right >= 70 ? 'right' : room.left >= 70 ? 'left' :
+						Object.keys( room ).reduce( ( a, b ) => room[ a ] >= room[ b ] ? a : b );
+
+				}
+
+				const horizontal = surveySide === 'right' || surveySide === 'left';
+				const dir = surveySide === 'right' || surveySide === 'below' ? 1 : - 1;
+				const gap = clamp( room[ surveySide ], 32, horizontal ? 92 : 68 );
+				let left = horizontal ? x + dir * gap - ( dir < 0 ? w : 0 ) : x - w * 0.4;
+				let upper = horizontal ? y - h * 0.5 - 38 : y + dir * gap - ( dir < 0 ? h : 0 );
+				left = clamp( left, margin, innerWidth - margin - w );
+				upper = clamp( upper, top, bottom - h );
+				if ( left < settingsRight && upper < settingsBottom ) {
+
+					if ( settingsBottom + h <= bottom ) upper = settingsBottom;
+					else left = Math.min( settingsRight, innerWidth - margin - w );
+
+				}
+
+				if ( upper + h > bottom || ! w ) {
+
+					survey.style.visibility = 'hidden';
+					return;
+
+				}
+
+				survey.style.visibility = 'visible';
+				surveyCard.style.transform = 'translate3d(' + left + 'px,' + upper + 'px,0)';
+				const side = x < left || x > left + w;
+				const ax = side ? ( x < left ? left : left + w ) : clamp( x, left + 18, left + w - 18 );
+				const ay = side ? clamp( upper + h * 0.45, upper + 15, upper + h - 15 ) : ( y < upper ? upper : upper + h );
+				const bx = side ? ax + Math.sign( x - ax ) * 15 : ax;
+				const by = side ? ay : ay + Math.sign( y - ay ) * 15;
+				const d = Math.hypot( bx - x, by - y ) || 1;
+				const sx = x + 12 * ( bx - x ) / d;
+				const sy = y + 12 * ( by - y ) / d;
+				surveyReticle.setAttribute( 'transform', 'translate(' + x + ' ' + y + ')' );
+				surveyLeader.setAttribute( 'd', 'M' + sx + ' ' + sy + ' L' + bx + ' ' + by + ' ' + ax + ' ' + ay );
+				surveyAnchor.setAttribute( 'cx', ax );
+				surveyAnchor.setAttribute( 'cy', ay );
+
+			}
+
+			const logPlace = ( () => {
+
+				const log = el( 'explorer-log' );
+				const summary = log.querySelector( 'summary' );
+				const settings = el( 'galaxy-settings' ).querySelector( 'summary' );
+				const list = el( 'log-places' );
+				const clear = el( 'log-clear' );
+				const storageKey = 'asteria.exploration.v1';
+				const places = [];
+				const limit = 80;
+
+				new ResizeObserver( () => {
+
+					if ( settings.offsetWidth ) log.style.setProperty( '--log-offset', ( settings.offsetWidth + 7 ) + 'px' );
+
+				} ).observe( settings );
+
+				function valid( place ) {
+
+					return place && [ 'key', 'kind', 'title', 'url' ].every( k => typeof place[ k ] === 'string' && place[ k ].length > 0 ) &&
+						place.url.startsWith( '?' ) && ! Array.from( place.url ).some( c => c.charCodeAt( 0 ) < 32 );
+
+				}
+
+				function render() {
+
+					el( 'log-empty' ).hidden = places.length !== 0;
+					clear.hidden = places.length === 0;
+					list.replaceChildren();
+					for ( const [ index, place ] of places.entries() ) {
+
+						const row = document.createElement( 'li' );
+						const link = document.createElement( 'a' );
+						const kind = document.createElement( 'span' );
+						const remove = document.createElement( 'button' );
+						link.setAttribute( 'href', place.url );
+						kind.textContent = place.kind;
+						link.append( kind, place.title );
+						remove.type = 'button';
+						remove.textContent = '×';
+						remove.setAttribute( 'aria-label', 'Remove ' + place.title + ' from log' );
+						remove.onclick = () => {
+
+							places.splice( index, 1 );
+							save();
+							const next = list.children[ index ] || list.lastElementChild;
+							( next ? next.querySelector( 'button' ) : summary ).focus();
+
+						};
+
+						row.append( link, remove );
+						list.append( row );
+
+					}
+
+				}
+
+				function save() {
+
+					try {
+
+						if ( places.length ) localStorage.setItem( storageKey, JSON.stringify( places ) );
+						else localStorage.removeItem( storageKey );
+						el( 'log-memory' ).hidden = true;
+
+					} catch {
+
+						el( 'log-memory' ).hidden = false;
+
+					}
+
+					render();
+
+				}
+
+				try {
+
+					const saved = JSON.parse( localStorage.getItem( storageKey ) || '[]' );
+					if ( Array.isArray( saved ) ) for ( const place of saved ) {
+
+						if ( valid( place ) && ! places.some( p => p.key === place.key ) ) places.push( place );
+						if ( places.length === limit ) break;
+
+					}
+
+				} catch {
+
+					el( 'log-memory' ).hidden = false;
+
+				}
+
+				render();
+				clear.onclick = () => {
+
+					places.length = 0;
+					save();
+					summary.focus();
+
+				};
+
+				document.addEventListener( 'toggle', event => {
+
+					if ( ! event.target.open || ! event.target.matches( 'details' ) ) return;
+					if ( event.target === log ) el( 'galaxy-settings' ).open = false;
+					else log.open = false;
+
+				}, true );
+				document.addEventListener( 'pointerdown', event => {
+
+					if ( log.open && ! log.contains( event.target ) ) log.open = false;
+
+				} );
+				document.addEventListener( 'keydown', event => {
+
+					if ( log.open && event.key === 'Escape' ) {
+
+						event.stopPropagation();
+						log.open = false;
+						summary.focus();
+
+					}
+
+				}, true );
+
+				return function logPlace( place ) {
+
+					if ( ! valid( place ) ) return;
+					const { key, title, kind, url } = place;
+					const i = places.findIndex( p => p.key === key );
+					if ( i === 0 && places[ 0 ].url === url && places[ 0 ].title === title && places[ 0 ].kind === kind ) return;
+					if ( i >= 0 ) places.splice( i, 1 );
+					places.unshift( { key, title, kind, url } );
+					if ( places.length > limit ) places.pop();
+					save();
+
+				};
+
+			} )();
+
+			let currentGalaxy = THREE.MathUtils.clamp( Math.floor( Number( query.get( 'galaxy' ) ) || 0 ), 0, 131072 );
+			const design = {};
+			let switchGalaxy;
+			const profileKeys = [ 'arms', 'twist', 'spread', 'speed', 'direction', 'core', 'armsColor', 'knots' ];
+			for ( const name of profileKeys ) design[ name ] = galaxyProfile( currentGalaxy )[ name ];
 
 			( () => {
+
+				const speed = Number( query.get( 'speed' ) );
+				if ( Number.isFinite( speed ) && speed < 0 ) {
+
+					query.set( 'speed', String( Math.abs( speed ) ) );
+					if ( ! query.has( 'direction' ) ) query.set( 'direction', 'cw' );
+
+				}
 
 				const panel = el( 'galaxy-settings' );
 				const defaults = { ...design };
 				const keys = Object.keys( design );
+				switchGalaxy = index => {
+
+					currentGalaxy = index;
+					webScale = surveyRadius * 216 / diameterOf( index );
+					scaleFactor.value = webScale / surveyRadius;
+					const next = galaxyProfile( index );
+					webOrigin.value.copy( galaxyLocation( index ) );
+					if ( index ) query.set( 'galaxy', index );
+					else query.delete( 'galaxy' );
+					for ( const name of keys ) defaults[ name ] = design[ name ] = next[ name ];
+					for ( const name of [ 'web', 'zoom', 'fly', 'here', 'visit' ] ) query.delete( name );
+					update();
+					el( 'location' ).textContent = next.name;
+
+				};
+
 				const status = el( 'gs-status' );
 				const link = el( 'gs-link' );
 
@@ -212,7 +752,11 @@
 
 					const input = el( 'gs-' + key );
 					const value = query.get( key )?.trim();
-					if ( input.type === 'range' && value && Number.isFinite( Number( value ) ) ) {
+					if ( key === 'direction' ) {
+
+						design.direction = value === 'cw' ? 'cw' : 'ccw';
+
+					} else if ( input.type === 'range' && value && Number.isFinite( Number( value ) ) ) {
 
 						input.value = String( Number( value ) ); // Native range clamps and rounds to its step.
 						design[ key ] = input.valueAsNumber;
@@ -305,11 +849,16 @@
 			} )();
 
 			const population = el( 'population' );
-			population.value = [ '1', '2', '4', '8', '20', '100', '1000' ].includes( query.get( 'millions' ) ) ? query.get( 'millions' ) : '1';
+			population.value = [ '1', '2', '4', '8', '20', '100', '1000', '100000', '400000' ].includes( query.get( 'millions' ) ) ? query.get( 'millions' ) : '1';
 			const catalogueSize = Number( population.value ) * 1000000;
 			const procedural = catalogueSize > 8000000;
 			const count = procedural ? 1000000 : catalogueSize;
-			const members = catalogueSize / count;
+			const deep = catalogueSize > 1000000000;
+			const leaves = deep ? 1000 : 1;
+			const members = catalogueSize / count / leaves;
+			const columns = members === 400 ? 8 : 4;
+			const rows = 5, layers = members / columns / rows;
+			let overlay = query.get( 'lodGrid' ) === '1';
 
 			if ( procedural ) {
 
@@ -320,6 +869,7 @@
 			}
 
 			const gain = 1000000 / count;
+			const homeFade = uniform( 1 );
 			population.onchange = () => {
 
 				query.set( 'millions', population.value );
@@ -328,19 +878,21 @@
 				query.delete( 'fly' );
 				query.delete( 'compare' );
 				query.delete( 'zoom' );
+				query.delete( 'visit' );
 				location.search = query.toString();
 
 			};
 
 			const scene = new THREE.Scene();
-			const camera = new THREE.PerspectiveCamera( 41, 1, 0.05, 1350 );
+			const camera = new THREE.PerspectiveCamera( 41, 1, 0.02, 14000000 );
 			camera.up.set( 0.24, 1, 0 ).normalize();
 			const renderer = new THREE.WebGPURenderer();
 			renderer.toneMapping = THREE.ACESFilmicToneMapping;
 			scene.background = new THREE.Color( 0x03050d );
 			const controls = new OrbitControls( camera, renderer.domElement );
-			controls.minDistance = 1;
-			controls.maxDistance = 1250;
+			controls.minDistance = deep ? 0.08 : 0.4;
+			controls.maxDistance = 8500000;
+			controls.zoomSpeed = 2.2;
 			controls.enableDamping = true;
 			const timer = new THREE.GPUTimer( renderer );
 			const time = uniform( 0 ), focal = uniform( 1 ), opacity = uniform( 1 );
@@ -408,10 +960,15 @@
 
 			}
 
+			// Solar neighbourhood, roughly halfway out on a spur between two arms.
+			orbits.set( [ 54, 0.29, 0, 0 ], 0 );
+			colours.set( [ 1.25 * gain, 2, 0.05, 1 ], 0 );
+			const shapeType = uniform( 0 ), galaxyPhase = uniform( 0 );
 			const seedData = instancedArray( orbits, 'vec4' ).toReadOnly();
 			const colorData = instancedArray( colours, 'vec4' ).toReadOnly();
 			const moved = attributeArray( count, 'vec4' );
 			const positions = storage( moved.value, 'vec4', count ).toReadOnly();
+			const handedness = uniform( 1 );
 			const armCount = uniform( 4 ), twist = uniform( 1 ), spread = uniform( 1 );
 			const tints = uniformArray( palette, 'color' );
 			const restFrame = uniform( 0 );
@@ -419,6 +976,10 @@
 
 			function applyDesign() {
 
+				const profile = galaxyProfile( currentGalaxy );
+				shapeType.value = profile.type === 'Spiral' ? 0 : profile.type === 'Elliptical' ? 1 : 2;
+				galaxyPhase.value = currentGalaxy ? ( surveyHash( currentGalaxy ) % 1024 ) * turn / 1024 : 0;
+				handedness.value = design.direction === 'cw' ? - 1 : 1;
 				armCount.value = design.arms;
 				twist.value = design.twist;
 				spread.value = design.spread;
@@ -437,15 +998,20 @@
 
 			applyDesign();
 			const winding = time.div( time.abs().add( 32 ) ).mul( 1.6 );
-			const turnAt = r => time.mul( 0.062 ).add( winding.mul( r.div( 108 ).oneMinus() ) );
+			// Seen from +Y, increasing angle is clockwise. Mirror the arm
+			// phase and its orbital motion together so the arms always trail.
+			const turnAt = r => time.mul( 0.062 ).add( winding.mul( r.div( 108 ).oneMinus() ) ).mul( handedness );
 			const advance = Fn( () => {
 
 				const p = seedData.element( instanceIndex ).toVar();
 				const sector = colorData.element( instanceIndex ).z;
 				const base = sector.mul( armCount ).floor().mul( turn ).div( armCount );
 				const spiral = base.add( p.x.div( 14 ).add( 1 ).log().mul( 3.7 ).mul( twist ) ).add( p.y.mul( spread ) );
-				const angle = sector.lessThan( 0 ).select( p.y, spiral ).sub( turnAt( p.x ).mul( restFrame.oneMinus() ) );
-				const y = p.z.add( sin( time.mul( 0.21 ).mul( restFrame.oneMinus() ).add( p.w ) ).mul( 0.42 ) );
+				const spherical = shapeType.equal( 1 );
+				const phase = spherical.select( p.w, sector.lessThan( 0 ).select( p.y, spiral ) ).add( galaxyPhase );
+				const angle = phase.mul( handedness ).sub( turnAt( p.x ).mul( restFrame.oneMinus() ) );
+				const height = spherical.select( p.z.mul( 1.6 ).add( sin( p.y.mul( 10 ) ).mul( 6 ) ), p.z ).clamp( - 14, 14 );
+				const y = height.add( sin( time.mul( 0.21 ).mul( restFrame.oneMinus() ).add( p.w ) ).mul( 0.42 ) );
 				moved.element( instanceIndex ).assign( vec4( cos( angle ).mul( p.x ), y, sin( angle ).mul( p.x ), p.x ) );
 
 			} )().compute( count ).setName( 'Stellar orbits' );
@@ -529,7 +1095,7 @@
 
 				}
 
-				mat.colorNode = energy.mul( profile );
+				mat.colorNode = energy.mul( profile ).mul( homeFade );
 				const mesh = new THREE.Mesh( geometry, mat );
 				mesh.count = amount;
 				mesh.frustumCulled = false;
@@ -539,8 +1105,32 @@
 
 			}
 
+			const selectedPosition = uniform( new THREE.Vector3() );
+			const selectedTint = uniform( new THREE.Color() );
+			const whiteCore = new THREE.Color( 0xffffff );
+			// Preserve the picked point when a neighbouring family changes LOD.
+			const selectedCore = lights( 1, selectedPosition, selectedTint, float( 0.035 ), true );
 			let hierarchy, automatic;
 			let quality = 1;
+			const detailScale = uniform( 1 );
+
+			// A coprime stride reveals distant cells in a stable, scattered order.
+			// Cell zero stays on the tracked orbit. Every cell has a unique address.
+			function cellOffset( child ) {
+
+				const middle = Math.floor( columns / 2 ) + columns * ( 2 + rows * Math.floor( layers / 2 ) );
+				const code = child.mul( uint( 147 ) ).add( middle ).mod( uint( members ) );
+				return vec3( code.mod( uint( columns ) ), code.div( uint( columns ) ).mod( uint( rows ) ),
+					code.div( uint( columns * rows ) ) ).sub( vec3( Math.floor( columns / 2 ), 2, Math.floor( layers / 2 ) ) );
+
+			}
+
+			function aroundY( v, angle ) {
+
+				return vec3( cos( angle ).mul( v.x ).add( sin( angle ).mul( v.z ) ), v.y,
+					cos( angle ).mul( v.z ).sub( sin( angle ).mul( v.x ) ) );
+
+			}
 
 			function createHierarchy() {
 
@@ -550,8 +1140,15 @@
 
 					const key = seedId.mul( uint( members ) ).add( child );
 					const offset = k => hash( key.mul( uint( 7 ) ).add( k ) );
-					const delta = vec3( offset( 1 ), offset( 2 ), offset( 3 ) ).add(
+					let delta = vec3( offset( 1 ), offset( 2 ), offset( 3 ) ).add(
 						vec3( offset( 4 ), offset( 5 ), offset( 6 ) ) ).sub( 1 ).mul( 0.36 );
+					if ( deep ) {
+
+						const jitter = vec3( offset( 1 ), offset( 2 ), offset( 3 ) ).sub( 0.5 ).mul( 0.2 );
+						delta = cellOffset( child ).add( jitter ).mul( 0.072 );
+
+					}
+
 					const angle = turnAt( positions.element( seedId ).w );
 					const shifted = vec3( cos( angle ).mul( delta.x ).add( sin( angle ).mul( delta.z ) ), delta.y,
 						cos( angle ).mul( delta.z ).sub( sin( angle ).mul( delta.x ) ) );
@@ -560,9 +1157,20 @@
 
 				};
 
+				const leaf = ( seedId, child, index, group ) => {
+
+					const family = seedId.mul( uint( members ) ).add( child );
+					const key = family.mul( uint( 2654435761 ) ).bitXor( index.mul( uint( 2246822519 ) ) );
+					const offset = vec3( hash( key ), hash( key.add( 1 ) ), hash( key.add( 2 ) ) ).sub( 0.5 ).mul( 0.056 );
+					const angle = turnAt( positions.element( seedId ).w );
+					const position = index.equal( 0 ).select( group.position, group.position.add( aroundY( offset, angle ) ) );
+					return { position, intensity: group.intensity };
+
+				};
+
 				hierarchy = new ProgressiveLights( {
 					count, emitter: orbiting, spacing: 0.29 * gain, budget: count === 1000000 ? count : 600000,
-					members, member, detail: 0.009, radius: procedural ? 0.63 : 0
+					members, member, leaves, leaf, leafDetail: 0.0007, detail: 0.009, radius: procedural ? 0.63 : 0
 				} );
 				const resolved = hierarchy.emitter( instanceIndex );
 				const spark = colorData.element( resolved.id ).w;
@@ -573,10 +1181,19 @@
 					// Exposure for the visible stars only. Keep the anchor legible
 					// and give newly resolved companions a range of magnitudes.
 					const depth = cameraViewMatrix.mul( vec4( orbiting( resolved.id ).position, 1 ) ).z.negate().max( 0.001 );
-					const area = focal.mul( 0.009 ).div( depth ).pow2().clamp( 1, members );
+					const area = focal.mul( detailScale ).mul( 0.009 ).div( depth ).pow2().clamp( 1, members );
 					const magnitude = hash( resolved.id.mul( uint( members ) ).add( resolved.child ) ).pow( 10 );
 					const lift = area.sqrt().mul( magnitude.mul( 4.5 ).add( 0.32 ) );
 					light = light.mul( resolved.child.equal( 0 ).select( area.mul( 0.65 ).add( 0.35 ), lift ) );
+
+				}
+
+				if ( deep ) {
+
+					const detail = hash( resolved.id.add( resolved.leaf.mul( uint( 3571 ) ) ).add( resolved.child ) ).pow( 12 );
+					const lift = resolved.share.max( 0.001 ).pow( - 0.5 ).mul( detail.mul( 3 ).add( 0.28 ) );
+					const keep = resolved.share.max( 0.001 ).reciprocal().mul( 0.6 ).add( 0.4 );
+					light = light.mul( resolved.leaf.equal( 0 ).select( keep, lift ) );
 
 				}
 
@@ -665,7 +1282,7 @@
 				rest.y,
 				cos( orbit ).mul( rest.z ).sub( sin( orbit ).mul( rest.x ) )
 			);
-			const st = varying( rest.xz.mul( 0.017 ).add( rest.y.mul( 0.029 ) ) );
+			const st = varying( vec2( rest.x, rest.z.mul( handedness ) ).mul( 0.017 ).add( rest.y.mul( 0.029 ) ) );
 			const cloud = texture( noiseMap, st ).r.mul( 0.68 ).add( texture( noiseMap, st.mul( 3.8 ) ).r.mul( 0.26 ) );
 			const density = cloud.pow( 3.3 ).mul( varying( level.abs().mul( - 0.26 ).add( 1 ) ) ).mul( dustPower );
 			const samplePosition = mix( positionWorld, varying( rest ), restFrame );
@@ -690,7 +1307,7 @@
 			const coords = samplePosition.sub( vec3( min ) ).div( settings.spacing ).add( 0.5 ).div( vec3( size ) );
 			const dustLight = mix( diffuse( grid ), texture3D( filtered, coords, 0 ).rgb, smoothing );
 			const clearCore = smoothstep( 1, 18, samplePosition.xz.length() ).mul( 0.45 ).add( 0.55 );
-			const tint = density.mul( 0.12 ).mul( clearCore );
+			const tint = density.mul( 0.12 ).mul( clearCore ).mul( homeFade );
 			const near = smoothstep( 7, 17, positionWorld.distance( eye ) ).oneMinus().mul( useLocal );
 			const mergedGas = mix( dustLight, diffuse( local ), near ).mul( tint );
 			gas.colorNode = mergedGas;
@@ -706,6 +1323,638 @@
 			boxes.frustumCulled = false;
 			scene.add( boxes );
 
+			// Draw the occupied dust cells in the same rotating coordinates used
+			// by the cached field. The diagnostic Grid view remains world-aligned.
+			const cellLines = new THREE.LineBasicNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
+			const corner = center.add( positionLocal.mul( smoothstep( 0, 0.05, strength ) ) );
+			cellLines.positionNode = aroundY( corner, turnAt( corner.xz.length() ) );
+			cellLines.colorNode = vec3( 0.15, 0.88, 0.86 );
+			const cage = new THREE.LineSegments( edges, cellLines );
+			cage.count = bins.count;
+			cage.frustumCulled = false;
+			scene.add( cage );
+
+			function groupGrid() {
+
+				const seed = uint( focus / 4 );
+				const origin = orbiting( seed ).position;
+				const angle = turnAt( positions.element( seed ).w );
+				const depth = cameraViewMatrix.mul( vec4( origin, 1 ) ).z.negate().max( 0.001 );
+				const resolved = focal.mul( detailScale ).mul( 0.009 ).div( depth ).pow2().clamp( 1, members );
+				const index = instanceIndex;
+				const offset = deep ? cellOffset( index ).mul( 0.072 ) : vec3( 0 );
+				const size = deep ? 0.072 : 0.72;
+				const lines = new THREE.LineBasicNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
+				const group = origin.add( aroundY( offset, angle ) );
+				lines.positionNode = group.add( aroundY( positionLocal, angle ) );
+				const weight = smoothstep( 0, 1, resolved.sub( float( index ) ) );
+				const distance = cameraViewMatrix.mul( vec4( group, 1 ) ).z.negate();
+				const nested = deep ? smoothstep( 0.5, 1, distance.div( focal.mul( 0.0007 ).mul( detailScale ) ) ).oneMinus() : float( 0 );
+				const shade = mix( vec3( 1, 0.48, 0.07 ), vec3( 0.38, 0.58, 1.6 ), nested );
+				lines.colorNode = varying( shade.mul( weight ).mul( smoothstep( 0.7, 1.2, resolved ) ) );
+				lines.opacity = deep ? 0.13 : 0.52;
+				const wire = new THREE.LineSegments( new THREE.EdgesGeometry( new THREE.BoxGeometry( size, size, size ) ), lines );
+				wire.count = deep ? members : 1;
+				wire.frustumCulled = false;
+				scene.add( wire );
+				return wire;
+
+			}
+
+			let trackedGrid;
+
+			function cosmicWeb( seed = 913 ) {
+
+				// Circumcentres of neighbouring Delaunay tetrahedra form the
+				// junctions and filaments of a three-dimensional Voronoi diagram.
+				function random() {
+
+					seed = ( Math.imul( seed, 1664525 ) + 1013904223 ) >>> 0;
+					return seed / 4294967296;
+
+				}
+
+				const normal = () => random() + random() + random() + random() - 2;
+				const sites = [[ 12, 12, 12 ], [ 12, - 12, - 12 ], [ - 12, 12, - 12 ], [ - 12, - 12, 12 ]];
+				const cells = [];
+
+				function tetra( i, j, k, l ) {
+
+					const [ x, y, z ] = sites[ i ];
+					const a = sites[ j ], b = sites[ k ], c = sites[ l ];
+					const ax = a[ 0 ] - x, ay = a[ 1 ] - y, az = a[ 2 ] - z;
+					const bx = b[ 0 ] - x, by = b[ 1 ] - y, bz = b[ 2 ] - z;
+					const cx = c[ 0 ] - x, cy = c[ 1 ] - y, cz = c[ 2 ] - z;
+					const u = ax * ax + ay * ay + az * az;
+					const v = bx * bx + by * by + bz * bz;
+					const w = cx * cx + cy * cy + cz * cz;
+					const det = 2 * ( ax * ( by * cz - bz * cy ) + ay * ( bz * cx - bx * cz ) + az * ( bx * cy - by * cx ) );
+					if ( Math.abs( det ) < 1e-12 ) return;
+					const dx = ( u * ( by * cz - bz * cy ) + v * ( cy * az - cz * ay ) + w * ( ay * bz - az * by ) ) / det;
+					const dy = ( u * ( bz * cx - bx * cz ) + v * ( cz * ax - cx * az ) + w * ( az * bx - ax * bz ) ) / det;
+					const dz = ( u * ( bx * cy - by * cx ) + v * ( cx * ay - cy * ax ) + w * ( ax * by - ay * bx ) ) / det;
+					cells.push( { i, j, k, l, x: x + dx, y: y + dy, z: z + dz, r2: dx * dx + dy * dy + dz * dz } );
+
+				}
+
+				function faces( t, visit ) {
+
+					visit( t.i, t.j, t.k, t );
+					visit( t.i, t.j, t.l, t );
+					visit( t.i, t.k, t.l, t );
+					visit( t.j, t.k, t.l, t );
+
+				}
+
+				// Corners keep their insertion order, so an integer key identifies a shared face.
+				const boundary = new Map();
+				function toggle( i, j, k ) {
+
+					const key = ( i * 1024 + j ) * 1024 + k;
+					if ( ! boundary.delete( key ) ) boundary.set( key, [ i, j, k ] );
+
+				}
+
+				tetra( 0, 1, 2, 3 );
+				while ( sites.length < 920 ) {
+
+					const x = random() * 2.8 - 1.4, y = random() * 2.8 - 1.4, z = random() * 2.8 - 1.4;
+					if ( random() > 0.76 + 0.23 * Math.sin( 4 * x + 6 * y - 3 * z ) ) continue;
+					const n = sites.push( [ x, y, z ] ) - 1;
+					boundary.clear();
+					for ( let index = cells.length - 1; index >= 0; index -- ) {
+
+						const t = cells[ index ], dx = t.x - x, dy = t.y - y, dz = t.z - z;
+						if ( dx * dx + dy * dy + dz * dz >= t.r2 ) continue;
+						faces( t, toggle );
+						cells[ index ] = cells[ cells.length - 1 ];
+						cells.pop();
+
+					}
+
+					for ( const [ i, j, k ] of boundary.values() ) tetra( i, j, k, n );
+
+				}
+
+				const nodes = [], edges = [], sheets = [];
+				let nodeSum = 0, edgeSum = 0, sheetSum = 0, best = Infinity;
+				let homeX, homeY, homeZ;
+
+				function warp( x, y, z ) {
+
+					return [
+						x + 0.033 * Math.sin( 11 * y - 6 * z ) + 0.006 * Math.sin( 30 * z + 13 * x ),
+						y + 0.032 * Math.sin( 9 * z + 5 * x ) + 0.007 * Math.sin( 27 * x - 9 * y ),
+						z + 0.035 * Math.sin( 8 * x - 7 * y ) + 0.006 * Math.sin( 31 * y + 16 * z )
+					];
+
+				}
+
+				const walls = new Map();
+				function wall( i, j, a, b ) {
+
+					const key = i * 1024 + j;
+					if ( ! walls.has( key ) ) walls.set( key, [] );
+					walls.get( key ).push( [ a, b ] );
+
+				}
+
+				function connect( i, j, k, a ) {
+
+					const key = ( i * 1024 + j ) * 1024 + k;
+					const b = boundary.get( key );
+					if ( ! b ) return boundary.set( key, a );
+
+					const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+					const length = Math.hypot( dx, dy, dz );
+					if ( length < 0.0001 ) return;
+					wall( i, j, a, b );
+					wall( i, k, a, b );
+					wall( j, k, a, b );
+
+					const strength = ( 0.09 + 0.5 * ( a.mass + b.mass ) ) * ( 0.08 + 2.5 * random() ** 2 );
+					edgeSum += length * strength;
+					edges.push( { a, dx, dy, dz, end: edgeSum, width: 0.003 + random() * 0.008, knot: random(), strength } );
+
+					// Reserve an actual site on a filament for the separately drawn home galaxy.
+					const u = 0.35 + 0.3 * random();
+					const [ x, y, z ] = warp( a.x + dx * u, a.y + dy * u, a.z + dz * u );
+					const d2 = x * x + y * y + z * z;
+					if ( d2 < best && length > 0.045 && strength > 0.12 ) {
+
+						homeX = x;
+						homeY = y;
+						homeZ = z;
+						best = d2;
+
+					}
+
+				}
+
+				boundary.clear();
+				for ( const t of cells ) {
+
+					if ( t.i < 4 || t.x * t.x + t.y * t.y + t.z * t.z > 2.4 ) continue;
+					t.mass = 0.02 + 1.8 * random() ** 7;
+					nodeSum += t.mass * t.mass;
+					t.end = nodeSum;
+					nodes.push( t );
+					faces( t, connect );
+
+				}
+
+				// Fan triangulation of the walls between adjacent voids.
+				for ( const sides of walls.values() ) {
+
+					let x = 0, y = 0, z = 0;
+					for ( const [ a, b ] of sides ) {
+
+						x += a.x + b.x;
+						y += a.y + b.y;
+						z += a.z + b.z;
+
+					}
+
+					const n = 2 * sides.length;
+					x /= n;
+					y /= n;
+					z /= n;
+					const opacity = random() ** 2;
+					for ( const [ a, b ] of sides ) {
+
+						const ax = a.x - x, ay = a.y - y, az = a.z - z;
+						const bx = b.x - x, by = b.y - y, bz = b.z - z;
+						sheetSum += opacity * Math.hypot( ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx );
+						sheets.push( { x, y, z, ax, ay, az, bx, by, bz, end: sheetSum } );
+
+					}
+
+				}
+
+				function sample( list, total ) {
+
+					const target = random() * total;
+					let lo = 0, hi = list.length - 1;
+					while ( lo < hi ) {
+
+						const mid = ( lo + hi ) >>> 1;
+						if ( list[ mid ].end < target ) lo = mid + 1;
+						else hi = mid;
+
+					}
+
+					return list[ lo ];
+
+				}
+
+				const count = 131072;
+				const positions = new Float32Array( count * 3 ), colors = new Float32Array( count * 3 );
+				for ( let index = 0; index < count * 3; ) {
+
+					let x, y, z, w, heat, light;
+					const kind = random();
+					if ( kind < 0.19 ) {
+
+						const v = sample( nodes, nodeSum );
+						x = v.x;
+						y = v.y;
+						z = v.z;
+						w = ( 0.005 + 0.023 * random() ** 2 ) * ( 0.6 + 0.54 * v.mass );
+						heat = Math.min( 1, 0.42 * v.mass + 0.4 * random() );
+						light = 0.45 + 2.55 * random() ** 3;
+
+					} else if ( kind < 0.88 ) {
+
+						const e = sample( edges, edgeSum );
+						const u = random() < 0.15 ? Math.max( 0, Math.min( 1, e.knot + normal() * 0.08 ) ) : random();
+						x = e.a.x + e.dx * u;
+						y = e.a.y + e.dy * u;
+						z = e.a.z + e.dz * u;
+						w = e.width * ( 0.45 + 1.8 * random() ** 3 );
+						heat = Math.min( 0.85, random() ** 3 * 0.58 + 0.11 * e.strength );
+						light = 0.24 + 1.4 * random() ** 4;
+
+					} else {
+
+						const s = sample( sheets, sheetSum );
+						const u = Math.sqrt( random() ), v = u * random();
+						x = s.x + s.ax * ( u - v ) + s.bx * v;
+						y = s.y + s.ay * ( u - v ) + s.by * v;
+						z = s.z + s.az * ( u - v ) + s.bz * v;
+						w = 0.008;
+						heat = random() * 0.18;
+						light = 0.13 + random() * 0.2;
+
+					}
+
+					[ x, y, z ] = warp( x, y, z );
+					x += normal() * w - homeX;
+					y += normal() * w - homeY;
+					z += normal() * w - homeZ;
+					const r2 = x * x + y * y + z * z;
+					if ( r2 > 1 || r2 < 0.0000041 ) continue;
+
+					positions[ index ] = x;
+					positions[ index + 1 ] = y;
+					positions[ index + 2 ] = z;
+					colors[ index ] = Math.max( 0.1, light * Math.min( 1, 0.39 + 1.15 * heat ) );
+					colors[ index + 1 ] = Math.max( 0.1, light * ( 0.64 + 0.44 * heat - 0.39 * heat ** 3 ) );
+					colors[ index + 2 ] = light * Math.min( 1, 1.4 - 1.04 * heat );
+					index += 3;
+
+				}
+
+				return { positions, colors, count };
+
+			}
+
+			// x and y are CSS pixels from the canvas's top left. Zero identifies home.
+			function pickGalaxy( camera, positions, origin, scale, x, y, width, height ) {
+
+				if ( ! ( width > 0 && height > 0 && x >= 0 && y >= 0 && x < width && y < height ) ) return null;
+
+				// Reconstruct the view without changing the camera or requiring a render first.
+				const view = new THREE.Matrix4();
+				if ( camera.matrixAutoUpdate ) view.compose( camera.position, camera.quaternion, camera.scale );
+				else view.copy( camera.matrix );
+				if ( camera.parent ) view.premultiply( camera.parent.matrixWorld );
+				view.invert();
+
+				const horizon = Math.max( 15000 * scaleFactor.value, camera.position.length() * 4 );
+				const radius = THREE.MathUtils.clamp( Math.min( width, height ) * 0.025, 12, 18 );
+				const point = new THREE.Vector3();
+				const ox = Math.fround( origin.x ), oy = Math.fround( origin.y ), oz = Math.fround( origin.z );
+				let best = Infinity, selected = null;
+
+				for ( let i = - 3; i < positions.length; i += 3 ) {
+
+					if ( i < 0 ) point.set( 0, 0, 0 );
+					else point.fromArray( positions, i );
+					if ( point.x === ox && point.y === oy && point.z === oz ) continue;
+
+					point.sub( origin ).multiplyScalar( scale ).applyMatrix4( view );
+					const depth = - point.z;
+					if ( depth <= 0 || depth < camera.near || depth > camera.far ) continue;
+					const distanceSq = point.lengthSq();
+
+
+					point.applyMatrix4( camera.projectionMatrix );
+					if ( Math.abs( point.x ) > 1 || Math.abs( point.y ) > 1 ) continue;
+					const dx = ( point.x + 1 ) * width * 0.5 - x;
+					const dy = ( 1 - point.y ) * height * 0.5 - y;
+					const pixelsSq = dx * dx + dy * dy;
+					if ( pixelsSq > radius * radius ) continue;
+
+					// Downweight fading specks. Within a few CSS pixels a nearer galaxy
+					// wins, even if a more distant centre is exactly under the pointer.
+					const visibility = 1 - 0.62 * THREE.MathUtils.smoothstep( Math.sqrt( distanceSq ) / horizon, 0.4, 1 );
+					const score = ( pixelsSq + 9 ) * Math.pow( depth / horizon, 0.32 ) / visibility;
+					if ( score < best ) {
+
+						best = score;
+						selected = i / 3 + 1;
+
+					}
+
+				}
+
+				return selected;
+
+			}
+
+			// One unit in the wide map represents a thousand light-years.
+			// Rebase on entry so a local disc always has a radius of 108 units.
+			const surveyRadius = 350000;
+			let webScale = surveyRadius * 216 / diameterOf( currentGalaxy );
+			const scaleFactor = uniform( webScale / surveyRadius );
+			const webOrigin = uniform( new THREE.Vector3() );
+			const skyRange = uniform( 15000 );
+			const skyTime = uniform( 0 );
+			const skyFade = uniform( 0 );
+			const galaxyBlend = uniform( 0 );
+			// A warped Voronoi foam, after van de Weygaert (2007), arXiv:0707.2877.
+			// The central neighbourhood is illustrative. These are generated positions.
+			const map = cosmicWeb();
+			for ( let i = 1; i <= 96; i ++ ) {
+
+				const index = 3 * ( map.count - i );
+				const a = surveyHash( i ) * turn / 4294967296;
+				const radius = 0.0028 + 0.046 * ( i / 96 ) ** 1.5;
+				map.positions[ index ] = Math.cos( a ) * radius;
+				map.positions[ index + 1 ] = ( surveyHash( i + 200 ) / 4294967296 - 0.5 ) * radius;
+				map.positions[ index + 2 ] = Math.sin( a ) * radius;
+				map.colors.set( [ 0.89, 0.84, 1.04 ], index );
+
+			}
+
+			function galaxyLocation( index ) {
+
+				return index === 0 ? new THREE.Vector3() : new THREE.Vector3().fromArray( map.positions, ( index - 1 ) * 3 );
+
+			}
+
+			function buildSurvey() {
+
+				const length = map.count + 1;
+				const centres = new Float32Array( length * 4 );
+				const colours = new Float32Array( length * 4 );
+				const styles = new Float32Array( length * 4 );
+				for ( let i = 0; i < length; i ++ ) {
+
+					const g = galaxyProfile( i ), j = i * 4, k = ( i - 1 ) * 3;
+					if ( i ) {
+
+						centres[ j ] = map.positions[ k ];
+						centres[ j + 1 ] = map.positions[ k + 1 ];
+						centres[ j + 2 ] = map.positions[ k + 2 ];
+
+					}
+
+					const h = surveyHash( i );
+					centres[ j + 3 ] = diameterOf( i ) / 2;
+					colours[ j ] = i ? map.colors[ k ] : 2;
+					colours[ j + 1 ] = i ? map.colors[ k + 1 ] : 1.6;
+					colours[ j + 2 ] = i ? map.colors[ k + 2 ] : 1;
+					colours[ j + 3 ] = g.type === 'Spiral' ? g.arms : g.type === 'Irregular' ? - 1 : 0;
+					styles[ j ] = ( g.direction === 'cw' ? - 1 : 1 ) * g.speed;
+					styles[ j + 1 ] = g.twist;
+					styles[ j + 2 ] = ( h & 255 ) * turn / 256;
+					styles[ j + 3 ] = ( g.type === 'Elliptical' ? 0.72 : 0.23 ) + ( ( h >>> 16 ) % 256 ) / 256 * ( g.type === 'Elliptical' ? 0.27 : 0.76 );
+
+				}
+
+				const data = instancedArray( centres, 'vec4' ).toReadOnly().element( instanceIndex );
+				const light = instancedArray( colours, 'vec4' ).toReadOnly().element( instanceIndex );
+				const style = instancedArray( styles, 'vec4' ).toReadOnly().element( instanceIndex );
+				const centre = data.xyz.sub( webOrigin ).mul( surveyRadius ).mul( scaleFactor );
+				const view = cameraViewMatrix.mul( vec4( centre, 1 ) ).xyz;
+				const pixel = view.z.negate().max( 0.01 ).div( focal );
+				const apparent = data.w.mul( scaleFactor ).div( pixel );
+				const radius = apparent.pow2().add( mix( float( 13 ), float( 5 ), smoothstep( 16000, 260000, skyRange.div( scaleFactor ) ) ) ).sqrt().min( 360 );
+				const fraction = smoothstep( 2.5, 12, apparent );
+				const tilt = mix( float( 1 ), style.w, fraction );
+				const axis = vec2( positionLocal.x, positionLocal.y.mul( tilt ) );
+				const rotated = vec2( axis.x.mul( cos( style.z ) ).sub( axis.y.mul( sin( style.z ) ) ),
+					axis.x.mul( sin( style.z ) ).add( axis.y.mul( cos( style.z ) ) ) );
+				const local = centre.length().lessThan( 1 );
+				// Keep the distant web present behind the disc. The same catalogue
+				// becomes fully exposed as the camera pulls out into the web.
+				const farGlow = smoothstep( 0.4, 1, view.length().div( skyRange ) ).mul( 0.62 ).oneMinus();
+				const fade = local.select( galaxyBlend, skyFade.mul( farGlow ) );
+				const mat = new THREE.MeshBasicNodeMaterial( { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } );
+				const extent = radius.mul( pixel ).mul( fade.greaterThan( 0 ).select( 1, 0 ) );
+				mat.positionNode = centre.add( cameraWorldMatrix.mul( vec4( rotated.mul( extent ), 0, 0 ) ).xyz );
+				const localBoost = smoothstep( 18000, 210000, view.length().div( scaleFactor ) ).oneMinus().mul( 1.7 ).add( 1 );
+				const tint = varying( light.rgb.mul( fade ).mul( localBoost ) );
+				const r = uv().length();
+				const disc = r.mul( - 4.2 ).exp().mul( smoothstep( 0.68, 1, r ).oneMinus() );
+				const core = r.pow2().mul( - 135 ).exp();
+				const spiral = varying( light.w );
+				const turnRate = varying( style.x );
+				const phase = atan( uv().y, uv().x ).add( turnRate.mul( skyTime ).mul( 0.09 ) )
+					.sub( r.mul( 6 ).add( 1 ).log().mul( varying( style.y ) ).mul( 4 ).mul( turnRate.sign() ) );
+				const arms = cos( phase.mul( spiral ) ).mul( 0.5 ).add( 0.5 ).pow( 4 );
+				const warm = vec3( 1, 0.68, 0.38 );
+				const cold = vec3( 0.35, 0.6, 1.25 );
+				const shape = spiral.greaterThan( 0 ).select(
+					cold.mul( disc ).mul( arms.mul( 2 ).add( 0.26 ) ).add( warm.mul( core ).mul( 1.8 ) ),
+					spiral.equal( 0 ).select( warm.mul( disc.add( core ) ), cold.mul( disc ).mul( arms.add( 0.6 ) ) ) );
+				const speck = r.pow2().mul( - 7.4 ).exp().mul( 0.55 );
+				mat.colorNode = mix( tint.mul( speck ), tint.mul( shape ), varying( fraction ) );
+				const mesh = new THREE.Mesh( triangle, mat );
+				mesh.count = length;
+				mesh.frustumCulled = false;
+				scene.add( mesh );
+				return mesh;
+
+			}
+
+			webOrigin.value.copy( galaxyLocation( currentGalaxy ) );
+			el( 'location' ).textContent = galaxyProfile( currentGalaxy ).name;
+			const surveyMesh = buildSurvey();
+			let journey = null, pick = null, distant = false;
+			let locked = false, cinematic = false, touching = false, orbitClock = 0;
+
+			function setLock( enabled ) {
+
+				locked = enabled && !! pick;
+				controls.enablePan = ! locked;
+				el( 'lock' ).textContent = locked ? 'Release' : 'Track';
+				el( 'lock' ).setAttribute( 'aria-pressed', locked );
+				if ( locked ) {
+
+					// Change only the point of interest. A subsequent orbit or wheel
+					// gesture keeps the user's offset from the moving star.
+					controls.target.copy( targetPoint() );
+					camera.lookAt( controls.target );
+
+				}
+
+			}
+
+			function updateOrbit( dt ) {
+
+				if ( locked && pick ) {
+
+					const next = targetPoint();
+					camera.position.add( next.clone().sub( controls.target ) );
+					controls.target.copy( next );
+
+				}
+
+				controls.update( dt );
+				if ( cinematic && ! frozen && ! comparing && ! touching ) {
+
+					const fade = THREE.MathUtils.smoothstep( orbitClock + 0.5 * dt, 0, 1.4 );
+					const pan = ( 0.085 + 0.018 * Math.sin( orbitClock * 0.23 ) ) * fade;
+					const polar = controls.getPolarAngle();
+					const lift = 0.042 * Math.cos( orbitClock * 0.27 ) * fade;
+					const offset = camera.position.clone().sub( controls.target );
+					const right = new THREE.Vector3().crossVectors( camera.up, offset ).normalize();
+					if ( lift > 0 ? polar > 0.14 : polar < Math.PI - 0.14 ) offset.applyAxisAngle( right, - lift * dt );
+					offset.applyAxisAngle( camera.up, - pan * dt );
+					camera.position.copy( controls.target ).add( offset );
+					camera.lookAt( controls.target );
+					orbitClock += dt;
+
+				}
+
+			}
+
+			function setCinema( enabled ) {
+
+				cinematic = enabled;
+				orbitClock = 0;
+				controls.autoRotate = false;
+				if ( enabled ) {
+
+					journey = null;
+					zooming = false;
+					flying = false;
+					frozen = false;
+					compare( false );
+					if ( pick ) setLock( true );
+
+				}
+
+				interfaceState();
+
+			}
+
+			function clearTarget() {
+
+				setLock( false );
+
+				if ( approach ) {
+
+					approach = null;
+					zooming = false;
+					interfaceState();
+
+				}
+
+				pick = null;
+				trackTarget( null );
+
+			}
+
+			function homeDistance() {
+
+				return Math.max( 297, 347 / camera.aspect );
+
+			}
+
+			function travel( outward, destination = currentGalaxy ) {
+
+				setCinema( false );
+
+				const offset = galaxyLocation( destination ).sub( webOrigin.value ).multiplyScalar( webScale );
+				const from = camera.position.clone().sub( offset );
+				const aim = controls.target.clone().sub( offset );
+				if ( destination !== currentGalaxy ) {
+
+					const previousScale = webScale;
+					switchGalaxy( destination );
+					from.multiplyScalar( webScale / previousScale );
+					aim.multiplyScalar( webScale / previousScale );
+					webOrigin.value.copy( galaxyLocation( destination ) );
+
+				}
+
+				clearTarget();
+				flying = false;
+				choose( 'auto' );
+				frozen = false;
+				journey = { outward, elapsed: 0, from, aim, duration: outward ? 14 : 9 };
+				interfaceState();
+
+			}
+
+			function advanceJourney( dt ) {
+
+				if ( ! frozen ) journey.elapsed += dt;
+				const { from, aim, outward, duration } = journey;
+				const progress = Math.min( journey.elapsed / duration, 1 );
+				const u = THREE.MathUtils.smoothstep( progress, 0, 1 );
+				const end = outward ? Math.min( 8000000, Math.max( 1060000, 1120000 / camera.aspect ) * scaleFactor.value ) : homeDistance();
+				const distance = Math.max( 0.08, from.length() );
+				const along = Math.pow( end / distance, u );
+				camera.position.copy( from ).multiplyScalar( along );
+				controls.target.copy( aim ).multiplyScalar( along * ( 1 - THREE.MathUtils.smoothstep( progress, 0, 0.48 ) ) );
+				camera.lookAt( controls.target );
+				if ( progress === 1 ) {
+
+					journey = null;
+					interfaceState();
+
+				}
+
+			}
+
+			function updateWeb() {
+
+				const distance = camera.position.length();
+				const wide = distance > 1450;
+				skyFade.value = 0.74 + 0.26 * THREE.MathUtils.smoothstep( distance, 400, 16000 );
+				skyRange.value = Math.max( 15000 * scaleFactor.value, 4 * distance );
+				galaxyBlend.value = THREE.MathUtils.smoothstep( distance, 14000, 85000 );
+				surveyMesh.visible = ( mode === 'auto' || mode === 'beauty' || wide ) && ! comparing;
+				if ( distant !== wide ) {
+
+					distant = wide;
+					interfaceState();
+
+				}
+
+				homeFade.value = 1 - galaxyBlend.value;
+				if ( wide ) {
+
+					cage.visible = false;
+					if ( trackedGrid ) trackedGrid.visible = false;
+
+				}
+
+				const far = galaxyBlend.value === 1;
+				if ( far ) {
+
+					points.visible = glints.visible = markers.visible = boxes.visible = cage.visible = dust.visible = false;
+					if ( automatic ) automatic.visible = false;
+					if ( trackedGrid ) trackedGrid.visible = false;
+
+				}
+
+				if ( wide ) {
+
+					const region = distance / scaleFactor.value > 170000 ? 'Cosmic web' : distance > 16000 ? 'Galaxy clusters' : 'Nearby galaxies';
+					el( 'caption' ).textContent = region + ' · 131,073 galaxies in the model · Select a galaxy to visit';
+					el( 'web' ).textContent = 'Return to galaxy';
+
+				}
+
+				return far;
+
+			}
+
 			const pipeline = new THREE.RenderPipeline( renderer );
 			const beauty = pass( scene, camera ).getTextureNode();
 			pipeline.outputNode = beauty.add( bloom( beauty, 0.52, 0.52, 0.28 ) );
@@ -716,7 +1965,7 @@
 			let pending = 0, nextCount = 0, reading = false, occupied = 0;
 			const info = {
 				clouds: 'Dust only · The spiral arms carry the clouds through the light field.',
-				auto: procedural ? 'One million groups · Zoom in to reveal up to ' + members + ' stars per group' : 'Zoom in to reveal individual stars along the spiral arms.',
+				auto: deep ? 'One million groups · ' + members + ' subgroups each · 1,000 stars per subgroup' : procedural ? 'One million groups · Zoom in to reveal up to ' + members + ' stars per group' : 'Zoom in to reveal individual stars along the spiral arms.',
 				beauty: procedural ? 'One anchor per group · Select Auto LOD to resolve the stars' : 'Drag to orbit · Scroll to zoom · H hides controls',
 				grid: 'The cells stay still as the stars cross their boundaries.',
 				merged: 'One point per lit cell, placed by brightness and sized by combined intensity.'
@@ -758,18 +2007,22 @@
 			function interfaceState() {
 
 				for ( const id of Object.keys( info ) ) el( id ).setAttribute( 'aria-pressed', mode === id );
+				el( 'lodGrid' ).setAttribute( 'aria-pressed', mode === 'auto' && overlay );
 				el( 'pause' ).textContent = frozen || comparing ? 'Play' : 'Pause';
 				el( 'smooth' ).setAttribute( 'aria-pressed', !! smoothing.value );
 				el( 'smooth' ).disabled = ! dustOn;
 				el( 'dust' ).disabled = mode === 'clouds';
 				el( 'dust' ).setAttribute( 'aria-pressed', dustOn );
+				el( 'cinematic' ).setAttribute( 'aria-pressed', cinematic );
 				el( 'zoom' ).setAttribute( 'aria-pressed', zooming );
-				el( 'zoom' ).textContent = zooming ? ( zoomTime >= 13 ? 'Release star' : 'Stop zoom' ) : 'Zoom in';
+				el( 'zoom' ).textContent = zooming ? ( zoomTime >= flightDuration ? 'Release star' : 'Stop zoom' ) : 'Zoom in';
 				el( 'fly' ).setAttribute( 'aria-pressed', flying );
 				el( 'compare' ).setAttribute( 'aria-pressed', comparing );
 				el( 'divide' ).hidden = ! comparing;
 				el( 'caption' ).textContent = comparing ? 'Frozen at the same instant · Drag to compare the light on the dust' : info[ mode ];
 				controls.enabled = ! flying;
+				el( 'web' ).textContent = distant ? 'Return to galaxy' : 'Cosmic web';
+				el( 'web' ).setAttribute( 'aria-pressed', distant || !! journey );
 
 			}
 
@@ -779,6 +2032,8 @@
 				comparing = active;
 				if ( comparing ) {
 
+					clearTarget();
+					journey = null;
 					zooming = false;
 					mode = 'beauty';
 					flying = false;
@@ -801,6 +2056,8 @@
 
 			function choose( value ) {
 
+				if ( value !== 'auto' ) clearTarget();
+
 				compare( false );
 				zooming = false;
 				mode = value;
@@ -819,6 +2076,11 @@
 
 			function reset() {
 
+				setCinema( false );
+
+				journey = null;
+				clearTarget();
+
 				flying = false;
 				dustOn = true;
 				seconds = 0;
@@ -829,11 +2091,342 @@
 
 			}
 
+			let starPicker, approach;
+			let flightDuration = 13;
+
+			function lockOn() {
+
+				setLock( true );
+
+				const centre = targetPoint();
+				const offset = camera.position.clone().sub( centre );
+				const distance = offset.length();
+				approach = {
+					direction: offset.normalize(), distance, initial: camera.getWorldDirection( new THREE.Vector3() ),
+					end: Math.min( distance, deep ? 0.13 : 0.55 )
+				};
+				flightDuration = THREE.MathUtils.clamp( Math.log( distance / approach.end ) * 0.65, 1.2, 6 );
+				zoomTime = 0;
+				zooming = true;
+				flying = false;
+				journey = null;
+				frozen = false;
+				interfaceState();
+
+			}
+
+			// Pick from the same compacted list used by the indirect draw. The
+			// list changes every frame, so recover the stable IDs on the GPU.
+			function createStarPicker() {
+
+				const projection = uniform( new THREE.Matrix4() );
+				const cursor = uniform( new THREE.Vector4() );
+				const live = storage( hierarchy.indirect, 'uint', 4 ).toReadOnly().element( 1 );
+				const winner = attributeArray( 1, 'uint' ).toAtomic().element( 0 );
+				const result = attributeArray( 2, 'vec4' );
+				const miss = uint( 0xffffffff );
+				const reset = Fn( () => {
+
+					atomicStore( winner, miss );
+
+				} )().compute( 1 );
+
+				const search = Fn( () => {
+
+					If( instanceIndex.lessThan( live ), () => {
+
+						const star = hierarchy.emitter( instanceIndex );
+						const clip = projection.mul( vec4( star.position, 1 ) ).toVar();
+						const visible = clip.xy.abs().lessThan( vec2( clip.w ) ).all()
+							.and( clip.z.greaterThanEqual( 0 ) ).and( clip.z.lessThanEqual( clip.w ) );
+
+						If( visible, () => {
+
+							const distance = clip.xy.div( clip.w ).mul( cursor.zw ).sub( cursor.xy ).length().toVar();
+
+							If( distance.lessThanEqual( 20 ).and( star.intensity.length().greaterThan( 0.0000001 ) ), () => {
+
+								// Nine bits encode distance in ~0.07 CSS pixel steps.
+								// Reserve 511 for a miss. 23 bits address 8M slots.
+								const power = star.intensity.length().mul( 1 / gain ).mul( 1.5 ).min( 1 );
+								const score = distance.add( power.oneMinus().mul( 1.4 ) ).min( 35 );
+								const rank = uint( score.mul( 510 / 35 ).round() );
+								atomicMin( winner, rank.shiftLeft( uint( 23 ) ).bitOr( instanceIndex ) );
+
+							} );
+
+						} );
+
+					} );
+
+				} )().compute( procedural ? count * 2 : count );
+
+				const resolve = Fn( () => {
+
+					const packed = atomicLoad( winner ).toVar();
+					result.element( 0 ).assign( vec4( - 1 ) );
+
+					If( packed.notEqual( miss ), () => {
+
+						const star = hierarchy.emitter( packed.bitAnd( uint( 0x7fffff ) ) );
+						result.element( 0 ).assign( vec4( float( star.id ), float( star.child ), float( star.leaf ), 1 ) );
+						result.element( 1 ).assign( vec4( star.position, 1 ) );
+
+					} );
+
+				} )().compute( 1 );
+
+				return { projection, cursor, passes: [ reset, search, resolve ], result };
+
+			}
+
+			async function pickStar( x, y ) {
+
+				if ( ! hierarchy ) return null;
+
+				starPicker ??= createStarPicker();
+				const { projection, cursor, passes, result } = starPicker;
+				const rect = renderer.domElement.getBoundingClientRect();
+				cursor.value.set( x - rect.left - rect.width / 2, y - rect.top - rect.height / 2, rect.width / 2, - rect.height / 2 );
+				projection.value.multiplyMatrices( camera.projectionMatrix, camera.matrixWorldInverse );
+				renderer.compute( passes );
+
+				const data = new Float32Array( await renderer.getArrayBufferAsync( result.value ) );
+				if ( data[ 0 ] < 0 ) return null;
+
+				return { id: data[ 0 ], child: data[ 1 ], leaf: data[ 2 ], position: new THREE.Vector3().fromArray( data, 4 ) };
+
+			}
+
+			function orbitAngle( t, radius ) {
+
+				return handedness.value * ( 0.062 * t + 1.6 * t / ( Math.abs( t ) + 32 ) * ( 1 - radius / 108 ) );
+
+			}
+
+			function targetPoint() {
+
+				if ( pick.galaxy !== undefined ) return galaxyLocation( pick.galaxy ).sub( webOrigin.value ).multiplyScalar( webScale );
+				const r = orbits[ 4 * pick.id ];
+				return pick.position.clone().applyAxisAngle( new THREE.Vector3( 0, 1, 0 ), orbitAngle( seconds, r ) - orbitAngle( pick.time, r ) );
+
+			}
+
+			function formatDistance( value ) {
+
+				if ( value >= 1000000 ) return ( value / 1000000 ).toFixed( 2 ) + ' Mly';
+				if ( value >= 10000 ) return ( value / 1000 ).toFixed( 1 ) + 'k ly';
+				return Math.round( value ).toLocaleString( 'en-US' ) + ' ly';
+
+			}
+
+			function followLabel() {
+
+				if ( ! pick ) return;
+				const world = targetPoint();
+				const range = pick.galaxy !== undefined ?
+					formatDistance( galaxyLocation( pick.galaxy ).length() * surveyRadius * 1000 ) + ' from Milky Way' :
+					formatDistance( world.distanceTo( camera.position ) * 1000 / scaleFactor.value ) + ' from camera';
+				if ( el( 'survey-distance' ).textContent !== range ) el( 'survey-distance' ).textContent = range;
+				const pos = world.project( camera );
+				positionTarget( Math.abs( pos.z ) <= 1 ? innerWidth * ( 1 + pos.x ) / 2 : - 200, innerHeight * ( 1 - pos.y ) / 2 );
+
+			}
+
+			function visitTarget() {
+
+				if ( ! pick ) return;
+				if ( pick.galaxy !== undefined ) {
+
+					travel( false, pick.galaxy );
+					return;
+
+				}
+
+				lockOn();
+
+			}
+
+			function showSol() {
+
+				if ( currentGalaxy !== 0 ) switchGalaxy( 0 );
+				reset();
+				const phase = 3.7 * Math.log( 1 + orbits[ 0 ] / 14 ) * design.twist + orbits[ 1 ] * design.spread;
+				const angle = phase * handedness.value;
+				const position = new THREE.Vector3( orbits[ 0 ] * Math.cos( angle ), 0, orbits[ 0 ] * Math.sin( angle ) );
+				pick = { id: 0, position, time: 0 };
+				trackTarget( { kind: 'You are here', title: 'Sol', description: 'Orion Spur · Approximate location · ' + stellarStats( 0, 0, 0, 0, 1 ), action: 'Follow Sol' } );
+
+			}
+
+			function attachSurvey() {
+
+				let down, request = 0;
+				const canvas = renderer.domElement;
+				canvas.addEventListener( 'pointerdown', e => {
+
+					down = e.isPrimary && e.button === 0 ? e : null;
+
+				} );
+				canvas.addEventListener( 'pointerup', async e => {
+
+					if ( ! down || e.pointerId !== down.pointerId || Math.hypot( down.clientX - e.clientX, down.clientY - e.clientY ) > 5 ) return;
+					down = null;
+					const stamp = ++ request;
+					approach = null;
+					if ( zooming ) {
+
+						zooming = false;
+						interfaceState();
+
+					}
+
+					const x = e.clientX, y = e.clientY;
+					const instant = seconds;
+					const point = ! distant && mode === 'auto' ? await pickStar( x, y ) : null;
+					if ( stamp !== request ) return;
+					if ( ! point && surveyMesh.visible ) {
+
+						const index = pickGalaxy( camera, map.positions, webOrigin.value, webScale, x, y, innerWidth, innerHeight );
+						if ( index === null ) return clearTarget();
+						setLock( false );
+						journey = null;
+						const g = galaxyProfile( index );
+						pick = { galaxy: index };
+						trackTarget( { kind: g.type + ' galaxy', title: g.name,
+							description: galaxyStats( index ) + ' · ' + ( g.direction === 'cw' ? 'Clockwise' : 'Anticlockwise' ),
+							action: 'Visit galaxy' } );
+						if ( cinematic ) setLock( true );
+						followLabel();
+						return;
+
+					}
+
+					if ( mode !== 'auto' ) return;
+					if ( ! point || distant ) return clearTarget();
+					pick = { ...point, time: instant };
+					const sector = colours[ point.id * 4 + 2 ];
+					const location = galaxyProfile( currentGalaxy );
+					const arm = Math.floor( sector * design.arms );
+					const onArm = sector >= 0 && location.type === 'Spiral';
+					const part = onArm ? armName( currentGalaxy, arm ) : location.name;
+					const wide = camera.position.distanceTo( controls.target ) > 105;
+					const sol = ! currentGalaxy && ! point.id && ! point.child && ! point.leaf;
+					const name = sol ? 'Sol' : starName( currentGalaxy, point.id, point.child, point.leaf );
+					const grouped = procedural && ( deep ? ! point.leaf : ! point.child ) && ! sol;
+					trackTarget( { kind: wide && onArm ? 'Spiral arm' : grouped ? 'Star · group anchor' : 'Star',
+						title: wide && onArm ? part : name,
+						description: wide && onArm ? location.name + ' · ' + name : ( sol ? 'Orion Spur · ' : part + ' · ' ) +
+						stellarStats( currentGalaxy, point.id, point.child, point.leaf, colours[ point.id * 4 + 3 ] ),
+						action: 'Fly closer' } );
+					followLabel();
+					setLock( true );
+					if ( journey || flying ) {
+
+						flying = false;
+						journey = null;
+						interfaceState();
+
+					}
+
+				} );
+
+			}
+
+			function rememberVisit( data ) {
+
+				const params = new URLSearchParams( query );
+				for ( const key of [ 'benchmark', 'clean', 'zoom', 'web', 'fly', 'here', 'time', 'compare', 'visit' ] ) params.delete( key );
+				const coords = [ ...camera.position, ...controls.target, seconds ];
+				const key = pick.galaxy !== undefined ? 'g-' + pick.galaxy : [ 's', currentGalaxy, catalogueSize, pick.id, pick.child || 0, pick.leaf || 0 ].join( '-' );
+				const saved = pick.galaxy !== undefined ? [ pick.galaxy ] : [ pick.id, pick.child || 0, pick.leaf || 0, ...pick.position, pick.time ];
+				params.set( 'visit', [ ...coords, ...saved ].join( ',' ) );
+				params.set( 'view', 'auto' );
+				logPlace( { key, title: data.title, kind: data.kind, url: '?' + params.toString() } );
+
+			}
+
+			function restoreVisit() {
+
+				if ( ! query.has( 'visit' ) ) return;
+				const values = query.get( 'visit' ).split( ',' ).map( Number );
+				if ( ! [ 8, 14 ].includes( values.length ) || values.some( a => ! Number.isFinite( a ) || Math.abs( a ) > 10000000 ) ) return;
+				const [ id, child, leaf ] = values.slice( 7 );
+				if ( ! Number.isInteger( id ) || id < 0 || id >= ( values.length === 8 ? map.count + 1 : count ) ) return;
+				camera.position.fromArray( values );
+				controls.target.fromArray( values, 3 );
+				seconds = values[ 6 ];
+				frozen = true;
+				camera.lookAt( controls.target );
+				if ( values.length === 8 ) {
+
+					pick = { galaxy: id };
+					trackTarget( { title: galaxyProfile( id ).name, kind: 'Galaxy', description: galaxyStats( id ), action: 'Visit galaxy' } );
+
+				} else {
+
+					pick = { id, child, leaf, position: new THREE.Vector3().fromArray( values, 10 ), time: values[ 13 ] };
+					const sol = ! currentGalaxy && ! id && ! child && ! leaf;
+					const sector = colours[ id * 4 + 2 ];
+					const wide = ! sol && sector >= 0 && galaxyProfile( currentGalaxy ).type === 'Spiral' && camera.position.distanceTo( controls.target ) > 105;
+					trackTarget( { title: sol ? 'Sol' : wide ? armName( currentGalaxy, Math.floor( sector * design.arms ) ) : starName( currentGalaxy, id, child, leaf ),
+						kind: sol ? 'You are here' : wide ? 'Spiral arm' : 'Catalogue object',
+						description: stellarStats( currentGalaxy, id, child, leaf, colours[ id * 4 + 3 ] ), action: 'Fly closer' } );
+
+				}
+
+			}
+
 			function actions() {
 
 				for ( const id of Object.keys( info ) ) el( id ).onclick = () => choose( id );
-				el( 'reset' ).onclick = reset;
+
+				el( 'web' ).onclick = () => travel( journey ? ! journey.outward : ! distant );
+				el( 'home' ).onclick = () => {
+
+					if ( currentGalaxy ) switchGalaxy( 0 );
+					reset();
+
+				};
+
+				el( 'here' ).onclick = showSol;
+				el( 'lock' ).onclick = () => {
+
+					zooming = false;
+					journey = null;
+					approach = null;
+					setLock( ! locked );
+					interfaceState();
+
+				};
+
+				el( 'cinematic' ).onclick = () => setCinema( ! cinematic );
+				attachSurvey();
+				el( 'lodGrid' ).onclick = () => {
+
+					overlay = mode !== 'auto' || ! overlay;
+					if ( mode !== 'auto' ) choose( 'auto' );
+					if ( overlay ) query.set( 'lodGrid', '1' );
+					else query.delete( 'lodGrid' );
+					interfaceState();
+
+				};
+
+				controls.addEventListener( 'end', () => {
+
+					touching = false;
+
+				} );
 				controls.addEventListener( 'start', () => {
+
+					touching = true;
+
+					if ( journey ) {
+
+						journey = null;
+						interfaceState();
+
+					}
 
 					if ( zooming ) {
 
@@ -888,6 +2481,19 @@
 
 				el( 'zoom' ).onclick = () => {
 
+					setCinema( false );
+
+					journey = null;
+					if ( pick && pick.galaxy !== undefined ) clearTarget();
+					if ( ! zooming && pick && pick.id !== undefined ) {
+
+						lockOn();
+						return;
+
+					}
+
+					approach = null;
+					flightDuration = 13;
 					const start = ! zooming;
 					choose( 'auto' );
 					flying = false;
@@ -905,6 +2511,11 @@
 				};
 
 				el( 'fly' ).onclick = () => {
+
+					setCinema( false );
+					clearTarget();
+
+					journey = null;
 
 					zooming = false;
 
@@ -924,8 +2535,14 @@
 
 				window.addEventListener( 'keydown', e => {
 
+					if ( e.key.toLowerCase() === 'c' && ! e.metaKey && ! e.ctrlKey ) setCinema( ! cinematic );
 					if ( e.key.toLowerCase() === 'h' ) document.body.classList.toggle( 'clean' );
-					if ( e.key === 'Escape' ) reset();
+					if ( e.key === 'Escape' ) {
+
+						if ( pick ) clearTarget();
+						else reset();
+
+					}
 
 				} );
 				window.addEventListener( 'resize', resize );
@@ -956,29 +2573,78 @@
 
 					seconds += dt * design.speed;
 					flightTime += dt;
+					skyTime.value += dt;
 					dirty = true;
 
 				}
 
-				if ( zooming ) {
+				if ( journey ) {
 
-					const approaching = zoomTime < 13;
+					advanceJourney( dt );
+
+				} else if ( zooming ) {
+
+					const approaching = zoomTime < flightDuration;
 					if ( ! frozen ) zoomTime += dt;
-					const p = Math.min( zoomTime / 13, 1 );
+					const p = Math.min( zoomTime / flightDuration, 1 );
 					const u = THREE.MathUtils.smoothstep( p, 0, 1 );
 					const start = Math.min( 1100, Math.max( 510, 540 / camera.aspect ) );
-					const distance = start * Math.pow( ( procedural ? 1.4 : 2.8 ) / start, u );
+					const distance = start * Math.pow( ( deep ? 0.24 : procedural ? 1.4 : 2.8 ) / start, u );
 					const r = orbits[ focus ];
 					const sector = colours[ focus + 2 ];
 					const phase = sector < 0 ? orbits[ focus + 1 ] : Math.floor( sector * design.arms ) * turn / design.arms +
 						3.7 * Math.log( 1 + r / 14 ) * design.twist + orbits[ focus + 1 ] * design.spread;
-					const angle = phase - 0.062 * seconds - 1.6 * seconds / ( Math.abs( seconds ) + 32 ) * ( 1 - r / 108 );
 					const y = orbits[ focus + 2 ] + 0.42 * Math.sin( orbits[ focus + 3 ] );
 					const track = THREE.MathUtils.smoothstep( p, 0, 0.66 );
-					controls.target.set( r * Math.cos( angle ), y, r * Math.sin( angle ) ).multiplyScalar( track );
-					camera.position.set( 0.09, 0.64 + 0.24 * u, 0.77 ).setLength( distance ).add( controls.target );
+					if ( pick && pick.id !== undefined ) {
+
+						controls.target.copy( targetPoint() ).multiplyScalar( track );
+
+					} else {
+
+						const a = handedness.value * ( ( shapeType.value === 1 ? orbits[ focus + 3 ] : phase ) + galaxyPhase.value ) -
+							orbitAngle( seconds, r );
+						const height = shapeType.value === 1 ? THREE.MathUtils.clamp( orbits[ focus + 2 ] * 1.6 +
+							Math.sin( orbits[ focus + 1 ] * 10 ) * 6, - 14, 14 ) + 0.42 * Math.sin( orbits[ focus + 3 ] ) : y;
+						controls.target.set( r * Math.cos( a ), height, r * Math.sin( a ) ).multiplyScalar( track );
+
+					}
+
+					if ( approach && pick && pick.id !== undefined ) {
+
+						const centre = targetPoint();
+						const d = approach.distance * Math.pow( approach.end / approach.distance, u );
+						camera.position.copy( centre ).addScaledVector( approach.direction, d );
+						controls.target.copy( camera.position ).addScaledVector( approach.initial, d ).lerp( centre, THREE.MathUtils.smoothstep( p, 0, 0.27 ) );
+
+					} else {
+
+						camera.position.set( 0.09, 0.64 + 0.24 * u, 0.77 ).setLength( distance ).add( controls.target );
+
+					}
+
 					camera.lookAt( controls.target );
-					if ( p === 1 && approaching ) interfaceState();
+					if ( p === 1 && approaching ) {
+
+						if ( approach && pick ) {
+
+							zooming = false;
+							approach = null;
+							setLock( true );
+
+						}
+
+						interfaceState();
+						if ( pick && pick.id !== undefined && el( 'survey-kind' ).textContent === 'Spiral arm' ) {
+
+							const { id, child, leaf } = pick;
+							const arm = el( 'survey-title' ).textContent;
+							trackTarget( { kind: 'Star', title: starName( currentGalaxy, id, child, leaf ),
+								description: arm + ' · ' + stellarStats( currentGalaxy, id, child, leaf, colours[ id * 4 + 3 ] ), action: 'Fly closer' } );
+
+						}
+
+					}
 
 				} else if ( flying ) {
 
@@ -998,7 +2664,7 @@
 
 				} else {
 
-					controls.update();
+					updateOrbit( dt );
 
 				}
 
@@ -1015,6 +2681,11 @@
 				glints.visible = points.visible || auto;
 				markers.visible = tracers.value > 0;
 				boxes.visible = mode === 'grid';
+				detailScale.value = quality;
+				cage.visible = auto && overlay;
+				cellLines.opacity = 0.018 + 0.065 * ( 1 - THREE.MathUtils.smoothstep( camera.position.distanceTo( controls.target ), 4, 130 ) );
+				if ( cage.visible && procedural && ! trackedGrid ) trackedGrid = groupGrid();
+				if ( trackedGrid ) trackedGrid.visible = cage.visible;
 				dustPower.value = comparing ? 1.5 : mode === 'grid' ? 0.16 : 1 - 0.82 * amount;
 				dust.visible = dustOn;
 				const altitude = Math.abs( camera.position.y );
@@ -1041,7 +2712,22 @@
 
 				}
 
-				if ( auto ) {
+				const outside = updateWeb();
+				const readout = distant ? 'Procedural cosmic web · ' + formatDistance( surveyRadius * 2000 ) + ' across' :
+					galaxyProfile( currentGalaxy ).name + ' · ' + diameterOf( currentGalaxy ) + 'k ly across · Model';
+				if ( el( 'measure' ).textContent !== readout ) el( 'measure' ).textContent = readout;
+				selectedCore.visible = ! outside && auto && pick !== null && pick.id !== undefined;
+				if ( selectedCore.visible ) {
+
+					selectedPosition.value.copy( targetPoint() );
+					const distance = selectedPosition.value.distanceTo( camera.position );
+					const amount = 1 - THREE.MathUtils.smoothstep( distance, 0.2, 8 );
+					const index = colours[ pick.id * 4 + 1 ];
+					selectedTint.value.copy( palette[ index ] ).lerp( whiteCore, 0.25 ).multiplyScalar( 0.08 + amount * 4.8 );
+
+				}
+
+				if ( auto && ! outside ) {
 
 					hierarchy.update( renderer, camera, renderer.domElement.height, quality );
 
@@ -1058,6 +2744,7 @@
 				}
 
 				pipeline.render();
+				followLabel();
 
 			}
 
@@ -1082,6 +2769,10 @@
 				if ( query.has( 'zoom' ) && ! frozen ) el( 'zoom' ).click();
 				if ( query.has( 'fly' ) && ! frozen ) el( 'fly' ).click();
 				if ( query.has( 'compare' ) ) compare( true );
+				if ( query.has( 'web' ) && ! frozen ) travel( true );
+				if ( query.has( 'here' ) ) showSol();
+				restoreVisit();
+				if ( query.has( 'cinematic' ) && ! frozen && ! journey ) setCinema( true );
 				amount = mode === 'merged' ? 1 : 0;
 				interfaceState();
 				frame( 0 );
@@ -1160,16 +2851,17 @@
 					frames ++;
 					if ( now - mark >= 900 ) {
 
-						if ( mode === 'auto' ) {
+						if ( mode === 'auto' && ! distant ) {
 
 							renderer.getArrayBufferAsync( hierarchy.indirect ).then( data => {
 
-								if ( mode !== 'auto' ) return;
+								if ( mode !== 'auto' || distant ) return;
 								const sprites = new Uint32Array( data )[ 1 ].toLocaleString( 'en-US' );
-								const label = zooming && zoomTime >= 13 ? 'Following one star · Drag to release' :
-									'Zoom in to reveal nearby stars';
-								const detail = procedural ? ' · ' + members + ' stars per group' : '';
-								el( 'caption' ).textContent = sprites + ' points drawn' + detail + ' · ' + label;
+								const label = locked ? 'Tracking · Scroll to zoom · Drag to orbit' : zooming && zoomTime >= flightDuration ? 'Following one star · Drag to release' :
+									'Select a star or spiral arm · Scroll to zoom';
+								const detail = deep ? ' · ' + members + ' × 1,000 stars per group' : procedural ? ' · ' + members + ' stars per group' : '';
+								el( 'caption' ).textContent = sprites + ' points drawn' + ( overlay ? ' · Teal dust cells' +
+									( deep ? ' · Gold subgroups · Blue star detail' : procedural ? ' · Gold tracked group' : '' ) : detail + ' · ' + label );
 
 							} );
 
