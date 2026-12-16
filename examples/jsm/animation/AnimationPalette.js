@@ -79,6 +79,7 @@ class AnimationPalette {
 
 		const count = Math.max( 1, Math.round( clip.duration * fps ) );
 		const frames = [];
+		const animatedVisibility = new Uint8Array( meshes.length );
 
 		for ( let i = 0; i < count; i ++ ) {
 
@@ -87,8 +88,9 @@ class AnimationPalette {
 
 			const frame = [];
 
-			for ( const mesh of meshes ) {
+			for ( let j = 0; j < meshes.length; j ++ ) {
 
+				const mesh = meshes[ j ];
 				let pose = null;
 
 				if ( mesh.isSkinnedMesh ) {
@@ -109,7 +111,15 @@ class AnimationPalette {
 
 				}
 
+				// Flattening the hierarchy removes the parents that would hide a mesh.
+				let ancestor = mesh;
+				while ( ancestor !== null && ancestor.visible ) ancestor = ancestor.parent;
+
+				const visible = ancestor === null;
+				if ( i > 0 && visible !== frames[ 0 ][ j ].visible ) animatedVisibility[ j ] = 1;
+
 				frame.push( {
+					visible,
 					pose,
 					matrix: mesh.matrixWorld.clone(),
 					inverse: mesh.bindMatrixInverse?.clone(),
@@ -127,6 +137,7 @@ class AnimationPalette {
 		this.duration = clip.duration;
 		this._frames = frames;
 		this._meshes = meshes;
+		this._animatedVisibility = animatedVisibility;
 
 	}
 
@@ -144,6 +155,7 @@ class AnimationPalette {
 			const source = this._meshes[ i ];
 			const mesh = source.isSkinnedMesh ? new PaletteMesh( source.geometry, source.material ).copy( source, false ) : source.clone( false );
 			mesh.matrixAutoUpdate = false;
+			mesh.visible = this._frames[ 0 ][ i ].visible;
 
 			if ( mesh.isSkinnedMesh ) {
 
@@ -186,6 +198,7 @@ class AnimationPalette {
 
 			mesh.matrix.copy( matrix );
 			mesh.matrixWorldNeedsUpdate = true;
+			if ( this._animatedVisibility[ i ] ) mesh.visible = frame[ i ].visible;
 
 			if ( pose !== null ) {
 

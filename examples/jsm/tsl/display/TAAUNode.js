@@ -1,5 +1,5 @@
 import { HalfFloatType, Vector2, RenderTarget, RendererUtils, QuadMesh, NodeMaterial, Node, NodeUpdateType, Matrix4 } from 'three/webgpu';
-import { exp, float, Fn, max, texture, uniform, uv, vec2, vec4, luminance, convertToTexture, passTexture, velocity, ivec2, mix, outputStruct, struct, context, OnBeforeRenderPipeline, OnAfterRenderPipeline, safeClamp } from 'three/tsl';
+import { exp, float, Fn, texture, uniform, uv, vec2, vec4, luminance, convertToTexture, passTexture, velocity, ivec2, mix, context, OnBeforeRenderPipeline, OnAfterRenderPipeline, safeClamp } from 'three/tsl';
 import { clipAABB, flickerReduction, sampleCurrentDepth } from '../utils/TAAUtils.js';
 import { haltonSequence } from '../../math/Halton.js';
 import { Reprojection } from '../../utils/Reprojection.js';
@@ -93,6 +93,18 @@ class TAAUNode extends Node {
 		this.velocityNode = velocityNode;
 
 		/**
+		 * Optional input-resolution texture marking pixels with unreliable motion
+		 * vectors, e.g. animated emissive surfaces or alpha-blended particles.
+		 * Set before building the pipeline. A red channel of 0 preserves normal
+		 * accumulation, 1 uses only the current frame, and values between them
+		 * reduce the influence of history. Use a linear, non-color texture.
+		 *
+		 * @type {?TextureNode}
+		 * @default null
+		 */
+		this.reactiveMaskNode = null;
+
+		/**
 		 * The camera the scene is rendered with.
 		 *
 		 * @type {Camera}
@@ -161,9 +173,8 @@ class TAAUNode extends Node {
 		 * @private
 		 * @type {?RenderTarget}
 		 */
-		this._historyRenderTarget = new RenderTarget( 1, 1, { depthBuffer: false, type: HalfFloatType, count: 2 } );
-		this._historyRenderTarget.textures[ 0 ].name = 'TAAU / History / Color';
-		this._historyRenderTarget.textures[ 1 ].name = 'TAAU / History / Lock';
+		this._historyRenderTarget = new RenderTarget( 1, 1, { depthBuffer: false, type: HalfFloatType } );
+		this._historyRenderTarget.texture.name = 'TAAU / History / Color';
 
 		/**
 		 * The render target for the resolve. Sized to the renderer's drawing
@@ -185,16 +196,20 @@ class TAAUNode extends Node {
 		this._resolveMaterial.name = 'TAAU.resolve';
 
 		/**
-		 * Material used to seed the history render target on resize. It
-		 * performs a bilinear upscale of the current beauty buffer into the
-		 * output-sized history target so that the first frames after a
-		 * resize do not fade in from black.
+		 * Whether a complete color/depth pair is available for the next resolve.
 		 *
 		 * @private
-		 * @type {NodeMaterial}
+		 * @type {boolean}
 		 */
-		this._seedMaterial = new NodeMaterial();
-		this._seedMaterial.name = 'TAAU.seed';
+		this._historyReady = false;
+
+		/**
+		 * Whether this frame can reuse previous samples.
+		 *
+		 * @private
+		 * @type {UniformNode<bool>}
+		 */
+		this._historyValid = uniform( false );
 
 		/**
 		 * The result of the effect is represented as a separate texture node.
@@ -252,6 +267,18 @@ class TAAUNode extends Node {
 	}
 
 	/**
+	 * Discards history on the next resolve. Call before rendering a camera cut,
+	 * replay seek or scene switch, even if the output size is unchanged.
+	 * The first frame uses the current reconstruction and starts a new sequence.
+	 */
+	resetHistory() {
+
+		this._historyReady = false;
+		this._jitterIndex = 0;
+
+	}
+
+	/**
 	 * Sets the output size of the effect (history and resolve targets). The
 	 * previous-depth texture is sized independently in `updateBefore()` to
 	 * track the scene's current depth texture.
@@ -260,6 +287,12 @@ class TAAUNode extends Node {
 	 * @param {number} outputHeight - The output height (drawing buffer height).
 	 */
 	setSize( outputWidth, outputHeight ) {
+
+		if ( this._historyRenderTarget.width !== outputWidth || this._historyRenderTarget.height !== outputHeight ) {
+
+			this._historyReady = false;
+
+		}
 
 		this._historyRenderTarget.setSize( outputWidth, outputHeight );
 		this._resolveRenderTarget.setSize( outputWidth, outputHeight );
@@ -350,30 +383,14 @@ class TAAUNode extends Node {
 
 		//
 
-		const needsRestart =
-			this._reprojection.needsHistoryReset() ||
-			this._historyRenderTarget.width !== outputWidth ||
-			this._historyRenderTarget.height !== outputHeight;
-
 		this.setSize( outputWidth, outputHeight );
 
-		// every time the dimensions change we need fresh history data
+		// A cut or a new allocation must not mix in the old scene, including at
+		// edges where the depth test normally permits history. Resolve current
+		// samples directly instead of seeding and reprojecting a second pass.
 
-		if ( needsRestart === true ) {
-
-			// Seed the history with a bilinear upscale of the current beauty
-			// buffer. Without this the first frames after a resize fade in
-			// from black because the history target was cleared. The seed
-			// material is a quad pass that samples beauty at output UVs, so
-			// it produces an output-sized image regardless of the input size.
-
-			renderer.setRenderTarget( this._historyRenderTarget );
-			_quadMesh.material = this._seedMaterial;
-			_quadMesh.name = 'TAAU / Seed';
-			_quadMesh.render( renderer );
-			renderer.setRenderTarget( null );
-
-		}
+		this._historyValid.value = this._historyReady && ! this._reprojection.needsHistoryReset();
+		this._historyReady = false;
 
 		// resolve
 
@@ -390,6 +407,7 @@ class TAAUNode extends Node {
 		// store the depth and camera matrices for the next frame
 
 		this._reprojection.update( renderer );
+		this._historyReady = true;
 
 		// restore
 
@@ -408,6 +426,7 @@ class TAAUNode extends Node {
 		this.depthNode.build( builder );
 		this.velocityNode.build( builder );
 		this.beautyNode.build( builder );
+		if ( this.reactiveMaskNode !== null ) this.reactiveMaskNode.build( builder );
 
 		if ( builder.renderPipeline && ! builder.context.renderPipelineState.viewOffsetOwner ) {
 
@@ -432,8 +451,7 @@ class TAAUNode extends Node {
 
 		}
 
-		const historyNode = texture( this._historyRenderTarget.textures[ 0 ] );
-		const lockNode = texture( this._historyRenderTarget.textures[ 1 ] );
+		const historyNode = texture( this._historyRenderTarget.texture );
 
 		// --- TAAU resolve ---
 		//
@@ -445,8 +463,6 @@ class TAAUNode extends Node {
 		// sample center and the output pixel center. The same neighborhood
 		// also supplies the moments used for variance clipping of the
 		// reprojected history, so no second neighborhood read is needed.
-
-		const outputs = struct( { color: 'vec4', lock: 'vec4' } );
 
 		const resolve = Fn( () => {
 
@@ -541,7 +557,7 @@ class TAAUNode extends Node {
 
 			const currentLuma = luminance( currentColor.rgb );
 			const meanLuma = luminance( mean.rgb ).toConst();
-			const thinFeature = currentLuma.sub( meanLuma ).abs().div( meanLuma ).smoothstep( 0, 0.2 );
+			const thinFeature = currentLuma.sub( meanLuma ).abs().div( meanLuma.max( 1e-5 ) ).smoothstep( 0, 0.2 );
 
 			// Gate the lock by a two-sided depth change check. The
 			// existing `isDisocclusion` is one-sided (only fires when
@@ -549,32 +565,31 @@ class TAAUNode extends Node {
 			// closer also makes the history stale.
 			const isDepthChanged = closestDepth.sub( previousDepth ).abs().greaterThan( this.depthThreshold );
 			const canLock = isValidUV.and( isDepthChanged.not() );
-			const gatedThinFeature = canLock.select( thinFeature, float( 0 ) );
-
-			const decay = isDisocclusion.select( 0, 0.5 );
-			const lock = max( gatedThinFeature, lockNode.r.mul( decay ) ).saturate();
+			const lock = canLock.select( thinFeature, float( 0 ) );
 			const lockedHistoryColor = mix( clippedHistoryColor, historyColor, lock );
 
 			const currentWeight = float( this.currentFrameWeight ).toVar();
 			currentWeight.assign( hasValidHistory.select( currentWeight.add( motionFactor ).saturate(), 1 ) );
 
+			if ( this.reactiveMaskNode !== null ) {
+
+				// The mask belongs to the visible color, not the nearby foreground
+				// texel chosen by depth dilation for the velocity lookup.
+
+				const texel = closestTap.clamp( ivec2( 0 ), ivec2( inputSize ).sub( 1 ) );
+				const reactive = this.reactiveMaskNode.load( texel ).r.saturate();
+				currentWeight.assign( mix( currentWeight, 1, reactive ) );
+
+			}
+
 			const output = flickerReduction( currentColor, lockedHistoryColor, currentWeight );
 
-			return outputs( output, lock );
+			return this._historyValid.select( output, currentColor );
 
 		} );
 
-		const resolved = resolve().toConst();
-
-		// materials
-
-		const sharedContext = context( builder.getSharedContext() );
-
-		this._resolveMaterial.contextNode = sharedContext;
-		this._resolveMaterial.fragmentNode = outputStruct( resolved.get( 'color' ), resolved.get( 'lock' ) );
-
-		this._seedMaterial.contextNode = sharedContext;
-		this._seedMaterial.fragmentNode = outputStruct( this.beautyNode.sample( uv() ), vec4( 0 ) );
+		this._resolveMaterial.contextNode = context( builder.getSharedContext() );
+		this._resolveMaterial.fragmentNode = resolve();
 
 		return this._textureNode;
 
@@ -594,7 +609,6 @@ class TAAUNode extends Node {
 		this._reprojection.dispose();
 
 		this._resolveMaterial.dispose();
-		this._seedMaterial.dispose();
 
 	}
 

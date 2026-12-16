@@ -244,7 +244,7 @@ class VirtualShadowNode extends ShadowNode {
 
 				camera.layers.mask = mask & this._dynamicMask;
 				stats.dynamicRendered = this._renderPages( renderer, scene, this._dynamicPages, pages.length );
-				stats.dynamicReused = pages.length - stats.dynamicRendered;
+				stats.dynamicReused = this._dynamicPages.length - stats.dynamicRendered;
 
 			}
 
@@ -287,6 +287,8 @@ class VirtualShadowNode extends ShadowNode {
 
 					if ( pages[ slot ] === page ) continue;
 
+					// A failed draw can already have cleared the previous tile.
+					pages[ slot ] = - 1;
 					camera.setViewOffset( grid, grid, x, y, 1, 1 );
 					renderer.setRenderTarget( shadowMap, offset + slot );
 					renderer.render( scene, camera );

@@ -125,6 +125,7 @@ export default QUnit.module( 'Addons', () => {
 				node.renderShadow( frame );
 				assert.strictEqual( node.shadowMap.depth, 6 );
 				assert.strictEqual( draws.length, 6 );
+				assert.strictEqual( node.stats.dynamicReused, 0 );
 				draws.length = 0;
 
 				node.invalidateDynamic( new Box3( new Vector3( - 2, - 2, 0 ), new Vector3( 2, 2, 1 ) ) );
@@ -136,6 +137,7 @@ export default QUnit.module( 'Addons', () => {
 				node.focus.x = 3;
 				node.renderShadow( frame );
 				assert.ok( draws.length > 0 && ! draws.includes( 5 ), 'Sliding the static window keeps the moving layer.' );
+				assert.strictEqual( node.stats.dynamicReused, 1 );
 				node.dispose();
 
 			} );
@@ -173,6 +175,20 @@ export default QUnit.module( 'Addons', () => {
 				assert.deepEqual( layers.slice().sort(), [ 0, 1, 2, 3, 4 ], 'The entire cache is initialized.' );
 				draw();
 				assert.strictEqual( layers.length, 0, 'An unchanged view needs no shadow draws.' );
+
+				node.focus.x = 1;
+				renderer.render = () => {
+
+					throw new Error( 'Interrupted tile replacement' );
+
+				};
+
+				assert.throws( draw, /Interrupted tile replacement/ );
+				renderer.render = () => {};
+
+				node.focus.x = 0;
+				draw();
+				assert.deepEqual( layers, [ 4 ], 'Returning to the old view repairs the interrupted slot.' );
 
 				node.focus.x = 1;
 				draw();

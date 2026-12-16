@@ -1,4 +1,4 @@
-import { MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry } from 'three/webgpu';
+import { BufferGeometry, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry } from 'three/webgpu';
 import { createMeshlets } from '../../../../examples/jsm/utils/MeshletGeometryUtils.js';
 import { MeshletHierarchy, createMeshletHierarchy } from '../../../../examples/jsm/utils/MeshletHierarchy.js';
 
@@ -87,6 +87,33 @@ export default QUnit.module( 'Addons', () => {
 				hierarchy.setPage( left.id, null );
 				assert.deepEqual( update(), [ left.id ] );
 				assert.strictEqual( hierarchy.children.length, 1, 'Parent covers an evicted child' );
+
+			} );
+
+			QUnit.test( 'failed page decodes keep the last complete surface', async ( assert ) => {
+
+				const { root, pages } = await createMeshletHierarchy( terrain(), 4 );
+				const hierarchy = new MeshletHierarchy( root, pages[ root.id ], new MeshBasicMaterial() );
+				const camera = new PerspectiveCamera();
+				camera.position.z = 5;
+
+				const [ left, right ] = hierarchy.update( camera, 512, 0 );
+				hierarchy.setPage( left, pages[ left ] );
+				assert.throws( () => hierarchy.setPage( right, new BufferGeometry() ), /static indexed/ );
+				assert.deepEqual( hierarchy.update( camera, 512, 0 ), [ right ] );
+				assert.strictEqual( hierarchy.children[ 0 ].geometry, pages[ root.id ] );
+
+				hierarchy.setPage( right, pages[ right ] );
+				hierarchy.update( camera, 512, 0 );
+				const broken = pages[ left ].clone();
+				broken.index.array[ 0 ] = broken.attributes.position.count;
+				assert.throws( () => hierarchy.setPage( left, broken ), /indices/ );
+				broken.index.array[ 0 ] = 0;
+				broken.attributes.position.setX( 0, NaN );
+				assert.throws( () => hierarchy.setPage( left, broken ), /positions/ );
+				hierarchy.update( camera, 512, 0 );
+				assert.ok( hierarchy.children.some( mesh => mesh.geometry === pages[ left ] ), 'resident page retained' );
+				assert.strictEqual( countInteriorEdges( hierarchy.children ), 0 );
 
 			} );
 

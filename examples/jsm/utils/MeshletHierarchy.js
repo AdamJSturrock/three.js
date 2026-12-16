@@ -47,6 +47,39 @@ function createPage( source, indices, vertices ) {
 
 }
 
+// Validate decoded data before replacing a resident page or hiding its parent.
+function validateSurface( geometry ) {
+
+	const { index, attributes, drawRange } = geometry;
+	const { position, normal } = attributes;
+
+	if ( ! index || index.itemSize !== 1 || ! index.count || index.count % 3 !== 0 || position?.itemSize !== 3 || normal?.itemSize !== 3 ||
+		geometry.groups.length || drawRange.start !== 0 || drawRange.count < index.count ||
+		attributes.skinIndex || attributes.skinWeight || Object.keys( geometry.morphAttributes ).length ||
+		Object.values( attributes ).some( a => a.isInstancedBufferAttribute || a.count !== position.count || a.itemSize > 4 ) ) {
+
+		throw new Error( 'MeshletHierarchy: Expected a single static indexed surface with normals.' );
+
+	}
+
+	if ( index.array.some( i => i >= position.count || i < 0 || ! Number.isInteger( i ) ) ) {
+
+		throw new Error( 'MeshletHierarchy: Invalid indices.' );
+
+	}
+
+	for ( let i = 0; i < position.count; i ++ ) {
+
+		if ( ! Number.isFinite( position.getX( i ) ) || ! Number.isFinite( position.getY( i ) ) || ! Number.isFinite( position.getZ( i ) ) ) {
+
+			throw new Error( 'MeshletHierarchy: Invalid positions.' );
+
+		}
+
+	}
+
+}
+
 /**
  * Partitions one static, indexed surface into spatial meshlet pages. Run this once at
  * asset preparation time. The root and its descendants store only bounds, error and
@@ -63,29 +96,15 @@ async function createMeshletHierarchy( geometry, pageSize = 16 ) {
 
 	await ready;
 
-	const { index, attributes, drawRange } = geometry;
-	const { position, normal } = attributes;
-
 	if ( ! Number.isSafeInteger( pageSize ) || pageSize < 1 ) throw new RangeError( 'MeshletHierarchy: Invalid page size.' );
 
-	if ( ! index || index.itemSize !== 1 || ! index.count || index.count % 3 !== 0 || position?.itemSize !== 3 || normal?.itemSize !== 3 ||
-		geometry.groups.length || drawRange.start !== 0 || drawRange.count < index.count ||
-		attributes.skinIndex || attributes.skinWeight || Object.keys( geometry.morphAttributes ).length ||
-		Object.values( attributes ).some( a => a.isInstancedBufferAttribute || a.count !== position.count || a.itemSize > 4 ) ) {
+	validateSurface( geometry );
 
-		throw new Error( 'MeshletHierarchy: Expected a single static indexed surface with normals.' );
-
-	}
-
+	const { index } = geometry;
+	const { position } = geometry.attributes;
 	const positions = new Float32Array( position.count * 3 );
 
 	for ( let i = 0; i < positions.length; i ++ ) positions[ i ] = position.getComponent( Math.floor( i / 3 ), i % 3 );
-
-	if ( ! positions.every( Number.isFinite ) || index.array.some( i => i >= position.count || i < 0 || ! Number.isInteger( i ) ) ) {
-
-		throw new Error( 'MeshletHierarchy: Invalid positions or indices.' );
-
-	}
 
 	// Meshoptimizer emits spatial clusters in tree order. Split ranges of whole
 	// clusters, retaining the original triangles at the leaves.
@@ -209,6 +228,8 @@ class MeshletHierarchy extends Group {
 	setPage( id, geometry ) {
 
 		if ( geometry === null && id === this.root.id ) throw new Error( 'MeshletHierarchy: The root must remain resident.' );
+
+		if ( geometry !== null ) validateSurface( geometry );
 
 		const previous = this._pages.get( id );
 		if ( previous ) this.remove( previous );
