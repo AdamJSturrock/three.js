@@ -306,9 +306,54 @@ try {
 	assert.equal( arrival.mode, 'entry' );
 	assert( Number( arrival.altitude ) > 10000 );
 	assert.equal( ( await advance( 14 ) ).mode, 'landed' );
+
+	// Compare the observer in inertial and Earth-fixed coordinates. An
+	// unchanged sky or an orbit around the old centre fails this check.
+	const days = () => page.evaluate( () => window.galaxy.system.days );
+	const landedDays = await days();
+	await advance( 2 );
+	assert( Math.abs( ( await days() - landedDays ) * 86400 - 2 ) < 1e-6 );
 	await page.click( '#disembark' );
 	const before = await advance( 1 );
 	assert.equal( before.mode, 'walk' );
+	await page.keyboard.press( 'k' );
+	await page.click( '#flight-clock' );
+	await page.click( '#flight-clock' );
+	const skyMotion = await page.evaluate( async () => {
+
+		const g = window.galaxy, eye = g.orbitalCamera;
+		const earth = g.system.bodies[ 2 ];
+		const site = () => eye.position.clone().sub( earth.mesh.position ).normalize().applyQuaternion( earth.mesh.quaternion.clone().invert() );
+		const moon = () => earth.moons[ 0 ].mesh.position.clone().sub( earth.mesh.position );
+		const initialSite = site(), initialMoon = moon();
+		const start = g.system.days, view = eye.quaternion.clone();
+		const centre = earth.mesh.position.clone(), sun = earth.localLight.value.clone();
+		for ( let i = 0; i < 60; i ++ ) {
+
+			g.frame( 0.25 );
+			if ( i % 4 === 3 ) await g.renderer.backend.device.queue.onSubmittedWorkDone();
+
+		}
+
+		return {
+			days: g.system.days - start,
+			site: initialSite.distanceTo( site() ) * 6371000,
+			spinError: Math.abs( view.angleTo( eye.quaternion ) - Math.PI / ( 2 * earth.spin ) ),
+			orbitError: Math.abs( centre.angleTo( earth.mesh.position ) - earth.rate / 4 ),
+			sun: sun.angleTo( earth.localLight.value ),
+			moon: initialMoon.angleTo( moon() )
+		};
+
+	} );
+	assert( Math.abs( skyMotion.days - 0.25 ) < 1e-9, 'A quarter day at 1440×' );
+	assert( skyMotion.site < 0.01, 'The observer must stay at the same geographic site' );
+	assert( skyMotion.spinError < 1e-5 && skyMotion.orbitError < 1e-8, 'Sky rotation and Earth orbit use the same time' );
+	assert( skyMotion.sun > 1 && skyMotion.moon > 0.04, 'Sun and Moon move while on foot' );
+	await page.keyboard.press( 'k' );
+	const paused = await days();
+	await advance( 1 );
+	assert.equal( await days(), paused );
+	await page.click( '#flight-clock' );
 	await page.keyboard.down( 'w' );
 	const after = await advance( 1, 0.08 );
 	await page.keyboard.up( 'w' );
@@ -319,10 +364,12 @@ try {
 	const dive = await advance( 11, 0.1 );
 	assert.equal( dive.mode, 'flight' );
 	assert( Number( dive.depth ) > 100 );
+	const diveDays = await days();
 	assert.equal( Number( dive.engineAngle ), 90 );
 	await page.keyboard.down( 'w' );
 	const swim = await advance( 2, 0.06 );
 	assert( dive.z - swim.z > 175 );
+	assert( Math.abs( ( await days() - diveDays ) * 86400 - 2 ) < 1e-6, 'Orbital clock runs underwater' );
 	assert( Math.abs( dive.depth - swim.depth ) < 12 );
 	assert.equal( Number( swim.engineAngle ), 0 );
 	await page.keyboard.down( 'Shift' );
@@ -357,7 +404,9 @@ try {
 	const air = await advance( 6, 0.1 );
 	assert.equal( air.mode, 'flight' );
 	assert.equal( air.pitch, pad.pitch, 'Manual climb turned the ship away from the pilot heading' );
+	const airborneDays = await days();
 	const climb = await advance( 6.6, 0.1 );
+	assert( Math.abs( ( await days() - airborneDays ) * 86400 - 6.6 ) < 1e-6, 'Count the handoff to space once' );
 	assert.equal( climb.mode, 'space' );
 	assert.equal( climb.active, true );
 	assert( Math.abs( Number( climb.radialFacing ) - Math.sin( Number( pad.pitch ) ) ) < 0.001 );

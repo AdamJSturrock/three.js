@@ -4,9 +4,9 @@
 
 At 450 km above Earth, the horizon is a thin arc of blue-white light. Clouds have sunlit tops, blue-grey edges and shadows cast across slate water. A coastline seen through a gap should lead to that same bay when the ship descends. From a few metres away, wet sand, a root, a broken piece of rock and a canopy shadow give the player a sense of scale.
 
-The strongest idea in the supplied window image is the contrast between a detailed, warm foreground and the bright, distant world. Keep the glass clear over the flight path. Put wear, fasteners, reflected light and dark seals at the edges. Let a pilot look through the window without losing the horizon.
+Use a nearby tree, a coastline and a distant range to give scale to the same view. A pilot should be able to pick a landform from orbit and find it again on foot.
 
-[Fly over Earth](https://asteria.adam-sturrock575550.chatgpt.site/?here&system&planet=2&loworbit) · [Visit the Cape coast](https://asteria.adam-sturrock575550.chatgpt.site/?here&system&planet=2&lat=-34&lon=18.322546) · [Land by the outpost](https://asteria.adam-sturrock575550.chatgpt.site/?here&system&land=2) · [100 design ideas](ASIA_I_IDEAS.md)
+[Fly over Earth](https://asteria.adam-sturrock575550.chatgpt.site/?here&system&planet=2&loworbit) · [Visit the Cape coast](https://asteria.adam-sturrock575550.chatgpt.site/?here&system&planet=2&lat=-34&lon=18.322546) · [Land by the outpost](https://asteria.adam-sturrock575550.chatgpt.site/?here&system&land=2) · [100 procedural generation and rendering ideas](ASIA_I_IDEAS.md)
 
 ## What the player should see
 
@@ -71,13 +71,17 @@ Use latitude, altitude, slope exposure, regional moisture, orbital colour and lo
 
 Use instanced batches for repeated plants and simpler crown silhouettes at a distance. Reserve detailed branches, moving blades, debris and casting shadows for nearby objects. Keep the route to the ship and the outpost clear. Check that a patch of trees stays in the same place through an approach, turn and climb. Exact tree-by-tree matching across separately created local landing frames remains a follow-up.
 
-## Outposts and the cockpit
+## A moving sky above a fixed site
 
-The guided outpost provides a walkable test for small-scale detail. Approach on the ramp, pass under the portico, inspect the planters and sight back toward the ship. Keep a clear corridor, distinguish decorative details from solid barriers, and let the bridge lights carry the silhouette at a distance. Reuse geometry and instance repeated architectural parts. In the cockpit the thin alloy inlay and small lamps should remain visible against darkness and leave the view unobstructed.
+Keep the planet’s surface coordinates fixed as its centre orbits and its axis turns. In the local frame, orient the sky with the same rotation used by the orbiting globe. Recompute sunlight in that frame for the sky, terrain, ship, cloud scattering and water. Draw stars from the orbital scene. Their apparent motion on the ground comes from planetary rotation. The galaxy’s accelerated evolution stays off at this scale.
+
+Surface flight starts at real time. Tap **Sky** or press **K** to cycle through 1×, 60×, 360×, 1440× and pause. The rate changes the elapsed time shared by the stars, planets and moons of the local system. Walking, thrust, waves and local weather animation keep their original speed. Return to space at 1× at the instant reached on the surface.
+
+**Check** — Leave the ship at a fixed latitude and longitude. Track a moon, the galactic band and a shadow over a quarter rotation. Pause the sky and turn the camera. Take off and compare the direction to the star with the surface view at the same instant.
 
 ## Acceptance and next steps
 
-The current pass covers the shared terrain field, cloud and lighting treatment, biome logic, vegetation layers, outpost detail and cockpit trim. Higher-resolution surveyed terrain, fully continuous volumetric weather, physical glass reflections and a world-spanning settlement simulation remain future work.
+Prioritise terrain, climate and lighting that work on any suitable seed. Validate each change away from the guided landing site as well.
 
 ### Checks for each release
 

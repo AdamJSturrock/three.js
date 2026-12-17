@@ -48,7 +48,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	camera.rotation.x = - Math.PI / 2;
 	// Build the tangent frame from the actual entry point. Looking sideways
 	// or flying nose-out must never move the planet under the pilot.
-	const centre = body.worldCenter.clone();
+	const centre = body.worldCenter;
 	const up = orbitCamera.position.clone().sub( centre ).normalize();
 	const right = new THREE.Vector3( 1, 0, 0 ).applyQuaternion( orbitCamera.quaternion ).projectOnPlane( up );
 	if ( right.lengthSq() < 1e-8 ) right.set( 0, 1, 0 ).applyQuaternion( orbitCamera.quaternion ).projectOnPlane( up );
@@ -208,6 +208,10 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	// sky behind it. Only one copy of the planet may contribute to the limb.
 	function align() {
 
+		// The terrain stays in its entry frame. Rotate the observer back
+		// through planet coordinates using the body's current tilt and spin.
+		inverseNorth.multiplyQuaternions( body.mesh.quaternion, inv );
+		sun.copy( body.localLight.value ).applyQuaternion( globe.quaternion ).normalize();
 		orbitCamera.position.copy( camera.position ).sub( globe.position ).multiplyScalar( body.worldSize / radius ).applyQuaternion( inverseNorth ).add( centre );
 		orbitCamera.quaternion.copy( inverseNorth ).multiply( camera.quaternion );
 		orbitCamera.fov = camera.fov;
@@ -403,6 +407,7 @@ function createFlightHelp( after, onOpen ) {
 	dialog.innerHTML = `
 		<h2><span id="flight-guide-title">Flight controls</span><button aria-label="Close controls">×</button></h2>
 		<p>Steering takes over from cruise. Use Free look to look around without changing course.</p>
+		<p>On a planet, tap Sky or press K to cycle through 1×, 60×, 360×, 1440× and pause. At 1440× an Earth day takes one minute. Flight and walking speed stay the same. Returning to space restores 1×.</p>
 		<details><summary>Touch controls</summary>
 			<p>Drag on the left to move. Push beyond the circle to boost. Drag on the right to steer. Hold ↑ or ↓ to climb or descend.</p>
 			<p>Tap Cockpit or Chase to switch cameras. In space, tap a destination or use Scan planets.</p>
@@ -419,6 +424,7 @@ function createFlightHelp( after, onOpen ) {
 				<tr><th>Look back in space · Chase</th><td>R</td></tr>
 				<tr><th>Hologram / scan planets</th><td>N / P</td></tr>
 				<tr><th>Near-infrared vision</th><td>I</td></tr>
+				<tr><th>Cycle sky speed on a planet</th><td>K</td></tr>
 				<tr><th>Low orbit / tilt engines</th><td>O / T</td></tr>
 				<tr><th>Dive or surface</th><td>B</td></tr>
 				<tr><th>Land / board or exit ship</th><td>L / E</td></tr>
@@ -986,6 +992,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		if ( document.querySelector( 'dialog[open]' ) ) return;
 		if ( event.key === '?' ) help.click();
 		if ( event.code === 'KeyT' && ! nozzles.hidden ) nozzles.click();
+		if ( event.code === 'KeyK' && world ) element( 'flight-clock' ).click();
 		if ( event.code === 'KeyO' ) {
 
 			if ( world ) orbit();

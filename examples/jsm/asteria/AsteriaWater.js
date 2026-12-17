@@ -287,7 +287,7 @@ export function createWater( { scene, radius, seed, sun, terrain } ) {
 
 	const clock = uniform( 0 );
 	const { storm, light, above: aerial, ripples } = terrain.water;
-	light.value.copy( sun );
+	light.value = sun;
 	const centre = uniform( new THREE.Vector2() );
 	const impact = uniform( new THREE.Vector4( 0, 0, 12, 0 ) );
 	const seaLevel = ( x, z ) => - ( x * x + z * z ) / ( radius + Math.sqrt( Math.max( 0, radius * radius - x * x - z * z ) ) );

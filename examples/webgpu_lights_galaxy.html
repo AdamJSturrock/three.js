@@ -235,7 +235,12 @@
 			body.piloting > :is(footer,header,#survey,#galaxy-settings,#explorer-log,#hint,#divide), body.clean #flight-hud, #flight-hud [hidden], #boarding [hidden] { display:none !important }
 			#boarding { display:flex; flex-wrap:wrap; justify-content:center; gap:7px; pointer-events:auto; margin:9px 0 0 }
 			#flight-hud { position:fixed; inset:0; z-index:2; padding:max(23px,env(safe-area-inset-top)) 3vw; pointer-events:none; text-shadow:0 1px 5px #02060d; background:linear-gradient(#03081990,transparent 22%,transparent 72%,#020713aa); font-variant-numeric:tabular-nums }
-			#flight-world { font-size:24px; font-weight:540; letter-spacing:.02em }
+			#flight-location { display:flex; align-items:center; gap:10px; max-width:min(62vw,480px) }
+			#flight-world { font-size:24px; font-weight:540; letter-spacing:.02em; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+			#flight-clock { pointer-events:auto; flex:none; padding:6px 10px; color:#b8f5e8; background:#04132bd9; border:1px solid #b8f5e860; font:600 12px ui-monospace,monospace; border-radius:18px }
+			#flight-clock:is(:hover,:focus-visible) { border-color:#b8f5e8 }
+			#flight-hud[data-mode=space] #flight-clock { display:none }
+			@media(pointer:coarse) { #flight-clock { min-height:36px } }
 			#flight-radius { font-size:12px; margin-top:3px; color:#deebf8 }
 			#flight-status { color:#b8f5e8; letter-spacing:.17em; font:600 11px ui-monospace,monospace; text-transform:uppercase; margin-bottom:6px }
 			#instruments { position:absolute; left:50%; top:max(23px,env(safe-area-inset-top)); transform:translateX(-50%); display:flex; gap:32px; padding:11px 24px; background:#04132b99; border:1px solid #bccce440; border-radius:16px; backdrop-filter:blur(10px) }
@@ -459,7 +464,12 @@
 			</table>
 		</header>
 		<aside id="flight-hud" aria-label="Flight controls" hidden>
-			<div id="flight-status"></div><div id="flight-world"></div><div id="flight-radius"></div>
+			<div id="flight-status"></div>
+			<div id="flight-location">
+				<div id="flight-world"></div>
+				<button id="flight-clock" type="button" aria-keyshortcuts="K" title="Cycle sky speed (K)">Sky 1×</button>
+			</div>
+			<div id="flight-radius"></div>
 			<div id="flight-map" hidden><span id="flight-bearing">↑</span> Outpost <span id="flight-distance"></span></div>
 			<select id="flight-route" aria-label="Warp to another planet"></select>
 			<button id="flight-chart" title="Navigation chart (N)" aria-keyshortcuts="N">Nav chart</button>
@@ -5061,6 +5071,7 @@
 				for ( const id of Object.keys( info ) ) el( id ).setAttribute( 'aria-pressed', mode === id );
 				el( 'lodGrid' ).setAttribute( 'aria-pressed', mode === 'auto' && overlay );
 				el( 'pause' ).textContent = frozen || comparing ? 'Play' : 'Pause';
+				if ( expedition.active ) showSkyRate();
 				el( 'smooth' ).setAttribute( 'aria-pressed', !! smoothing.value );
 				el( 'smooth' ).disabled = ! dustOn;
 				el( 'dust' ).disabled = mode === 'clouds';
@@ -6477,6 +6488,35 @@
 			const orbitMap = createOrbitMap( el( 'orbit-map' ), moveToPlanet );
 			const systemDistance = () => ( planetary?.outerRadius ?? intro?.outerRadius ?? 30.08 ) * unitsPerAU() * 3.25 / Math.min( 1, camera.aspect );
 
+			const flightClock = el( 'flight-clock' );
+			const skyRates = [ 1, 60, 360, 1440, 0 ];
+			let skyRate = 0;
+
+			function showSkyRate() {
+
+				const rate = frozen || comparing ? 0 : skyRates[ skyRate ];
+				flightClock.textContent = rate ? 'Sky ' + rate + '×' : 'Sky paused';
+
+			}
+
+			flightClock.onclick = () => {
+
+				if ( frozen || comparing ) {
+
+					el( 'pause' ).click();
+					skyRate = 0;
+
+				} else {
+
+					skyRate = ( skyRate + 1 ) % skyRates.length;
+
+				}
+
+				showSkyRate();
+				flightClock.blur();
+
+			};
+
 			const chartButton = el( 'flight-chart' );
 			const hologram = createHologram( chartButton, plotCourse );
 			let routes, galaxyChart, filamentChart, starChart;
@@ -7538,8 +7578,7 @@
 				const { bodies, center, radius, sunMesh, corona, binary, lightOrigin } = planetary;
 				if ( ! planetary.anchored ) center.value.copy( targetPoint() );
 				const au = planetary.au = unitsPerAU();
-				// During exploration a minute advances one orbital day. During
-				// piloted flight the orbital clock runs at real time.
+				// Stars, planets and moons share the same elapsed orbital days.
 				const days = planetary.days;
 				sunMesh.scale.setScalar( radius );
 				corona.scale.setScalar( radius * 19 );
@@ -8600,6 +8639,8 @@
 						orbitMap.close();
 						refreshRoutes();
 						controls.enabled = false;
+						skyRate = 0;
+						showSkyRate();
 						body.atSite = ! natural;
 						expedition.launch( body, camera, camera.position.distanceTo( controls.target ), land, natural );
 
@@ -8608,6 +8649,27 @@
 				}
 
 				const piloting = expedition.active;
+				// Advance the system once, including the frame that hands the
+				// camera back from the surface. Pilot input always uses real dt.
+				if ( ! frozen && ! comparing ) {
+
+					const rate = piloting ? skyRates[ skyRate ] : expedition.cruising ? 1 : 1440;
+					orbitalDays += dt * rate / 86400;
+
+				}
+
+				if ( piloting && planetary ) {
+
+					// The surface renders its own frame and skips updateSystem().
+					// Follow the moving centre so takeoff cannot apply its drift twice.
+					planetary.days = orbitalDays;
+					updateBodies();
+					const body = planetary.bodies[ planetary.selected ];
+					planetary.focus.copy( body.mesh.position ).multiplyScalar( planetary.au );
+					controls.target.copy( body.worldCenter );
+
+				}
+
 				const inTransit = !! ( systemFlight || journey || approach || nucleusFlight );
 				const route = journey || ( systemFlight && ( systemFlight.distance > 1 || launchRequest ) ? systemFlight : null );
 				const travelProgress = route?.duration ? route.elapsed / route.duration : zooming ? zoomTime / flightDuration : 0;
@@ -8656,7 +8718,6 @@
 					if ( ! systemFlight?.heading ) seconds += galaxyDt * design.speed;
 					flightTime += dt;
 					skyTime.value += galaxyDt;
-					orbitalDays += dt / ( expedition.cruising ? 86400 : 60 );
 					dirty = true;
 
 				}
