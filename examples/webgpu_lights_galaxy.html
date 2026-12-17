@@ -9709,6 +9709,15 @@
 
 					enterSystem( true );
 
+					// A direct orbital link skips the approach that normally gives the
+					// atlas time to bake. Open on the finished coast and cloud cover.
+					const index = Number( query.get( 'planet' ) );
+					if ( query.has( 'loworbit' ) && planetary?.bodies[ index ]?.night ) {
+
+						await promotePlanet( planetary, index );
+
+					}
+
 				} else if ( query.has( 'objects' ) ) openComparison();
 				else if ( query.has( 'horizon' ) ) {
 

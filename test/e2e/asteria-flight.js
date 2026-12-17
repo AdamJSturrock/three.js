@@ -84,6 +84,7 @@ try {
 	// Leave the clock running. Pausing time masks galaxy drift in low orbit.
 	await page.goto( url + '?benchmark&here&system&planet=2&loworbit' );
 	await page.waitForFunction( () => !! window.galaxy );
+	assert.equal( await page.$eval( '#system-planet-2', el => el.dataset.detail ), 'ready', 'Low orbit opens with the Earth atlas' );
 	const low = await page.evaluate( async () => {
 
 		const g = window.galaxy;
