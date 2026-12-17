@@ -1,157 +1,177 @@
-# 100 ideas for Asteria from Asia I
+# 100 ideas for Asteria’s procedural universe
 
-[Asia I](https://asia-i-bunker-city.bensouth.chatgpt.site/) makes a vast habitat feel inhabited. A passenger crosses a strip of sunlight, a train passes above the arcade, and distant streets climb the sky. You can estimate the size of the whole place from the things you recognise nearby.
+In [Asia I](https://asia-i-bunker-city.bensouth.chatgpt.site/), a nearby tree passes quickly across the view, sun breaks up on the water and a distant shoreline curves up into haze. Those three cues tell you how big the place is. On an uninhabited planet, a fern, a lake and a mountain range can do the same job.
 
-The headings describe what I saw in the demo or the supplied Earth image. The numbered entries are design proposals for Asteria. They describe original work we could build and test. They do not imply access to the demo’s source or permission to reuse its assets. The [planet spec](PLANET_FIDELITY.md) covers the implementation and limits of this pass.
+**First flight to improve** — Pick a distinctive bay from orbit. Fly down through a gap in the clouds, cross the beach, walk into a grove and look back at the headland. Fly away and return at sunset. Keep the geography, change the light.
 
-**Start with the route from orbit to the ground.** Pick a cloud gap over a coast, follow a headland down, recognise the landing site from its lights, then walk to the water. Keep the same landmarks on the return flight.
+These are design ideas for the generator and renderer. Each section identifies the visual cue that inspired it and a test on an uninhabited world. The [planet specification](PLANET_FIDELITY.md) describes current coverage.
 
-## 01 / The window above Earth
+## 1. Scale you can judge while moving
 
-The reference image puts a thin, luminous horizon behind a heavy, reflective rim. Broken clouds reveal deep blue water at different distances.
+The near and far edges of the waterfront pass at different speeds. Give the pilot equivalent reference points at every scale.
 
-1. Let the brightest part of the atmosphere hug the tangent to the planet. Check that its width changes with altitude.
-2. Cool the inner horizon toward pale blue and let the outer edge dissolve into space.
-3. Reduce contrast on distant ground along long paths through the atmosphere.
-4. Meter the part of the sunlit globe visible in the viewport, including when its centre is off screen.
-5. Restore the faint stars gradually as the ship banks away from the day side.
-6. Break the weather into broad systems, individual cloud banks and fine ragged edges.
-7. Add a thin, wind-stretched layer high above the low cloud banks.
-8. Cast cloud shadows along the sun direction so the gap opens up at sunset.
-9. Expose ocean glints only through holes in the cloud cover.
-10. Keep the shallow shelf lighter than deep ocean so the approach to land is legible through scattered cloud.
+1. Seed isolated sea stacks beside a headland so their motion against the cliffs reveals distance on approach.
+2. Keep a recognisable notch in a mountain pass when simplifying its outline for distant views.
+3. Generate rockfall below a cliff using a distribution of sizes in metres. A fallen block should look enormous beside a pebble.
+4. Size tree crowns from the species and growing conditions so a tall forest gives a consistent indication of altitude.
+5. Let wind prune exposed ridgelines to low scrub, revealing the valley floor below the canopy.
+6. Vary the spacing of dunes with sediment supply, leaving long stretches of bare rock between fields.
+7. Give giant escarpments smaller ledges and talus slopes that resolve as the ship descends.
+8. Keep the apparent speed of nearby ground tied to camera height by anchoring small surface details to the terrain.
+9. Let a nearby ridge hide a more distant one and reveal it gradually as the ship climbs.
+10. Derive the horizon distance from the actual radius and observer height so the curve appears sooner on a small moon.
 
-## 02 / Glass and metal
+**Check** — Fly at the same speed over one outcrop at 20 m, 200 m and 2 km. The outcrop should keep its size in the world while its apparent speed changes.
 
-In the image, the bronze edge catches a long warm highlight. The room appears faintly in the darker glass while the bright planet stays visible.
+## 2. Landforms that belong together
 
-11. Give the canopy a narrow polished inner lip that a pilot can read against black space.
-12. Set darker rubber seals behind the bright lip to separate glass from metal.
-13. Space fasteners along the curved frame using actual arc length.
-14. Add green oxidation only where water would collect around joints and bolt heads.
-15. Vary the roughness across a plate so a moving highlight has texture.
-16. Put small scuffs where boots and gloves contact the boarding hatch.
-17. Let a dim instrument reflection appear at grazing angles near the window edge.
-18. Fade reflected cabin lights as the exterior gets brighter so pilots can read the surface.
-19. Recess a service grille below the instrument coaming. Bake its shadow into the surrounding panel.
-20. Add a free-look view through a side window that holds the horizon across a long bank.
+The distant outline in Asia I stays recognisable behind layers of detail. Give each planet a large structure that explains its smaller ones.
 
-## 03 / The arcade opening onto the waterfront
+11. Generate connected uplifts along long boundaries so mountain chains have a direction and a beginning and end.
+12. Fold neighbouring ridges along the same axis, with lower hills where the range peters out.
+13. Carve tributaries into the flanks of a range and join them into a trunk valley downhill.
+14. Let water collect in closed depressions until a low saddle provides an outlet.
+15. Spread sediment at a river mouth into a fan whose shape follows the coastal slope.
+16. Expose resistant horizontal beds as shelves in a canyon wall and recess the softer beds between them.
+17. Drop one side of a fault relative to the other, offsetting older ridges and streams across it.
+18. Vary crater depth, rim sharpness and ejecta coverage together with impact age.
+19. Overlay younger craters on older rims, preserving the surviving arcs of the earlier impacts.
+20. Carve wide glacial troughs through high valleys, leaving narrow divides and hanging side valleys.
 
-A shaded passage frames a bright square. The bench, people and railing give three distance cues before the far shore.
+**Check** — Follow a valley from a pass to a basin. At each bend, compare the visible slope with the sampled height used by the ship.
 
-21. Position the first outpost doorway to frame a real ridge or bay at the landing site.
-22. Keep one path from the pad to a clear overlook free of props and foliage.
-23. Make a low shelter roof part of the walk from the ship to open sky.
-24. Arrange a foreground handrail, a middle-distance beacon and a distant peak along one sightline.
-25. Put steps and a human-height access hatch beside the ship to show hull size.
-26. Place a bench or equipment rack near the overlook as an eye-height scale reference.
-27. Leave an unobstructed sightline back to the ship from the main path.
-28. Use the same metre-sized paving units at every settlement so players can compare building sizes.
-29. Give each landing site a recognisable silhouette visible before its signs can be read.
-30. Frame a return approach with two unequal towers so left and right are obvious at a distance.
+## 3. Materials that respond to their surroundings
 
-## 04 / Architecture and light
+A moving highlight reveals the texture of a surface. Use that effect to distinguish materials with similar colours.
 
-The arcade uses ribbed ceilings, flared columns, luminous insets, glazed shop bays and warm lines along edges.
+21. Make the wet edge of a beach darker and smoother than the loose sand above it.
+22. Concentrate polished patches on exposed stone where water or wind has stripped loose material.
+23. Use the same bedding direction for rock colour, small cracks and the shape of the cliff.
+24. Add fine sand ripples perpendicular to local wind and soften them on the sheltered side of a dune.
+25. Keep gravel in pockets between larger rocks and remove it from sheer faces.
+26. Give hard blue ice a sharper reflection than the powder that collects in its hollows.
+27. Darken deep crevasses according to their opening to the sky, including in diffuse daylight.
+28. Let recent lava fractures glow most strongly at the centre, with a progressively rougher crust at the margins.
+29. Blend texture projections using the slope so vertical faces keep their grain size.
+30. Filter small normal variations into a wider, duller highlight when individual grains become smaller than a pixel.
 
-31. Carry the canopy load visually into wide columns with flared heads and dark feet.
-32. Use short repeated roof ribs to create bands of light and shade as the player walks.
-33. Interrupt the ribs at structural joints with a wider beam and visible end cap.
-34. Inset a vertical lamp on each support, shielded from pilots approaching from above.
-35. Extend a warm strip under the eave to reveal the shaded threshold at night.
-36. Light the floor directly under a lamp with a soft pool whose radius matches its mounting height.
-37. Recess the airlock behind its frame to create a deep contact shadow.
-38. Split large walls into bays with a narrow bright divider and a darker shadow gap.
-39. Use amber lighting for inhabited areas and cooler lights for automated machinery.
-40. Carry the outpost colour palette into the distant beacon so the same building survives the detail transition.
+**Check** — Pass the same low sun across sand, basalt and ice. Their highlights should still distinguish them in a greyscale capture.
 
-## 05 / Shops and signs
+## 4. Biomes shaped by climate
 
-Individual objects sit on contrasting shelves behind glass. The shop signs have strong borders and distinct symbols. There is a low information panel at the rail.
+The planted areas read as groups with different heights, colours and densities. Generate the conditions that make such groups grow.
 
-41. Give the survey office, repair dock and greenhouse a different silhouette icon each.
-42. Put the same icon on the physical door, approach marker and cockpit map.
-43. Use a dark backing and restrained illuminated lettering for long-range identification.
-44. Inset a few shelves behind windows to give interiors real parallax.
-45. Stock shelves with seed-specific mineral samples from the surrounding biome.
-46. Display a living specimen from the local growing zone in the greenhouse window.
-47. Place a tilted chart at the overlook showing the same coast as the ship display.
-48. Put latitude, longitude and elevation on the survey marker to make a discovery shareable.
-49. Add a physical wind indicator beside the pad that follows the weather used for nearby plants.
-50. Collapse shelf contents into a baked depth card at distance, keeping the bay’s outline and lighting.
+31. Use the angle and duration of sunlight over a rotation to distinguish a cool pole from a hot equator.
+32. Lower local temperature with elevation, creating a snowline that varies with latitude.
+33. Carry moisture inland from open water along the prevailing wind.
+34. Deposit rain on the rising side of a range and leave a drier region behind it.
+35. Collect moisture in the bottoms of valleys so a narrow green corridor can cross a dry plain.
+36. Drain gravel slopes faster than fine silt, allowing two plant communities at the same elevation.
+37. Use seasonal snow cover to shorten the growing season near the treeline.
+38. Keep salt-tolerant cover on frequently flooded coasts and freshwater plants upstream.
+39. Blend neighbouring communities through irregular transition bands driven by soil and exposure.
+40. Gate plant generation on the world’s ability to support life. Leave sterile worlds bare even at comfortable temperatures.
 
-## 06 / The planted avenue
+**Check** — Cross a range from the ocean to the interior. Compare vegetation at equal elevations on opposite sides of the divide.
 
-Slim trees sit in pale segmented planters. Pink and white blooms rise above a layer of dark leaves. Their silhouettes vary even when the planter shape repeats.
+## 5. Vegetation with depth
 
-51. Assemble a reusable planter from a deep base, segmented rim and thin metal band.
-52. Offset a single trunk slightly from the centre of each planter to break rigid symmetry.
-53. Give the tree a low understory that hides the trunk-to-soil junction.
-54. Cluster flowers in short drifts of two related colours instead of distributing every hue uniformly.
-55. Vary crown height and spread by seed while keeping the walking lane clear.
-56. Light thin leaf edges more brightly when the sun is behind them.
-57. Keep dark, soft contact shadows under the canopy even on the lowest quality setting.
-58. Continue groves through the middle distance with cheaper tree silhouettes as individual leaves disappear.
-59. Choose canopy shape from rainfall and temperature so a wet equator reads differently from a cold coast.
-60. Leave exposed slopes, saline shorelines and frozen ground visibly sparse. Reserve cultivated beds for suitable habitats.
+The trees, dark leaves and scattered blooms in the reference occupy different layers. A generated forest needs the same separation from above and below.
 
-## 07 / The lake
+41. Give each fertile region a small related set of species with shared leaf shapes and pigments.
+42. Seed groves around favourable patches of soil and thin them toward dry margins.
+43. Reserve growing space around mature trunks according to their crown width.
+44. Fill bright canopy gaps with saplings while shade-tolerant ferns occupy darker ground.
+45. Add fallen limbs and leaf litter below the species that shed them.
+46. Cluster flowering plants in small drifts around open, sunlit ground.
+47. Vary trunk lean with sustained wind and crown growth with the location of nearby openings.
+48. Let low sun shine through thin leaf edges while keeping the interior of a dense crown dark.
+49. Move neighbouring branches with the same gust, allowing a flexible tip to lag behind its trunk.
+50. Generate the distant canopy cover from the same grove positions used for individual trees on foot.
 
-The waterfront has small-scale ripples, stretched highlights, a reflected skyline and a railing that makes the drop to the water clear.
+**Check** — Identify a clearing from 1 km up. Land beside its largest tree, walk around it, then leave and return from another direction.
 
-61. Stretch the sun’s reflection down the view direction on a choppy sea.
-62. Break that reflection with two crossing families of wind-driven normals.
-63. Preserve the larger swell as small ripples filter out toward the horizon.
-64. Fade from clear shallows to deep water using bed depth at the same point as the terrain mesh.
-65. Put a narrow wet band just above the waterline with lower roughness than dry rock.
-66. Concentrate foam at exposed headlands and leave sheltered bays calmer.
-67. Reflect nearby pier supports with a low-cost local approximation on mobile.
-68. Change the colour of the sky reflection under a bank of storm clouds.
-69. Let shore lights break into moving vertical streaks on the water after sunset.
-70. Keep the silhouette of the shoreline visible on both sides of a splashdown.
+## 6. Water that reveals depth
 
-## 08 / The sky above the city
+Ripples break up a long reflection on the lake. The water gives away the shape and movement of the world around it.
 
-The far shore curves overhead. Several bands of haze, clouds, suspended structures and a bright axial light let the eye sort out the distances.
+51. Generate broad ocean shelves that drop into deeper basins, with local cuts where submerged valleys cross the shelf.
+52. Place long, narrow trenches beside volcanic arcs on ocean worlds.
+53. Derive shallow-water colour from the distance light travels to the bed and back.
+54. Tint sediment plumes near river mouths and let them spread with the coastal current.
+55. Limit wave growth in a sheltered bay using the distance to land upwind.
+56. Refract swell toward the beach as it enters shallow water so the crests bend around headlands.
+57. Concentrate breaking foam over shoals and around rocks that interrupt the incoming swell.
+58. Break the sun’s reflection into moving fragments using the same short waves that perturb the surface.
+59. Let cloud shadows darken the water and obscure the reflected Sun along the appropriate light paths.
+60. Preserve the bed, shoreline and wave phase through a dive. Let underwater visibility fall with depth and suspended particles.
 
-71. Separate nearby ridges, distant ranges and the horizon with progressively cooler aerial perspective.
-72. Use a continuous planetary horizon behind terrain while finer ground tiles stream in.
-73. Put low cloud bases at a consistent height above sea level so high peaks can break through them.
-74. Match the weather seen from orbit to the lower cloud volume at the same coordinates and time.
-75. Open cloud holes around a seeded front so pilots can follow a visible gap on descent.
-76. Give ice worlds streaks of windblown snow along exposed ridges using the same wind vector as their high haze.
-77. Let dust accumulate in the low valleys of arid worlds and leave the tops of mesas sharp.
-78. Give gas giants a visible progression from broad belts to sheared streaks to small eddies.
-79. Cast a ring shadow across the planet that can be recognised from orbit and from the ground.
-80. Let a moon’s silhouette drift past the upper atmosphere during a long flight to show orbital motion.
+**Check** — Fly across a reef, dive beside a gap and look back toward the sky. The same gap should admit light onto the bed.
 
-## 09 / The train and the passing crowd
+## 7. Air, clouds and distance
 
-A train passes over the entrance while people cross the path below. Movement at two heights sells the scale of the station.
+In the window image the bright edge of Earth is narrow. The long views in Asia I separate distant layers with haze.
 
-81. Schedule a small cargo tug to cross above a busy pad occasionally.
-82. Use a set arrival corridor so pilots learn where to expect station traffic.
-83. Keep the vehicle moving behind pillars and through gaps to make depth easy to judge.
-84. Add a visible maintenance path between a storage bay and the pad.
-85. Put occasional suited workers on that path, scaled to the ship’s access hatch.
-86. Vary walking cadence and pause points with the settlement seed.
-87. Show a distant transport with a single moving glint before it resolves into a hull.
-88. Give transit vehicles running lights distinct from the player’s landing markers.
-89. Place a short moving shadow under a low passing shuttle.
-90. Let the sound of a passing vehicle fall away with distance and atmospheric density.
+61. Scale the visible band of atmosphere with its density profile and the radius of the planet.
+62. Keep airless bodies sharp right to the horizon, including when the star is low.
+63. Integrate more haze along a grazing view than a vertical one through the same layer of air.
+64. Accumulate dust over dry valley floors, allowing peaks to stand clear above a dusty basin.
+65. Place cloud bases where rising moist air cools enough for condensation.
+66. Stretch high cloud into thin streaks that move with a different wind from the lower deck.
+67. Use a shared weather field for the bright patches seen from orbit and the cloud banks encountered below.
+68. Offset cloud shadows from their clouds using the direction of the star and the height of each layer.
+69. Let storms drop visible rain beneath the thickest part of a cloud, fading out before the ground in dry air.
+70. Fade individual stars with the brightness of the surrounding sky, keeping them visible on the dark side.
 
-## 10 / Moving through the scene
+**Check** — Descend through a cloud opening at sunset. A peak sticking through the layer should remain visible in the same gap.
 
-The short control hints and free-look affordance leave the environment in view. The most useful navigation cues are also physical parts of the scene.
+## 8. Motion at different distances
 
-91. Teach one action at a time on first boarding, beginning with free look.
-92. Keep a single familiar camera shortcut for orbit, atmospheric flight and underwater travel.
-93. Allow a pilot to look sideways at the horizon without changing heading or thrust.
-94. Show an unobtrusive pitch reference when the horizon disappears in thick cloud.
-95. Put the local biome beside the surface coordinates so a player knows where they have arrived.
-96. Let pilots mark an interesting coastline by looking at it through the canopy.
-97. Preserve that marker from the cockpit globe through the local chart to a walkable waypoint.
-98. Indicate a safe landing area with physical edge lamps that remain useful with the HUD hidden.
-99. Provide an approach preview from the player’s present trajectory, accounting for ridge height.
-100. Make the flight back out retrace a recognisable sequence of landmarks, from doorway to shore to cloud gap to continent.
+The reference uses movement at several heights to convey depth. On a planet, different physical processes supply that motion.
+
+71. Carry the observer along the planet’s orbit while the player is stationary on the ground.
+72. Rotate the sky relative to the surface using the planet’s signed spin period and tilted axis.
+73. Make the path of the Sun depend on both rotation and orbital motion, including on a synchronously rotating world.
+74. Move each moon with its own orbital phase, including while the observer is underwater or on foot.
+75. Let a moon crossing the star cast a moving shadow across the terrain below its path.
+76. Project the gaps of a ring system onto the cloud deck from the direction of the star.
+77. In a binary system, resolve the two stars as separate light directions when they are far enough apart to cast distinct shadows.
+78. Carry the shadow of a ridge across the valley floor as the Sun sets behind it.
+79. Move fine airborne particles with local gusts while broad weather systems drift more slowly overhead.
+80. Use the same stellar positions for a mountaintop view and the orbit directly above it at the same instant.
+
+**Check** — Watch a moon rise from a fixed coordinate, accelerate the day, pause, then return to orbit. The moon, planet and star should continue from the same instant.
+
+## 9. Worlds identifiable by shape
+
+Asia I’s curved skyline makes the setting recognisable at a glance. Give each family of worlds recognisable forms even without colour.
+
+81. Break an Earth-like continent into headlands, drowned valleys and islands that follow its coastal geology.
+82. Let only the tallest seamounts emerge on deep ocean worlds, forming chains with broad underwater bases.
+83. Build overlapping impact basins and fractured highlands on old rocky bodies.
+84. Cut isolated flat-topped mesas out of a once continuous plateau on desert worlds.
+85. Crack floating ice sheets into plates and pile pressure ridges along the compressed edges.
+86. Grow volcanic shields from successive flows that pool in depressions and divert around older cones.
+87. On a world with thick cloud, let the tops of the highest storms catch light above the surrounding deck.
+88. Wind the belts of gas giants at different speeds and roll the boundaries into vortices.
+89. Give ice giants thin, bright high clouds that trail behind deeper storms.
+90. Give rings a distribution of particle sizes and gaps that changes their apparent density with viewing angle.
+
+**Check** — Compare nine unlabelled worlds in greyscale, using a low pass for solid worlds and an oblique orbital view for giants.
+
+## 10. Keep the same place at every distance
+
+The illusion of scale survives a change of viewpoint only if landmarks stay put. Use one address for every feature.
+
+91. Index large landforms by planet seed and surface direction so they can cross a map seam.
+92. Preserve signed elevation around sea level through every resolution change, keeping the same side of the coastline wet.
+93. Make adjacent terrain tiles agree on shared edge heights and normals even when they use different resolutions.
+94. Blend new fine relief from its parent surface as detail streams in, keeping the ground under the ship stable.
+95. Select finer terrain using projected error, with different thresholds for entering and leaving a level of detail.
+96. Draw low-resolution terrain until all the child tiles needed to replace it are available.
+97. Keep individual plant addresses stable when the local coordinate origin moves or a landing is recreated.
+98. Preserve average reflected light when unresolved leaves become crowns and crowns become forest cover.
+99. Fade groups of distant lights into their individual sources while preserving combined brightness and the centre of light.
+100. Keep the same dominant landmarks on a phone by reducing the smallest detail first, from grass blades to distant wavelets.
+
+**Check** — Repeat the bay flight on desktop and a narrow touch display. Reverse direction halfway through a detail transition and look for a moving shore, a square edge or a sudden brightness change.
