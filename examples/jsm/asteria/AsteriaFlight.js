@@ -97,7 +97,7 @@ function surfaceFrame( body, orbitCamera, distance, rig, natural ) {
 	scene.fog = new THREE.FogExp2( 0xb5d6ee, 0.000075 );
 	const sunRadius = Math.min( 1, ( body.sunRadiusAU ?? 0.00465047 ) / planet.orbit );
 	const options = { scene, planet, radius, seed, sun, sunRadius, camera, natural, albedo: body.map };
-	const sky = createSky( options );
+	const sky = createSky( { ...options, globe, mask: body.mask } );
 	const solid = canLand( planet );
 	const wet = [ 'earth', 'ocean' ].includes( planet.surface );
 	if ( solid ) options.geography = createGeography( { planet, radius, globe, albedo: body.map } );
@@ -723,6 +723,7 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 		submergence = depth = 0;
 		setCruise( false );
 		world = surfaceFrame( body, camera, distance, rig, natural );
+		delete hud.dataset.biome;
 		hud.dataset.terrain = natural ? 'geographic' : 'site';
 		exposure = renderer.toneMappingExposure;
 		shadows = renderer.shadowMap.enabled;
@@ -1276,7 +1277,9 @@ export function createFlight( renderer, soundtrack, renderOrbit, onTap, onExit )
 			if ( world.natural ) {
 
 				const lat = Number( hud.dataset.latitude ), lon = Number( hud.dataset.longitude );
-				const label = Math.abs( lat ).toFixed( 3 ) + ( lat < 0 ? '° S' : '° N' ) + ' · ' +
+				const biome = world.terrain?.biomeAt( x, z ) || '';
+				hud.dataset.biome = biome;
+				const label = ( biome ? biome + ' · ' : '' ) + Math.abs( lat ).toFixed( 3 ) + ( lat < 0 ? '° S' : '° N' ) + ' · ' +
 					Math.abs( lon ).toFixed( 3 ) + ( lon < 0 ? '° W' : '° E' );
 				if ( element( 'flight-radius' ).textContent !== label ) element( 'flight-radius' ).textContent = label;
 

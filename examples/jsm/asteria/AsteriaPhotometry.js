@@ -154,6 +154,18 @@ export function createPhotometry( system ) {
 
 	}
 
+	// The centre of a nearby planet can be below the frame while its
+	// sunlit limb still fills half the image. Meter the visible arc and the
+	// sub-camera daylight separately from the distant point light response.
+	function horizonLight( item, source, luminosity ) {
+
+		light.subVectors( source.position, item.mesh.position );
+		const flux = luminosity / Math.max( light.lengthSq(), 1e-30 );
+		const day = smoothstep( - light.normalize().dot( item.ray ), - 0.24, 0.45 );
+		return day * Math.min( 1, Math.sqrt( flux ) );
+
+	}
+
 	function update( camera, renderer, weight = 1, dt = 0 ) {
 
 		view = camera;
@@ -161,6 +173,8 @@ export function createPhotometry( system ) {
 		width = canvas.clientWidth || canvas.width;
 		height = canvas.clientHeight || canvas.height;
 		const focal = canvas.height * camera.projectionMatrix.elements[ 5 ] * 0.5;
+		const halfField = Math.atan( canvas.height * 0.5 / focal );
+		let bounce = 0;
 		camera.updateMatrixWorld();
 		camera.getWorldDirection( axis );
 		for ( let i = 0; i < items.length; i ++ ) {
@@ -180,6 +194,17 @@ export function createPhotometry( system ) {
 			mesh.visible = item.alpha.value > 0;
 			if ( item.corona ) item.corona.visible = mesh.visible;
 			item.visible = weight > 0 && depth > camera.near && depth < camera.far;
+
+			if ( ! item.corona && radius > 0.25 * item.distance ) {
+
+				const angle = Math.acos( clamp( ray.dot( axis ), - 1, 1 ) );
+				const limb = Math.asin( Math.min( radius / item.distance, 1 ) );
+				const extent = smoothstep( limb - angle, - halfField, halfField );
+				let day = horizonLight( item, sunMesh, primary );
+				if ( binary ) day += horizonLight( item, binary.mesh, secondary );
+				bounce = Math.max( bounce, day * extent * smoothstep( radius / item.distance, 0.25, 0.88 ) );
+
+			}
 
 		}
 
@@ -234,7 +259,7 @@ export function createPhotometry( system ) {
 		}
 
 		spots.finish( count );
-		const desired = 0.18 + 0.82 / ( 1 + weight * glare );
+		const desired = ( 0.18 + 0.82 / ( 1 + weight * glare ) ) / ( 1 + 7 * weight * bounce );
 		exposure = MathUtils.damp( exposure, desired, desired < exposure ? 6 : 2, dt );
 		return exposure;
 

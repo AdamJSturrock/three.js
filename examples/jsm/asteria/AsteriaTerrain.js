@@ -13,7 +13,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	const desert = surface === 'desert' || surface === 'cloud';
 	const lava = surface === 'lava';
 	const lattice = new Float32Array( 512 * 512 );
-	let state = ( natural ? planet.seed ?? seed : geography?.seed ?? seed ) >>> 0;
+	const planetSeed = ( natural ? planet.seed ?? seed : geography?.seed ?? seed ) >>> 0;
+	let state = planetSeed;
 
 	for ( let i = 0; i < lattice.length; i ++ ) {
 
@@ -83,16 +84,153 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	// Each natural height sample also leaves its surface feature here for the
+	// colour pass and biomes: ridge crest, crater rim, dune crest, crevasse
+	// or molten channel, depending on the planet type.
+	let feature = 0;
+
+	// At most one crater or cone per cubic cell of a planet-fixed lattice,
+	// kept inside its cell so neighbours never need sampling. Centres away
+	// from the surface leave smaller, shallower bowls and thin the field.
+	function crater( size, salt, cone = false ) {
+
+		const fx = point.x / size, fy = point.y / size, fz = point.z / size;
+		const i = Math.floor( fx ), j = Math.floor( fy ), k = Math.floor( fz );
+		let h = Math.imul( i, 0x8da6b343 ) ^ Math.imul( j, 0xd8163841 ) ^ Math.imul( k, 0xcb1ab31f ) ^ Math.imul( salt + planetSeed, 0x27d4eb2f );
+		h = Math.imul( h ^ ( h >>> 15 ), 0x2c1b3c6d );
+		h = Math.imul( h ^ ( h >>> 12 ), 0x297a2d39 );
+		h ^= h >>> 15;
+		// Centres stay 0.28 cells from every face, beyond the 1.8 r reach.
+		const r = 0.06 + 0.095 * ( h >>> 24 ) / 255;
+		const dx = fx - i - 0.28 - 0.44 * ( h & 255 ) / 255;
+		const dy = fy - j - 0.28 - 0.44 * ( h >>> 8 & 255 ) / 255;
+		const dz = fz - k - 0.28 - 0.44 * ( h >>> 16 & 255 ) / 255;
+		const s = Math.sqrt( dx * dx + dy * dy + dz * dz ) / r;
+		if ( s >= 1.8 ) return 0;
+		if ( cone ) {
+
+			// A cinder cone with a summit vent.
+			const vent = Math.max( 0, 1 - s / 0.3 );
+			feature += vent;
+			return ( 0.8 * ( 1 - s / 1.8 ) ** 2 - 0.45 * vent * vent ) * r * size;
+
+		}
+
+		// A flat floor, a sharp raised rim and a fading ejecta blanket.
+		// Dark floors and bright rims overprint in order of size.
+		feature += s < 1 ? smooth( s, 0.45, 1 ) * 1.5 - 0.5 : 1 - smooth( s, 1, 1.8 );
+		return ( s < 1 ? 0.07 - 0.31 * Math.min( 1, ( 1 - s * s ) * 1.5 ) : 0.07 * ( ( 1.8 - s ) / 0.8 ) ** 2 ) * r * size;
+
+	}
+
+	// Transverse dunes across one prevailing wind: a long windward slope and
+	// a short slip face. The warp bends the crests.
+	const wind = new THREE.Vector3( lattice[ 1 ] + 1.1, lattice[ 2 ] * 0.4, lattice[ 3 ] ).normalize();
+	function dune( wavelength, warp ) {
+
+		let s = ( point.x * wind.x + point.y * wind.y + point.z * wind.z ) / wavelength + warp;
+		s -= Math.floor( s );
+		const t = s < 0.74 ? s / 0.74 : ( 1 - s ) / 0.26;
+		return t * t * ( 3 - 2 * t );
+
+	}
+
+	// Folded ranges with sharp crests, flat sediment-filled valleys and
+	// rougher ground on the ridges. Bounded by 79 m.
+	function folds() {
+
+		const fold = planetNoise( 1250 ) + 0.45 * planetNoise( 3100 );
+		const crest = 1 - Math.min( 1, Math.abs( fold ) * 1.5 );
+		feature = crest;
+		return ( crest * crest - 0.42 ) * 88 + ( 0.35 + 0.65 * crest ) * ( planetNoise( 410 ) * 16 +
+			planetNoise( 97 ) * 8 + planetNoise( 23 ) * 2.6 ) + planetNoise( 6.3 ) * 0.7 + planetNoise( 2.1 ) * 0.12;
+
+	}
+
+	// Worn highlands under several generations of impacts.
+	function craters() {
+
+		const high = 1 - Math.abs( planetNoise( 6100 ) );
+		const fault = Math.abs( planetNoise( 2050 ) + planetNoise( 520 ) * 0.24 );
+		const scarp = 1 - smooth( fault, 0.02, 0.26 );
+		return scarp * scarp * ( 155 + 90 * high ) + ( high * high - 0.5 ) * 300 + planetNoise( 1300 ) * 34 + planetNoise( 190 ) * 5 + planetNoise( 4.2 ) * 0.3 +
+			crater( 3600, 1 ) + crater( 880, 2 ) + crater( 210, 3 ) + crater( 52, 4 ) + crater( 13, 5 );
+
+	}
+
+	// Sand seas fill broad basins between stepped mesas and buttes. Dune
+	// crests vary in height along their length and break into segments.
+	function sands() {
+
+		const erg = smooth( planetNoise( 23000 ) + 0.12 * planetNoise( 5300 ), - 0.06, 0.24 );
+		const layers = planetNoise( 4700 ) * 3.4 + planetNoise( 1150 ) * 0.8;
+		const tier = Math.floor( layers );
+		const warp = 1.7 * planetNoise( 1900 ) + 0.5 * planetNoise( 430 );
+		const crest = dune( 270, warp ) * ( 0.72 + 0.28 * planetNoise( 820 ) );
+		feature = erg * crest;
+		return ( tier + smooth( layers - tier, 0.84, 0.97 ) ) * 52 * ( 1 - 0.85 * erg ) +
+			erg * ( 48 * crest + 4.2 * dune( 38, warp * 3.1 ) ) + planetNoise( 140 ) * 6 + planetNoise( 9 ) * 0.4;
+
+	}
+
+	// Ice domes cut by U-shaped troughs, crevasse fields and wind-carved
+	// sastrugi, with sharp horns breaking through the sheet.
+	function glaciers() {
+
+		const trough = Math.abs( planetNoise( 2900 ) + 0.35 * planetNoise( 820 ) );
+		const horn = smooth( 1 - Math.abs( planetNoise( 1700 ) ), 0.74, 1 );
+		const crack = 1 - smooth( Math.abs( planetNoise( 230 ) + 0.18 * planetNoise( 61 ) ), 0, 0.045 );
+		feature = crack;
+		return planetNoise( 7600 ) * 140 - 160 * ( 1 - smooth( trough, 0, 0.17 ) ) + horn * horn * 300 - 5 * crack +
+			0.45 * dune( 16, planetNoise( 120 ) * 2 ) + planetNoise( 37 ) * 1.6;
+
+	}
+
+	// Stacked lobate flows and cinder cones, threaded by molten channels.
+	function flows() {
+
+		const flow = planetNoise( 2600 ) * 2.6 + planetNoise( 640 ) * 0.7;
+		const lobe = Math.floor( flow );
+		const channel = 1 - smooth( Math.abs( planetNoise( 760 ) + 0.22 * planetNoise( 180 ) ), 0, 0.05 );
+		const clinker = 1 - Math.abs( planetNoise( 9.5 ) );
+		feature = channel;
+		const flank = 1 - smooth( Math.abs( planetNoise( 3200 ) + flow * 0.09 ), 0, 0.37 );
+		return flank * flank * 280 + planetNoise( 9800 ) * 170 + ( lobe + smooth( flow - lobe, 0.78, 0.98 ) ) * 27 - 8 * channel +
+			crater( 2200, 6, true ) + crater( 520, 7, true ) + clinker * clinker * 1.6 + planetNoise( 46 ) * 2.2;
+
+	}
+
 	function mappedElevation( x, z ) {
 
 		const mapped = geography.heightAt( x, z );
 		locate( x, z );
-		const ridge = 1 - Math.abs( planetNoise( 960 ) );
-		const relief = ( ridge * ridge - 0.5 ) * 114 + planetNoise( 180 ) * 19 +
-			planetNoise( 44 ) * 5.2 + planetNoise( 9 ) * 0.61 + planetNoise( 2.1 ) * 0.095;
-		// At most 82 m of detail. Taper it near the coast so neither
-		// shallow water nor low islands ever change sign.
-		return mapped + relief * Math.min( 1, Math.abs( mapped ) / 300 );
+		feature = 0;
+		// Earth-like detail stays within 82 m up to 1 km, then grows with
+		// the uplands to at most 283 m above 3.2 km, except where polar ice
+		// sheets bury them.
+		const polar = smooth( Math.abs( point.y ) / radius, 0.9, 0.97 );
+		let relief = wet ? folds() * ( 1 + 2.6 * smooth( mapped, 1000, 3200 ) * ( 1 - polar ) ) :
+			desert ? sands() : icy ? glaciers() : lava ? flows() : craters();
+		if ( wet && mapped > 0 ) {
+
+			// Dry basins within a living world form dunes too. Determine the
+			// amount continuously from clear-sky colour, before local shading.
+			const { r, g, b } = geography.tint( x, z, orbital.setRGB( 0, 0, 0 ), 1 );
+			const sand = smooth( r - b, 0.08, 0.31 ) * smooth( r - g, 0.025, 0.12 ) * ( 1 - smooth( mapped, 900, 2100 ) );
+			if ( sand > 0 ) {
+
+				const warp = planetNoise( 850 ) * 0.95 + planetNoise( 290 ) * 0.18;
+				const crest = dune( 210, warp );
+				feature = THREE.MathUtils.lerp( feature, crest, sand );
+				relief = THREE.MathUtils.lerp( relief, relief * 0.32 + ( crest - 0.5 ) * 39 + dune( 34, warp * 3 ) * 3, sand );
+
+			}
+
+		}
+
+		// Taper it near the coast so neither shallow water nor low islands
+		// ever change sign. Every relief stays below its taper height.
+		return mapped + relief * Math.min( 1, Math.abs( mapped ) / ( wet ? 300 : 900 ) );
 
 	}
 
@@ -235,7 +373,38 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
-	function biomeAt( x, z ) {
+	// Shared climate of natural wet worlds for land cover, biomes and flora:
+	// annual mean temperature in °C and moisture from 0 to 1. Latitude sets
+	// the tropical, subtropical, temperate and polar bands, altitude cools by
+	// the lapse rate and the orbital albedo pins deserts, forests and ice.
+	// Sun-facing slopes are warmer and drier, hollows damper than crests.
+	let heat = 0, damp = 0, ash = 0;
+	const orbital = new THREE.Color();
+	const north = new THREE.Vector3( axes.elements[ 1 ], axes.elements[ 4 ], axes.elements[ 7 ] );
+
+	function climateAt( x, z, h, nx, nz, crest ) {
+
+		const m = climate( x, z );
+		const sine = THREE.MathUtils.clamp( point.y / radius, - 1, 1 );
+		const lat = Math.abs( Math.asin( sine ) ) * 2 / Math.PI;
+		const sun = - ( nx * north.x + nz * north.z ) * THREE.MathUtils.clamp( sine * 4, - 1, 1 );
+		const bands = 0.5 + 0.3 * Math.cos( lat * Math.PI * 3 ) + 0.3 * planetNoise( 1300000 ) + 0.18 * planetNoise( 160000 );
+		const { r, g, b } = geography.tint( x, z, orbital.setRGB( 0, 0, 0 ), 1 );
+		// Red, bright ground is dry. Dark green ground is wet. White is cold.
+		const parched = smooth( ( r - g ) / ( r + g + 1e-4 ), - 0.12, 0.22 ) * smooth( r + g + b, 0.12, 0.6 );
+		const lush = 0.9 - 0.8 * parched - 0.22 * smooth( r + g + b, 0.1, 0.45 ) * ( 1 - parched );
+		heat = 27 - 52 * lat * lat + 4 * planetNoise( 520000 ) + 1.5 * m - 0.0065 * Math.max( 0, h ) + 8 * sun -
+			14 * smooth( Math.min( r, g, b ), 0.42, 0.7 );
+		const moisture = 0.3 * bands + 0.7 * lush + 0.1 * planetNoise( 2300 ) + 0.07 * m + 0.12 * ( 0.45 - crest ) - 0.1 * sun;
+		// A sheltered dune slope must not turn a dry sand sea into grassland.
+		damp = moisture * ( 1 - 0.72 * smooth( r - b, 0.08, 0.31 ) * smooth( r - g, 0.025, 0.12 ) );
+		// Ocean worlds raise their islands from volcanic hotspots.
+		ash = ocean ? smooth( planetNoise( 47000 ), 0.28, 0.42 ) : 0;
+		return m;
+
+	}
+
+	function guidedBiome( x, z ) {
 
 		const h = elevation( x, z );
 		if ( icy ) return 'Snow';
@@ -244,9 +413,53 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		if ( ! wet ) return 'Rock';
 		if ( h < 0 ) return 'Ocean';
 		if ( h < 3.6 ) return 'Beach';
-		if ( h > ( natural ? 3500 : 660 ) ) return 'Snow';
-		if ( h > ( natural ? 2100 : 285 ) ) return 'Rock';
+		if ( h > 660 ) return 'Snow';
+		if ( h > 285 ) return 'Rock';
 		return climate( x, z ) > 0.23 ? 'Forest' : 'Grassland';
+
+	}
+
+	// Thresholds sit at the midpoints of the colour blends in paint().
+	function naturalBiome( x, z ) {
+
+		if ( ! wet && ! lava && ! icy && ! desert ) return 'Rock';
+		const h = elevation( x, z );
+		const crest = feature;
+		if ( wet && h < 0 ) return 'Ocean';
+		if ( lava && crest > 0.5 ) return 'Volcanic';
+		const gx = ( elevation( x + 1.5, z ) - h ) / 1.5, gz = ( elevation( x, z + 1.5 ) - h ) / 1.5;
+		const inv = 1 / Math.sqrt( 1 + gx * gx + gz * gz );
+		const slope = 1 - inv;
+		if ( ! wet ) return slope > 0.15 ? 'Rock' : lava ? 'Volcanic' : icy ? 'Snow' : 'Desert';
+		const m = climateAt( x, z, h, - gx * inv, - gz * inv, crest );
+		if ( heat + m * 2.5 < - 6.75 && slope < 0.2 ) return 'Snow';
+		if ( slope + m * 0.043 > 0.15 ) return 'Rock';
+		if ( h + m * 3 < 3.9 ) return 'Beach';
+		if ( ash > 0.5 ) return 'Volcanic';
+		if ( heat < - 0.5 ) return 'Tundra';
+		if ( damp < 0.215 ) return 'Desert';
+		const wooded = damp > 0.535;
+		if ( heat < 4.5 ) return wooded ? 'Taiga' : 'Grassland';
+		if ( heat < 19 ) return wooded ? 'Forest' : 'Grassland';
+		return wooded ? damp > 0.64 ? 'Rainforest' : 'Forest' : 'Savanna';
+
+	}
+
+	// Flora resamples the same jittered sites each time the ship moves a
+	// few metres. Remember recent answers in a small direct-mapped table.
+	const biomes = [ 'Ocean', 'Beach', 'Snow', 'Rock', 'Tundra', 'Taiga', 'Grassland', 'Forest', 'Rainforest', 'Savanna', 'Desert', 'Volcanic' ];
+	const recentX = new Float64Array( 4096 ).fill( NaN ), recentZ = new Float64Array( 4096 ), recent = new Uint8Array( 4096 );
+
+	function biomeAt( x, z ) {
+
+		if ( ! natural ) return guidedBiome( x, z );
+		const slot = ( Math.imul( Math.floor( x * 4 ), 0x9e3779b1 ) ^ Math.imul( Math.floor( z * 4 ), 0x85ebca77 ) ) >>> 20;
+		if ( recentX[ slot ] === x && recentZ[ slot ] === z ) return biomes[ recent[ slot ] ];
+		const biome = naturalBiome( x, z );
+		recentX[ slot ] = x;
+		recentZ[ slot ] = z;
+		recent[ slot ] = biomes.indexOf( biome );
+		return biome;
 
 	}
 
@@ -273,6 +486,36 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 
 	}
 
+	// Above the individual tree LOD, resolve distant crowns in the free
+	// alpha channel. Wrap each shaded crown and its dark footprint at the
+	// tile boundary so linear filtering also works on the last mip.
+	if ( wet ) {
+
+		for ( let k = 3; k < pixels.length; k += 4 ) pixels[ k ] = 0;
+		for ( let i = 0; i < 880; i ++ ) {
+
+			const x = Math.floor( 128 + lattice[ i * 4 ] * 128 );
+			const y = Math.floor( 128 + lattice[ i * 4 + 1 ] * 128 );
+			const size = 6 + lattice[ i * 4 + 2 ] * 3;
+			const tint = 172 + lattice[ i * 4 + 3 ] * 35;
+			for ( let v = - 9; v <= 9; v ++ ) {
+
+				for ( let u = - 9; u <= 9; u ++ ) {
+
+					const k = ( ( x + u & 255 ) + ( y + v & 255 ) * width ) * 4;
+					const h = 1 - ( u * u + v * v ) / ( size * size );
+					if ( h <= 0 ) continue;
+					const light = Math.sqrt( h ) * tint + 0.47 * ( pixels[ k ] - 128 );
+					pixels[ k + 3 ] = Math.min( 255, Math.max( pixels[ k + 3 ], light ) );
+
+				}
+
+			}
+
+		}
+
+	}
+
 	const tile = new THREE.DataTexture( pixels, width, width );
 	tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
 	tile.generateMipmaps = true;
@@ -280,7 +523,7 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	tile.magFilter = THREE.LinearFilter;
 	tile.anisotropy = 4;
 	tile.needsUpdate = true;
-	const material = new THREE.MeshStandardNodeMaterial( { vertexColors: true, roughness: 0.91 } );
+	const material = new THREE.MeshStandardNodeMaterial( { roughness: 0.91 } );
 	const p = TSL.positionLocal;
 	// UVs on geographic terrain are anchored in planet coordinates. The
 	// shader samples the same material when approaching from another bearing.
@@ -305,10 +548,52 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	const contrast = mineral.sub( 0.5 ).mul( 0.9 ).add( veins.sub( 0.5 ).mul( 1.17 ) );
 	const fractures = TSL.smoothstep( 0.01, 0.09, veins.sub( mineral ).abs() );
 	const strata = contrast.add( fractures.mul( 0.32 ) ).add( 0.77 ).max( 0.29 );
-	material.colorNode = TSL.vec3( TSL.mix( grain, sediment, cliff ).mul( TSL.mix( 1, strata, cliff.mul( 0.34 ).add( 0.66 ) ) ) );
+	const texturing = TSL.mix( grain, sediment, cliff ).mul( TSL.mix( 1, strata, cliff.mul( 0.34 ).add( 0.66 ) ) );
+	// Per-vertex land cover. Plants cannot cling to steep faces, so wet
+	// worlds expose warm mineral greys there at pixel resolution.
+	const ground = TSL.attribute( 'color', 'vec3' );
+	const exposed = wet ? TSL.mix( ground, TSL.vec3( TSL.luminance( ground ) ).mul( TSL.vec3( 1.1, 1.02, 0.93 ) ), cliff.mul( 0.5 ) ) : ground;
+	// Broad warm and cool drifts with kilometre patches break up the
+	// orbital colour in low flight. Both periods divide the UV origin step.
+	const tone = TSL.texture( tile, coord.mul( 1 / 6400 ) ).r;
+	const patches = TSL.texture( tile, coord.yx.mul( 1 / 1600 ) ).r;
+	const variation = TSL.mix( TSL.vec3( 1.08, 1, 0.9 ), TSL.vec3( 0.92, 1, 1.1 ), tone ).mul( patches.mul( 0.32 ).add( 0.84 ) );
+	let surfaceColour = exposed.mul( texturing ).mul( variation );
+	if ( wet ) {
+
+		// Wet sand darkens and glistens in a narrow band above the waterline.
+		const shoreline = TSL.attribute( 'elevation', 'float' );
+		const soaked = TSL.smoothstep( 0.2, 1.6, shoreline ).oneMinus().mul( TSL.smoothstep( - 0.8, 0, shoreline ) );
+		surfaceColour = surfaceColour.mul( soaked.mul( - 0.32 ).add( 1 ) );
+		material.roughnessNode = TSL.mix( 0.91, 0.5, soaked );
+
+		// Blend forest texture through the last ring of instanced trees.
+		// Only green, low-slope land receives it. Two scales and a warped
+		// domain break up repetition on long approaches.
+		const cover = TSL.smoothstep( 0.07, 0.29, ground.g.sub( ground.r ).div( ground.g.add( 0.012 ) ) );
+		const range = TSL.positionWorld.sub( TSL.cameraPosition ).length();
+		const forest = cover.mul( TSL.smoothstep( 2, 12, shoreline ) ).mul( TSL.smoothstep( 180, 540, range ) ).mul( cliff.oneMinus() );
+		const grove = TSL.texture( tile, coord.mul( 1 / 432 ).add( mineral.mul( 0.105 ) ) ).a;
+		const crown = TSL.texture( tile, coord.yx.mul( 1 / 212 ).add( patches.mul( 0.36 ) ) ).a;
+		const canopy = grove.mul( 0.95 ).add( crown.mul( 1.14 ) ).add( 0.19 );
+		surfaceColour = surfaceColour.mul( TSL.mix( 1, canopy, forest ) );
+
+	}
+
+	material.colorNode = surfaceColour;
 	material.bumpMap = tile;
 	material.bumpScale = 0.22;
-	if ( lava ) material.emissiveNode = TSL.vec3( 3.1, 0.33, 0.028 ).mul( TSL.smoothstep( 0.68, 0.82, weathering ) );
+	if ( lava ) {
+
+		// Vents and channels are painted molten orange on the vertices.
+		// Break cooling crust along the mineral cracks, including where
+		// a channel is too narrow to resolve with the current vertex grid.
+		const crust = fractures.mul( 0.42 ).add( mineral.mul( 0.24 ) );
+		const incandescent = TSL.smoothstep( 0.05, 0.38, ground.r.sub( ground.g.mul( 2.2 ) ).sub( crust.mul( 0.53 ) ) );
+		const spots = TSL.smoothstep( 0.68, 0.82, weathering ).mul( natural ? 0.35 : 1 );
+		material.emissiveNode = TSL.vec3( 3.1, 0.33, 0.028 ).mul( spots.add( incandescent ) );
+
+	}
 
 	const clock = TSL.uniform( 0 );
 	if ( wet ) {
@@ -346,17 +631,85 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 	const stone = new THREE.Color( wet ? 0x776d62 : icy ? 0x607c96 : lava ? 0x221b20 : desert ? 0x844529 : 0x655a51 );
 	const beach = new THREE.Color( 0xd6b984 ), ice = new THREE.Color( 0xf4f6fa );
 	const silt = new THREE.Color( 0x73918b ), basalt = new THREE.Color( 0x33464c );
-	const shade = new THREE.Color(), granite = new THREE.Color( 0x454550 );
+	const shade = new THREE.Color(), cover = new THREE.Color(), outcrop = new THREE.Color();
 	const powder = new THREE.Color( 0xe1edfb );
+	const grassland = new THREE.Color( 0x7f8f3f ), savanna = new THREE.Color( 0xa89a58 );
+	const woodland = new THREE.Color( 0x3e5c27 ), jungle = new THREE.Color( 0x2a4a1d ), boreal = new THREE.Color( 0x34503a );
+	const dunes = new THREE.Color( 0xcfa66e ), tundra = new THREE.Color( 0x7f7a5e ), cinder = new THREE.Color( 0x2e2b2c );
+	const crevasse = new THREE.Color( 0x2f6f9a ), molten = new THREE.Color( 0xff5a10 );
+
+	// Natural vertex colour. Planet-fixed, so stable across levels and frames.
+	function paint( x, z, h, slope, nx, nz, crest ) {
+
+		if ( ! wet || h < 0 ) {
+
+			// Climate also locates the planet-fixed point for the finer flecks.
+			const m = climate( x, z );
+			const flecks = planetNoise( 6 );
+			const crags = smooth( slope + m * 0.043, 0.051, 0.25 );
+			shade.copy( base ).lerp( moss, smooth( m, - 0.72, 0.58 ) );
+			if ( wet ) {
+
+				// Silt and basalt shelves below the waterline.
+				shade.lerp( beach, 1 - smooth( h + m, 2.2, 5.6 ) );
+				shade.lerp( silt, smooth( - h, 2, 88 ) * ( 0.74 + m * 0.15 ) );
+				shade.lerp( basalt, smooth( - h, 8, 135 ) * smooth( m + slope * 2, - 0.26, 0.76 ) );
+				shade.lerp( h < - 5 ? basalt : stone, crags * 0.78 ).multiplyScalar( 0.94 + 0.24 * flecks + 0.11 * m );
+				geography.tint( x, z, shade, 0.14 );
+				return;
+
+			}
+
+			geography.tint( x, z, shade, 0.72 );
+			// Blue crevasses, bright crater rims over dark floors, pale dune
+			// crests over darker interdune pavement.
+			if ( icy ) shade.lerp( crevasse, crest * 0.8 );
+			else if ( ! lava ) shade.multiplyScalar( 1 + 0.28 * THREE.MathUtils.clamp( desert ? crest * 1.4 - 0.4 : crest, - 1, 1 ) );
+			// Banded strata in mesa, crater and trough walls.
+			outcrop.copy( stone ).lerp( shade, 0.35 ).multiplyScalar( 0.8 + 0.34 * Math.sin( h * 0.23 + m * 2.2 ) );
+			shade.lerp( outcrop, crags * 0.8 ).multiplyScalar( 0.94 + 0.24 * flecks + 0.11 * m );
+			// The shader makes this colour incandescent.
+			if ( lava ) shade.lerp( molten, smooth( crest, 0.25, 0.8 ) );
+			return;
+
+		}
+
+		const m = climateAt( x, z, h, nx, nz, crest );
+		const flecks = planetNoise( 6 );
+		const crags = smooth( slope + m * 0.043, 0.051, 0.25 );
+		// Open country warms from meadow to savanna. Woodland follows the
+		// moisture, turning boreal in the cold and tropical in the heat.
+		const warm = smooth( heat, 14, 24 );
+		cover.copy( woodland ).lerp( jungle, warm ).lerp( boreal, 1 - smooth( heat, 1, 8 ) );
+		shade.copy( grassland ).lerp( savanna, warm ).lerp( cover, smooth( damp, 0.45, 0.62 ) )
+			.lerp( dunes, 1 - smooth( damp, 0.13, 0.3 ) ).lerp( tundra, 1 - smooth( heat, - 3, 2 ) )
+			.lerp( cinder, ash ).lerp( beach, 1 - smooth( h + m * 3, 2.2, 5.6 ) );
+		// The orbital map keeps its colour from altitude. Local cover adds
+		// canopy clumps, clearings and damp hollows from metres to kilometres.
+		geography.tint( x, z, shade, 0.12 + 0.6 * smooth( h, 0, 12 ) );
+		shade.multiplyScalar( ( 1 + 0.24 * flecks + 0.12 * m ) * ( 0.9 + 0.2 * crest ) * ( 1 + 0.15 * planetNoise( 1840 ) ) );
+		// Bare rock on steep faces, then snow wherever it can settle.
+		outcrop.copy( stone ).lerp( shade, 0.25 ).multiplyScalar( 0.86 + 0.3 * flecks );
+		shade.lerp( outcrop, crags * 0.8 );
+		shade.lerp( powder, ( 1 - smooth( heat + m * 2.5, - 9, - 4.5 ) ) * ( 1 - smooth( slope, 0.1, 0.3 ) ) );
+
+	}
 
 	const cells = 80, row = cells + 1, count = row * row;
 	// Subtract whole tile cycles before conversion to float32 to keep
 	// centimetre-scale texels steady at planet-sized coordinate magnitudes.
 	const origin = new THREE.Vector2();
+	let uAxis = 'x', vAxis = 'z';
 	if ( natural ) {
 
 		locate( 0, 0 );
-		origin.set( point.x + point.y * 0.63, point.z - point.y * 0.47 ).divideScalar( 128000 ).round().multiplyScalar( 128000 );
+		// Choose the least distorted pair once for the whole landing, across
+		// every grid. A fixed oblique projection smeared rock into long
+		// streaks wherever the tangent plane faced away from its axis.
+		const dx = Math.abs( point.x ), dy = Math.abs( point.y ), dz = Math.abs( point.z );
+		if ( dx > dy && dx >= dz ) uAxis = 'y';
+		else if ( dz > dy ) vAxis = 'y';
+		origin.set( point[ uAxis ], point[ vAxis ] ).divideScalar( 128000 ).round().multiplyScalar( 128000 );
 
 	}
 
@@ -377,12 +730,13 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		// Unmorphed samples: world Y, sea-relative height, normal and colour.
 		const samples = new Float32Array( count * 8 );
 		const projected = natural ? new Float32Array( count * 2 ) : null;
+		const features = natural ? new Float32Array( count ) : null;
 		const weights = new Float32Array( count );
 		geometry.setIndex( new THREE.BufferAttribute( new Uint16Array( cells * cells * 6 ), 1 ) );
 		const mesh = new THREE.Mesh( geometry, material );
 		mesh.receiveShadow = true;
 		group.add( mesh );
-		return { mesh, samples, projected, weights, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
+		return { mesh, samples, projected, features, weights, x: NaN, z: NaN, step: 0, holeX: NaN, holeZ: NaN };
 
 	}
 
@@ -404,9 +758,26 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		const holeZ = inner ? ( inner.z - z ) / step + cells / 4 : - cells;
 		const moved = level.x !== x || level.z !== z || step !== level.step;
 		if ( ! moved && holeX === level.holeX && holeZ === level.holeZ ) return;
+		// Reuse the overlapping samples as the clipmap follows the ship.
+		// A linear shift moves whole rows and columns in one copy. The
+		// wrapped ends of rows lie outside the overlap and are repainted.
+		const di = ( x - level.x ) / step, dj = ( z - level.z ) / step;
+		const left = Math.max( 0, - di ), right = Math.min( cells, cells - di );
+		const top = Math.max( 0, - dj ), bottom = Math.min( cells, cells - dj );
+		const reuse = natural && step === level.step && left < right && top < bottom;
 		if ( moved ) {
 
 			const raw = level.samples;
+			if ( reuse ) {
+
+				const shift = dj * row + di;
+				const to = Math.max( 0, - shift ), from = Math.max( 0, shift );
+				raw.copyWithin( to * 8, from * 8 );
+				level.projected.copyWithin( to * 2, from * 2 );
+				level.features.copyWithin( to, from );
+
+			}
+
 			let lift = 0;
 			level.weights.fill( - 1 );
 			for ( let j = 0, k = 0; j <= cells; j ++ ) {
@@ -415,6 +786,14 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 				for ( let i = 0; i <= cells; i ++, k ++ ) {
 
 					const wx = x + ( i - cells / 2 ) * step;
+					if ( reuse && i >= left && i <= right && j >= top && j <= bottom ) {
+
+						lift = Math.max( lift, - raw[ k * 8 + 1 ] );
+						position.setXYZ( k, wx, raw[ k * 8 ], wz );
+						continue;
+
+					}
+
 					const r2 = wx * wx + wz * wz;
 					const h = elevation( wx, wz );
 					if ( wet && - h > lift ) lift = - h;
@@ -425,8 +804,9 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 					if ( natural ) {
 
 						// mappedElevation has already located this point on the globe.
-						level.projected[ k * 2 ] = ( point.x + point.y * 0.63 + h * 0.27 - origin.x ) / 4;
-						level.projected[ k * 2 + 1 ] = ( point.z - point.y * 0.47 - h * 0.63 - origin.y ) / 4;
+						level.projected[ k * 2 ] = ( point[ uAxis ] + h * 0.27 - origin.x ) / 4;
+						level.projected[ k * 2 + 1 ] = ( point[ vAxis ] - h * 0.63 - origin.y ) / 4;
+						level.features[ k ] = feature;
 
 					}
 
@@ -480,6 +860,8 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 		const raw = level.samples;
 		for ( let k = 0; k < count; k ++ ) {
 
+			// Centred gradients on the overlap perimeter have new neighbours.
+			if ( reuse && k % row > left && k % row < right && k >= ( top + 1 ) * row && k < bottom * row ) continue;
 			const n = k * 8;
 			const h = raw[ n + 1 ], x = position.getX( k ), z = position.getZ( k );
 			const dx = raw[ k % row ? n - 8 : n ] - raw[ k % row < cells ? n + 8 : n ];
@@ -488,65 +870,39 @@ export function createTerrain( { scene, planet, radius, seed, geography, natural
 			raw[ n + 2 ] = dx * inv;
 			raw[ n + 3 ] = 2 * step * inv;
 			raw[ n + 4 ] = dz * inv;
-			// Climate also locates the planet-fixed point for the finer flecks.
-			const m = climate( x, z );
-			const flecks = natural ? planetNoise( 6 ) : noise( x / 6, z / 6 );
-			const slope = 1 - raw[ n + 3 ];
-			const crags = smooth( slope + m * 0.043, 0.051, 0.25 );
-			shade.copy( base ).lerp( moss, smooth( m, - 0.72, 0.58 ) );
-			if ( wet ) {
+			if ( natural ) {
 
-				shade.lerp( beach, 1 - smooth( h + m, 2.2, 5.6 ) );
-				if ( h < 0 ) {
+				paint( x, z, h, 1 - raw[ n + 3 ], raw[ n + 2 ], raw[ n + 4 ], level.features[ k ] );
 
-					shade.lerp( silt, smooth( - h, 2, 88 ) * ( 0.74 + m * 0.15 ) );
-					shade.lerp( basalt, smooth( - h, 8, 135 ) * smooth( m + slope * 2, - 0.26, 0.76 ) );
+			} else {
 
-				}
+				const m = climate( x, z );
+				const flecks = noise( x / 6, z / 6 );
+				const slope = 1 - raw[ n + 3 ];
+				const crags = smooth( slope + m * 0.043, 0.051, 0.25 );
+				shade.copy( base ).lerp( moss, smooth( m, - 0.72, 0.58 ) );
+				if ( wet ) {
 
-				if ( natural ) {
+					shade.lerp( beach, 1 - smooth( h + m, 2.2, 5.6 ) );
+					if ( h < 0 ) {
 
-					// Keep foothills vegetated. The atlas supplies the local
-					// snow cover, with exposed rock and frost added higher up.
-					shade.lerp( stone, smooth( h, 1500, 2550 ) );
+						shade.lerp( silt, smooth( - h, 2, 88 ) * ( 0.74 + m * 0.15 ) );
+						shade.lerp( basalt, smooth( - h, 8, 135 ) * smooth( m + slope * 2, - 0.26, 0.76 ) );
 
-				} else {
+					}
 
 					shade.lerp( stone, smooth( h, 160, 490 ) );
 					shade.lerp( ice, smooth( h + m * 58, 392, 662 ) );
 
 				}
 
-			}
+				shade.lerp( wet && h < - 5 ? basalt : stone, crags * 0.78 ).multiplyScalar( 0.94 + 0.24 * flecks + 0.11 * m );
+				if ( geography && ( ! wet || h > 0 ) ) {
 
-			shade.lerp( wet && h < - 5 ? basalt : stone, crags * 0.78 ).multiplyScalar( 0.94 + 0.24 * flecks + 0.11 * m );
-			if ( natural ) {
-
-				// Avoid bleeding kilometre-scale ocean pixels into dry sand.
-				// Modulate the land in planet-fixed patches, stable across LODs.
-				geography.tint( x, z, shade, wet ? 0.14 + 0.76 * smooth( h, 0, 12 ) : 0.82 );
-				if ( wet && h > 0 ) {
-
-					const cover = planetNoise( 1840 ) + 0.46 * planetNoise( 417 );
-					shade.multiplyScalar( 1 + 0.17 * cover * smooth( h, 1, 18 ) );
+					const amount = smooth( Math.sqrt( x * x + z * z ), 3400, 20000 );
+					if ( amount > 0 ) geography.tint( x, z, shade, 0.82 * amount * ( wet ? smooth( h, 0, 9 ) : 1 ) );
 
 				}
-
-				if ( wet && h > 2400 ) {
-
-					// Snow collects on gentle slopes. Leave the steeper faces
-					// exposed, even above the local snow line.
-					const high = smooth( h, 2400, 4600 );
-					const frost = smooth( h + m * 200, 4100, 5600 ) * ( 1 - smooth( slope + m * 0.08, 0.08, 0.31 ) );
-					shade.lerp( granite, high * 0.94 ).lerp( powder, frost );
-					shade.multiplyScalar( 0.88 + 0.14 * flecks + 0.18 * m );
-
-				}
-
-			} else if ( geography && ( ! wet || h > 0 ) ) {
-
-				const amount = smooth( Math.sqrt( x * x + z * z ), 3400, 20000 );
-				if ( amount > 0 ) geography.tint( x, z, shade, 0.82 * amount * ( wet ? smooth( h, 0, 9 ) : 1 ) );
 
 			}
 

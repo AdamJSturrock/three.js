@@ -11,12 +11,18 @@ function readPart( index ) {
 	const count = stream.getUint16( 0, true ), elements = stream.getUint16( 2, true );
 	const side = leaf ? 128 : 64;
 	const pixels = new Uint8Array( side * side * 4 );
-	let cursor = 4;
+	let cursor = 4, sum = 0, opaque = 0;
 	for ( let i = 0; i < pixels.length; i += 4 ) {
 
 		const texel = bytes[ cursor ++ ];
 		pixels[ i ] = pixels[ i + 1 ] = pixels[ i + 2 ] = ( texel & 240 ) + 8;
 		pixels[ i + 3 ] = ( texel & 15 ) * 17;
+		if ( pixels[ i + 3 ] > 79 ) {
+
+			sum += pixels[ i ];
+			opaque ++;
+
+		}
 
 	}
 
@@ -29,7 +35,7 @@ function readPart( index ) {
 
 	const position = new Float32Array( count * 3 ), uv = new Float32Array( count * 2 ), color = new Float32Array( count * 3 );
 	const palette = [ 0xffdbb9, 0xc5ff79, 0xf2f3ef, 0xcfff86, 0xffbf90, 0x9afd9b, 0xffddbe, 0xa1ffd7 ];
-	const tint = new THREE.Color( palette[ index ] );
+	const tint = new THREE.Color( palette[ index ] ), shade = new THREE.Color();
 	for ( let i = 0; i < count; i ++ ) {
 
 		for ( let j = 0; j < 3; j ++, cursor += 2 ) position[ i * 3 + j ] = stream.getInt16( cursor, true ) / 1024;
@@ -44,8 +50,15 @@ function readPart( index ) {
 		color[ 3 * i ] = light * tint.r;
 		color[ 3 * i + 1 ] = light * tint.g;
 		color[ 3 * i + 2 ] = light * tint.b;
+		shade.r += color[ 3 * i ];
+		shade.g += color[ 3 * i + 1 ];
+		shade.b += color[ 3 * i + 2 ];
 
 	}
+
+	// The mean opaque texel and vertex colour stand in for distant crowns.
+	const gray = opaque > 0 ? sum / opaque / 255 : 0.5;
+	shade.multiplyScalar( new THREE.Color().setRGB( gray, gray, gray, THREE.SRGBColorSpace ).r / count );
 
 	const indices = new Uint16Array( elements || count / 4 * 6 );
 	const corners = [ 0, 1, 3, 0, 3, 2 ];
@@ -61,7 +74,7 @@ function readPart( index ) {
 	geometry.setAttribute( 'uv', new THREE.BufferAttribute( uv, 2 ) );
 	geometry.setAttribute( 'color', new THREE.BufferAttribute( color, 3 ) );
 	geometry.computeVertexNormals();
-	return { geometry, map, leaf };
+	return { geometry, map, leaf, shade };
 
 }
 
@@ -106,6 +119,325 @@ function meadow( flowers ) {
 
 }
 
+// Triangle soup with vertex colours for palms and the understory.
+function sheet( build ) {
+
+	const points = [], colors = [];
+	function triangle( a, b, c, u, v = u, w = v ) {
+
+		points.push( ...a, ...b, ...c );
+		colors.push( u.r, u.g, u.b, v.r, v.g, v.b, w.r, w.g, w.b );
+
+	}
+
+	function quad( a, b, c, d, u, v, w, x ) {
+
+		triangle( a, b, c, u, v, w );
+		triangle( a, c, d, u, w, x );
+
+	}
+
+	build( triangle, quad );
+	const geometry = new THREE.BufferGeometry();
+	geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( points, 3 ) );
+	geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( colors, 3 ) );
+	geometry.computeVertexNormals();
+	return geometry;
+
+}
+
+// Ribbed fronds that taper to a tip, with leaflets hanging from the midrib.
+function frond( quad, origin, angle, length, width, path, colors ) {
+
+	const dx = Math.cos( angle ), dz = Math.sin( angle );
+	let last = null;
+	for ( let s = 0; s <= 4; s ++ ) {
+
+		const u = s / 4, w = width * Math.sin( Math.PI * Math.min( 1, 0.12 + u * 0.88 ) );
+		const x = origin[ 0 ] + dx * length * u * 0.9, z = origin[ 2 ] + dz * length * u * 0.9;
+		const y = origin[ 1 ] + length * path( u );
+		const next = {
+			center: [ x, y, z ],
+			left: [ x - dz * w, y - 0.42 * w, z + dx * w ],
+			right: [ x + dz * w, y - 0.42 * w, z - dx * w ],
+			spine: colors[ 0 ].clone().lerp( colors[ 2 ], u * u ),
+			edge: colors[ 1 ].clone().lerp( colors[ 2 ], u * 0.55 )
+		};
+		if ( last !== null ) {
+
+			quad( last.left, last.center, next.center, next.left, last.edge, last.spine, next.spine, next.edge );
+			quad( last.center, last.right, next.right, next.center, last.spine, last.edge, next.edge, next.spine );
+
+		}
+
+		last = next;
+
+	}
+
+}
+
+// A leaning coconut palm for warm shores, about 10 m tall.
+function palm() {
+
+	const bark = new THREE.Color( 0x75644f ), scar = new THREE.Color( 0x4e4033 );
+	const shades = [ new THREE.Color( 0x6a852f ), new THREE.Color( 0x2c5a1c ), new THREE.Color( 0xa3ad4c ) ];
+	const height = 9.4, lean = 1.8;
+	function trunk( t, a ) {
+
+		const r = 0.27 - 0.11 * t;
+		return [ lean * t * t + r * Math.cos( a ), height * t, r * Math.sin( a ) ];
+
+	}
+
+	return sheet( ( _, quad ) => {
+
+		for ( let s = 0; s < 7; s ++ ) {
+
+			const t0 = s === 0 ? - 0.04 : s / 7, t1 = ( s + 1 ) / 7, band = s % 2 ? bark : scar;
+			for ( let k = 0; k < 5; k ++ ) {
+
+				const a0 = k * 1.2566, a1 = ( k + 1 ) * 1.2566;
+				quad( trunk( t0, a0 ), trunk( t1, a0 ), trunk( t1, a1 ), trunk( t0, a1 ), band, bark, bark, band );
+
+			}
+
+		}
+
+		for ( let f = 0; f < 9; f ++ ) {
+
+			const q = ( f * 0.618 ) % 1, droop = 0.6 + 0.45 * ( ( q + 0.37 ) % 1 );
+			frond( quad, [ lean, height, 0 ], f * 2.39996, 3.8 + 1.2 * q, 0.7, u => 0.34 * u - droop * u * u, shades );
+
+		}
+
+	} );
+
+}
+
+// Arching fronds for shaded forest floors, about 1.4 m across.
+function fern() {
+
+	const shades = [ new THREE.Color( 0x2e5418 ), new THREE.Color( 0x1d3810 ), new THREE.Color( 0x93b24c ) ];
+	return sheet( ( _, quad ) => {
+
+		for ( let f = 0; f < 8; f ++ ) {
+
+			const q = ( f * 0.618 ) % 1;
+			frond( quad, [ 0, 0.02, 0 ], f * 2.39996, 0.72 + 0.3 * q, 0.2, u => ( 1.5 + 0.4 * q ) * u - ( 1.3 + 0.3 * q ) * u * u, shades );
+
+		}
+
+	} );
+
+}
+
+// A low leafy shrub: a dense core with blades breaking up its outline.
+function bush() {
+
+	const dark = new THREE.Color( 0x1c3313 ), light = new THREE.Color( 0x6a9238 );
+	const core = new THREE.IcosahedronGeometry( 0.5, 0 ).attributes.position;
+	return sheet( triangle => {
+
+		for ( let k = 0; k < core.count; k += 3 ) {
+
+			const p = [ 0, 1, 2 ].map( n => [ core.getX( k + n ) * 1.15, core.getY( k + n ) * 0.8 + 0.42, core.getZ( k + n ) * 1.15 ] );
+			const c = p.map( point => dark.clone().lerp( light, point[ 1 ] * 0.6 ) );
+			triangle( p[ 0 ], p[ 1 ], p[ 2 ], c[ 0 ], c[ 1 ], c[ 2 ] );
+
+		}
+
+		for ( let i = 0; i < 18; i ++ ) {
+
+			const a = i * 2.39996, t = ( i + 0.5 ) / 18, out = 0.95 * ( 1 - 0.45 * t );
+			const dx = Math.cos( a ), dz = Math.sin( a ), y = 0.3 + 0.35 * t;
+			triangle( [ 0.22 * dx - 0.17 * dz, y, 0.22 * dz + 0.17 * dx ], [ 0.22 * dx + 0.17 * dz, y, 0.22 * dz - 0.17 * dx ],
+				[ out * dx, 0.36 + 0.78 * t, out * dz ], dark, dark, light );
+
+		}
+
+	} );
+
+}
+
+// A faceted boulder with lichen flecks, flattened and set into the ground.
+function boulder( random ) {
+
+	const geometry = new THREE.IcosahedronGeometry( 1, 1 );
+	geometry.deleteAttribute( 'uv' );
+	const position = geometry.attributes.position, point = new THREE.Vector3();
+	const colors = new Float32Array( position.count * 3 );
+	for ( let k = 0; k < position.count; k ++ ) {
+
+		point.fromBufferAttribute( position, k );
+		// Hash the shared corner, not the face, so displaced facets stay closed.
+		const qx = Math.round( point.x * 1000 ), qy = Math.round( point.y * 1000 ), qz = Math.round( point.z * 1000 );
+		const bump = random( qx, qy * 7 + qz, 41 ), lichen = random( qz, qx * 5 - qy, 42 ) < 0.16;
+		point.multiplyScalar( 0.8 + 0.34 * bump );
+		point.y = Math.max( point.y * 0.66 + 0.18, - 0.22 );
+		position.setXYZ( k, point.x, point.y, point.z );
+		const light = ( 0.5 + 0.2 * bump ) * ( 0.7 + 0.25 * point.y );
+		colors[ k * 3 ] = light * ( lichen ? 1.08 : 1 );
+		colors[ k * 3 + 1 ] = light * ( lichen ? 1.1 : 0.98 );
+		colors[ k * 3 + 2 ] = light * ( lichen ? 0.7 : 0.95 );
+
+	}
+
+	geometry.setAttribute( 'color', new THREE.BufferAttribute( colors, 3 ) );
+	geometry.computeVertexNormals();
+	return geometry;
+
+}
+
+// A fallen trunk with moss along its upper side and pale broken ends.
+function log() {
+
+	const geometry = new THREE.CylinderGeometry( 0.3, 0.24, 4.4, 7 ).rotateZ( Math.PI / 2 ).translate( 0, 0.2, 0 );
+	geometry.deleteAttribute( 'uv' );
+	const normal = geometry.attributes.normal, colors = new Float32Array( normal.count * 3 );
+	const bark = new THREE.Color( 0x4a3c2e ), moss = new THREE.Color( 0x45602a ), heart = new THREE.Color( 0xa08660 );
+	const shade = new THREE.Color();
+	for ( let k = 0; k < normal.count; k ++ ) {
+
+		if ( Math.abs( normal.getX( k ) ) > 0.9 ) shade.copy( heart );
+		else shade.copy( bark ).lerp( moss, 0.75 * THREE.MathUtils.smoothstep( normal.getY( k ), 0.2, 0.9 ) );
+		shade.toArray( colors, k * 3 );
+
+	}
+
+	geometry.setAttribute( 'color', new THREE.BufferAttribute( colors, 3 ) );
+	return geometry;
+
+}
+
+// A coarse crown on a short post for distant trees, as tall as it is wide.
+// Built at the tallest species' height so that no instance outgrows the squash.
+function crown( spire, random, size ) {
+
+	const profile = spire ?
+		[[ 0.05, 1 ], [ 0.33, 0.52 ], [ 0.36, 0.74 ], [ 0.64, 0.3 ], [ 0.67, 0.46 ]] :
+		[[ 0.26, 0.5 ], [ 0.4, 0.92 ], [ 0.6, 1 ], [ 0.8, 0.8 ], [ 0.94, 0.42 ]];
+	const base = profile[ 0 ][ 0 ] * 24, sides = 7;
+	const position = [], color = [], index = [];
+	function vertex( x, y, z, r, g = r, b = r ) {
+
+		position.push( x, y, z );
+		color.push( r, g, b );
+		return position.length / 3 - 1;
+
+	}
+
+	for ( let k = 0; k < 4; k ++ ) {
+
+		const a = ( k + 0.5 ) * Math.PI / 2;
+		vertex( 0.5 * Math.cos( a ), - 3, 0.5 * Math.sin( a ), 0.7, 0.45, 0.35 );
+		vertex( 0.5 * Math.cos( a ), base + 2, 0.5 * Math.sin( a ), 0.7, 0.45, 0.35 );
+
+	}
+
+	for ( let k = 0; k < 4; k ++ ) {
+
+		const a = k * 2, b = ( k + 1 ) % 4 * 2;
+		index.push( a, a + 1, b, b, a + 1, b + 1 );
+
+	}
+
+	// Darken the underside and brighten the top, like a self-shaded canopy.
+	const center = vertex( 0, base - 0.4, 0, 0.32 ), first = center + 1;
+	for ( let r = 0; r < profile.length; r ++ ) {
+
+		const [ height, width ] = profile[ r ];
+		for ( let s = 0; s < sides; s ++ ) {
+
+			const a = ( s + 0.5 * r ) / sides * Math.PI * 2;
+			const spread = 12 * width * ( 0.66 + 0.64 * random( r, s, spire ? 51 : 52 ) );
+			const light = ( 0.5 + 0.6 * ( height * 24 - base ) / ( 24 - base ) ) * ( 0.61 + 0.57 * random( s, r, 53 ) );
+			vertex( spread * Math.cos( a ), height * 24 + random( r, s, 54 ) - 0.5, spread * Math.sin( a ), light );
+
+		}
+
+	}
+
+	const apex = vertex( 0, 24, 0, 1.15 ), top = first + ( profile.length - 1 ) * sides;
+	for ( let s = 0; s < sides; s ++ ) {
+
+		const t = ( s + 1 ) % sides;
+		index.push( center, first + s, first + t, top + s, apex, top + t );
+		for ( let r = first; r < top; r += sides ) index.push( r + s, r + s + sides, r + t, r + t, r + s + sides, r + t + sides );
+
+	}
+
+	const geometry = new THREE.BufferGeometry();
+	geometry.setIndex( index );
+	geometry.setAttribute( 'position', new THREE.Float32BufferAttribute( position, 3 ) );
+	geometry.setAttribute( 'color', new THREE.Float32BufferAttribute( color, 3 ) );
+	geometry.computeVertexNormals();
+	// Lean crown normals upward so it shades like foliage rather than a solid.
+	const normal = geometry.attributes.normal, n = new THREE.Vector3();
+	for ( let k = center; k < normal.count; k ++ ) {
+
+		n.fromBufferAttribute( normal, k );
+		n.y += 0.9;
+		n.normalize();
+		normal.setXYZ( k, n.x, n.y, n.z );
+
+	}
+
+	return geometry.scale( size / 24, size / 24, size / 24 );
+
+}
+
+const TREE = 0, SNAG = 1, PALM = 2, FERN = 3, BUSH = 4, ROCK = 5, LOG = 6;
+const warm = new Set( [ 'Rainforest', 'Savanna' ] );
+const autumn = [ 1.42, 1.02, 0.56 ];
+
+// Seeded ecology per terrain biome: canopy cover and how strongly it gathers
+// into groves, species weights from the broadest to the most slender crown,
+// tree size, crown proportions, foliage tint, turning leaves, snags, emergent
+// trees and coastal palms; then shrubs and their share of ferns, boulders,
+// fallen wood and ground cover. Biomes not listed here, such as ocean, stay bare.
+const barren = {
+	cover: 0, clump: 0, mix: [ 1, 1, 1, 1 ], size: [ 0.58, 0.5 ], form: [ 1, 1 ], leaf: [ 1, 1, 1 ],
+	turn: 0, dead: 0, emergent: 0, palms: 0,
+	shrubs: 0, ferns: 0, shrub: [ 1, 1, 1 ], low: 1, rocks: 0, stone: [ 1, 1, 1 ], logs: 0, wood: [ 1, 1, 1 ],
+	grass: 0, blade: 1, tint: [ 1, 1, 1 ], blooms: 0, flowers: [ 0xb09dff, 0xffbc39 ]
+};
+
+const ecology = {
+	Forest: { ...barren, cover: 0.74, clump: 0.45, mix: [ 3, 3, 2, 1 ], leaf: [ 1.04, 0.92, 0.98 ], turn: 0.04, dead: 0.03,
+		emergent: 0.03, palms: 0.06, shrubs: 0.3, ferns: 0.45, shrub: [ 0.92, 0.96, 0.8 ], rocks: 0.012,
+		stone: [ 0.95, 0.93, 0.88 ], logs: 0.025, grass: 0.88, tint: [ 0.92, 0.97, 0.9 ], blooms: 0.06,
+		flowers: [ 0xb09dff, 0xfff6e6 ] },
+	Grassland: { ...barren, cover: 0.36, clump: 0.94, mix: [ 3, 2, 2, 1 ], leaf: [ 1.06, 0.95, 0.94 ], turn: 0.02,
+		dead: 0.02, palms: 0.06, shrubs: 0.1, ferns: 0.1, rocks: 0.01, stone: [ 0.98, 0.95, 0.9 ], logs: 0.004,
+		grass: 1, blooms: 0.15 },
+	Rainforest: { ...barren, cover: 0.76, clump: 0.2, mix: [ 5, 4, 2, 0 ], size: [ 0.82, 0.42 ], form: [ 1.1, 1.06 ],
+		leaf: [ 0.84, 1, 0.78 ], dead: 0.015, emergent: 0.07, palms: 0.12, shrubs: 0.6, ferns: 0.75,
+		shrub: [ 0.72, 0.95, 0.66 ], low: 1.3, rocks: 0.006, stone: [ 0.8, 0.86, 0.74 ], logs: 0.03, grass: 0.55,
+		blade: 1.2, tint: [ 0.72, 0.92, 0.62 ], blooms: 0.04, flowers: [ 0xff5fa8, 0xfff0d0 ] },
+	Taiga: { ...barren, cover: 0.7, clump: 0.4, mix: [ 0, 1, 3, 6 ], size: [ 0.55, 0.42 ], form: [ 0.84, 1.1 ],
+		leaf: [ 0.74, 0.84, 0.88 ], turn: 0.02, dead: 0.05, emergent: 0.02, shrubs: 0.35, ferns: 0.25,
+		shrub: [ 0.7, 0.8, 0.72 ], low: 0.75, rocks: 0.02, stone: [ 0.85, 0.88, 0.86 ], logs: 0.035, grass: 0.55,
+		blade: 0.75, tint: [ 0.8, 0.86, 0.7 ], blooms: 0.03, flowers: [ 0xf4f0ff, 0xd04070 ] },
+	Savanna: { ...barren, cover: 0.14, clump: 0.55, mix: [ 6, 2, 1, 0 ], size: [ 0.66, 0.4 ], form: [ 1.42, 0.7 ],
+		leaf: [ 1.16, 1.02, 0.72 ], turn: 0.06, dead: 0.03, palms: 0.08, shrubs: 0.16, shrub: [ 1.2, 1.05, 0.72 ],
+		low: 0.9, rocks: 0.015, stone: [ 1.1, 0.98, 0.86 ], logs: 0.008, wood: [ 1.3, 1.2, 1.05 ], grass: 0.9,
+		blade: 1.5, tint: [ 1.42, 1.1, 0.58 ], blooms: 0.03, flowers: [ 0xffd34a, 0xfff6e6 ] },
+	Tundra: { ...barren, cover: 0.06, clump: 1, mix: [ 1, 1, 2, 3 ], size: [ 0.26, 0.18 ], form: [ 1.2, 0.72 ],
+		leaf: [ 1.08, 0.9, 0.7 ], turn: 0.2, dead: 0.06, shrubs: 0.4, shrub: [ 1.05, 0.78, 0.6 ], low: 0.5,
+		rocks: 0.06, stone: [ 0.9, 0.92, 0.86 ], grass: 0.55, blade: 0.6, tint: [ 1.12, 0.9, 0.64 ], blooms: 0.07,
+		flowers: [ 0xfff6e6, 0xff9ad0 ] },
+	Beach: { ...barren, palms: 0.16, shrubs: 0.05, shrub: [ 1.1, 1.05, 0.8 ], low: 0.8, rocks: 0.008,
+		stone: [ 1.12, 1.04, 0.92 ], logs: 0.006, wood: [ 1.7, 1.6, 1.45 ], grass: 0.12, blade: 1.3,
+		tint: [ 1.25, 1.12, 0.74 ] },
+	Desert: { ...barren, shrubs: 0.04, shrub: [ 1.3, 1.1, 0.75 ], low: 0.7, rocks: 0.03, stone: [ 1.15, 0.95, 0.78 ],
+		logs: 0.002, wood: [ 1.5, 1.35, 1.15 ], grass: 0.03, blade: 0.8, tint: [ 1.5, 1.2, 0.62 ] },
+	Rock: { ...barren, shrubs: 0.02, shrub: [ 0.9, 0.9, 0.75 ], low: 0.6, rocks: 0.08, stone: [ 0.95, 0.95, 0.95 ],
+		grass: 0.04, blade: 0.6, tint: [ 1.05, 0.95, 0.75 ] },
+	Snow: { ...barren, rocks: 0.015, stone: [ 0.62, 0.64, 0.7 ] },
+	Volcanic: { ...barren, shrubs: 0.04, ferns: 1, shrub: [ 0.8, 1, 0.7 ], low: 0.8, rocks: 0.09,
+		stone: [ 0.32, 0.3, 0.32 ], grass: 0.04, tint: [ 0.9, 1, 0.75 ] }
+};
+
 export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	if ( planet.surface !== 'earth' && planet.surface !== 'ocean' ) return { update() {}, dispose() {} };
@@ -115,39 +447,10 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 	scene.add( group );
 	const breeze = uniform( 0 );
 	const observer = uniform( new THREE.Vector3() );
-	const matrix = new THREE.Matrix4(), color = new THREE.Color();
+	const matrix = new THREE.Matrix4(), tilt = new THREE.Matrix4();
+	const color = new THREE.Color(), scale = new THREE.Vector3();
+	const tau = Math.PI * 2, smooth = THREE.MathUtils.smoothstep;
 	const batches = [];
-	function batch( part, limit, grass = false ) {
-
-		const { geometry, map, leaf } = part;
-		const material = new THREE.MeshLambertNodeMaterial( {
-			map, vertexColors: true, side: leaf || grass ? THREE.DoubleSide : THREE.FrontSide, alphaTest: leaf ? 0.31 : 0
-		} );
-		// positionLocal includes the instance transform. Use geometry height to
-		// pin roots, and world coordinates for a gust travelling across the slope.
-		const height = positionGeometry.y.max( 0 );
-		const phase = positionLocal.x.mul( 0.34 ).add( positionLocal.z.mul( 0.21 ) ).add( breeze );
-		const wave = sin( phase ).add( sin( phase.mul( 1.67 ).sub( breeze.mul( 0.39 ) ) ).mul( 0.37 ) );
-		const bend = wave.mul( height ).mul( grass ? 0.23 : 0.009 );
-		const distance = positionLocal.sub( observer ).length();
-		const sink = smoothstep( grass ? 22 : 162, grass ? 34 : 210, distance ).mul( height ).mul( grass ? 1.7 : 1.5 );
-		material.positionNode = positionLocal.add( vec3( bend, sink.negate(), bend.mul( 0.42 ) ) );
-		const mesh = new THREE.InstancedMesh( geometry, material, limit );
-		mesh.count = 0;
-		mesh.frustumCulled = false;
-		mesh.castShadow = ! grass;
-		mesh.receiveShadow = true;
-		mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
-		group.add( mesh );
-		batches.push( mesh );
-		return mesh;
-
-	}
-
-	const trees = species.map( ( _, i ) => batch( readPart( i ), 256 ) );
-	const grass = batch( meadow( false ), 3600, true );
-	const blooms = batch( meadow( true ), 720, true );
-	const tau = Math.PI * 2;
 	// Frame the starboard exit without blocking the path to the outpost.
 	const clearing = [[ 73, - 12, 0, 0.88 ], [ 76, 12, 2, 0.93 ]];
 	function random( i, j, salt ) {
@@ -159,6 +462,303 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	}
 
+	// Smooth value noise on the seeded lattice, for groves and stands.
+	function field( x, z, period, salt ) {
+
+		x /= period;
+		z /= period;
+		const i = Math.floor( x ), j = Math.floor( z );
+		const s = smooth( x - i, 0, 1 ), t = smooth( z - j, 0, 1 );
+		const a = random( i, j, salt ), b = random( i + 1, j, salt );
+		const c = random( i, j + 1, salt ), d = random( i + 1, j + 1, salt );
+		return a + ( b - a ) * s + ( c - a ) * t + ( a - b - c + d ) * s * t;
+
+	}
+
+	function level( x, z ) {
+
+		const d = x * x + z * z;
+		return - d / ( radius + Math.sqrt( Math.max( 0, radius * radius - d ) ) );
+
+	}
+
+	function blocked( x, z, setback ) {
+
+		if ( planet.surface === 'earth' && x > 51 && x < 104 && z > - 57 && z < - 27 ) return true;
+		return terrain.landingMargin( x, z ) < setback;
+
+	}
+
+	function corridor( x, z ) {
+
+		return z < 0 && z > - 100 && Math.abs( x ) < 7 - z * 0.26;
+
+	}
+
+	function away( ax, az, x, z, limit ) {
+
+		return ( ax - x ) ** 2 + ( az - z ) ** 2 > limit * limit;
+
+	}
+
+	// Instances sway with height and sink into the ground as they recede.
+	// Distant crowns grow in where the full trees begin to sink.
+	function shader( map, { leaf = false, double = false, sway = 0.009, fade = [ 162, 210 ], sink = 1.8, grow = null } = {} ) {
+
+		const material = new THREE.MeshLambertNodeMaterial( {
+			map, vertexColors: true, side: leaf || double ? THREE.DoubleSide : THREE.FrontSide, alphaTest: leaf ? 0.31 : 0
+		} );
+		// positionLocal includes the instance transform. Use geometry height to
+		// pin roots, and world coordinates for a gust travelling across the slope.
+		const height = positionGeometry.y.max( 0 );
+		const phase = positionLocal.x.mul( 0.34 ).add( positionLocal.z.mul( 0.21 ) ).add( breeze );
+		const wave = sin( phase ).add( sin( phase.mul( 1.67 ).sub( breeze.mul( 0.39 ) ) ).mul( 0.37 ) );
+		const bend = wave.mul( height ).mul( sway );
+		const distance = positionLocal.sub( observer ).length();
+		let drop = smoothstep( fade[ 0 ], fade[ 1 ], distance );
+		if ( grow !== null ) drop = drop.add( smoothstep( grow[ 0 ], grow[ 1 ], distance ).oneMinus() );
+		material.positionNode = positionLocal.add( vec3( bend, drop.mul( height ).mul( sink ).negate(), bend.mul( 0.42 ) ) );
+		return material;
+
+	}
+
+	function batch( geometry, look, limit, cast = true, receive = true ) {
+
+		const mesh = new THREE.InstancedMesh( geometry, look, limit );
+		mesh.count = 0;
+		mesh.visible = false;
+		mesh.frustumCulled = false;
+		mesh.castShadow = cast;
+		mesh.receiveShadow = receive;
+		mesh.instanceMatrix.setUsage( THREE.DynamicDrawUsage );
+		// Allocate colours up front so that the shader never recompiles in flight.
+		mesh.instanceColor = new THREE.InstancedBufferAttribute( new Float32Array( limit * 3 ), 3 ).setUsage( THREE.DynamicDrawUsage );
+		group.add( mesh );
+		batches.push( mesh );
+		return mesh;
+
+	}
+
+	// Rank the baked species from the broadest to the most slender crown, so
+	// that each biome can weight them by silhouette.
+	const parts = species.map( ( _, i ) => readPart( i ) );
+	const forms = [];
+	for ( let s = 0; s * 2 < parts.length; s ++ ) {
+
+		const { geometry, shade } = parts[ s * 2 + 1 ];
+		const box = new THREE.Box3().setFromBufferAttribute( geometry.attributes.position );
+		const width = Math.max( box.max.x - box.min.x, box.max.z - box.min.z ), height = box.max.y;
+		forms.push( { width: 0.8 * width, height, slender: height / width, spire: height > 1.9 * width, shade } );
+
+	}
+
+	const ranked = forms.map( ( _, s ) => s ).sort( ( a, b ) => forms[ a ].slender - forms[ b ].slender );
+	const tallest = Math.max( ...forms.map( form => form.height ) );
+	const looks = parts.map( ( { map, leaf } ) => shader( map, { leaf } ) );
+	// Only the inner ring of full trees casts shadows.
+	const trees = [ 500, 460 ].map( ( limit, ring ) => parts.map( ( { geometry }, k ) => batch( geometry, looks[ k ], limit, ring === 0 ) ) );
+	const distant = shader( null, { sway: 0.004, fade: [ 360, 585 ], grow: [ 146, 176 ] } );
+	const proxies = [ false, true ].map( spire => batch( crown( spire, random, tallest ), distant, 6400, false, false ) );
+	const shore = shader( null, { double: true, sway: 0.012, fade: [ 360, 585 ] } ), fronds = palm();
+	const palms = [ batch( fronds, shore, 200 ), batch( fronds, shore, 1400, false ) ];
+	const ferns = batch( fern(), shader( null, { double: true, sway: 0.05, fade: [ 66, 90 ], sink: 3 } ), 760, false );
+	const bushes = batch( bush(), shader( null, { double: true, sway: 0.04, fade: [ 66, 90 ], sink: 3 } ), 700 );
+	const debris = shader( null, { sway: 0, fade: [ 66, 90 ], sink: 3 } );
+	const understory = [ ferns, bushes, batch( boulder( random ), debris, 240 ), batch( log(), debris, 100 ) ];
+	const lawn = shader( null, { double: true, sway: 0.23, fade: [ 22, 34 ], sink: 2 } );
+	const grass = batch( meadow( false ).geometry, lawn, 3600, false );
+	const blooms = batch( meadow( true ).geometry, lawn, 720, false );
+
+	function plant( kind, form, x, y, z, angle, sx, sy, sz, lean, v, r, g, b ) {
+
+		return { kind, form, x, y, z, angle, sx, sy, sz, lean, v, r, g, b };
+
+	}
+
+	function pick( mix, u ) {
+
+		u *= mix[ 0 ] + mix[ 1 ] + mix[ 2 ] + mix[ 3 ];
+		for ( let r = 0; r < 3; r ++ ) {
+
+			u -= mix[ r ];
+			if ( u < 0 ) return ranked[ r ];
+
+		}
+
+		return ranked[ 3 ];
+
+	}
+
+	function relief( x, z ) {
+
+		return terrain.heightAt( x, z ) - level( x, z );
+
+	}
+
+	// Keep trees off cliffs and their edges, since a sunken crown reaches well
+	// below its root. Returns the slope across the crown, or Infinity.
+	function incline( x, z, h ) {
+
+		const east = relief( x + 7, z ), west = relief( x - 7, z ), north = relief( x, z - 7 ), south = relief( x, z + 7 );
+		if ( h - Math.min( east, west, north, south ) > 6 ) return Infinity;
+		return Math.max( Math.abs( east - west ), Math.abs( north - south ) ) / 14;
+
+	}
+
+	function sowCanopy( i, j ) {
+
+		const px = ( i + 0.83 * ( random( i, j, 1 ) - 0.5 ) ) * 14;
+		const pz = ( j + 0.83 * ( random( i, j, 2 ) - 0.5 ) ) * 14;
+		// Allow for scaled canopies and wind, including the widest crowns.
+		if ( blocked( px, pz, 15 ) || corridor( px, pz ) ) return null;
+		if ( clearing.some( ( [ tx, tz ] ) => ( px - tx ) ** 2 + ( pz - tz ) ** 2 < 64 ) ) return null;
+		const local = terrain.biomeAt( px, pz );
+		let eco = ecology[ local ];
+		if ( eco === undefined ) return null;
+		// Borrow a neighbouring habitat to interleave stands along a ragged edge.
+		const nearby = terrain.biomeAt( px + 50 * random( i, j, 7 ) - 25, pz + 50 * random( i, j, 8 ) - 25 );
+		if ( eco.cover > 0 && ecology[ nearby ]?.cover > 0 ) eco = ecology[ nearby ];
+		const y = terrain.heightAt( px, pz ), h = y - level( px, pz );
+		if ( h < 0.4 ) return null;
+		const v = random( i, j, 4 ), angle = random( i, j, 5 ) * tau, g = 0.88 + 0.24 * random( i, j, 13 );
+		const tropical = planet.surface === 'ocean' || warm.has( local ) || warm.has( nearby );
+		if ( tropical && h > 1.1 && random( i, j, 9 ) < eco.palms * ( 1 - smooth( h, 7, 18 ) ) ) {
+
+			const k = 0.75 + 0.5 * v;
+			if ( incline( px, pz, h ) > 0.8 ) return null;
+			return plant( PALM, 0, px, y - 0.2, pz, angle, k, k, k, 0, v, 0.9 + 0.2 * v, g, 0.9 + 0.2 * v );
+
+		}
+
+		if ( eco.cover === 0 ) return null;
+		const groves = 0.62 * field( px, pz, 74, 21 ) + 0.38 * field( px, pz, 26, 22 );
+		const dense = smooth( groves, 0.3, 0.66 );
+		if ( random( i, j, 3 ) >= eco.cover * ( 1 - eco.clump + eco.clump * dense ) ) return null;
+		const slope = incline( px, pz, h );
+		if ( slope > 0.8 ) return null;
+		// Neighbours share a species to form stands, and smaller trees at the
+		// margins of groves round off their silhouettes.
+		const form = pick( eco.mix, ( field( px, pz, 52, 23 ) + 0.35 * random( i, j, 6 ) ) % 1 );
+		let k = ( eco.size[ 0 ] + eco.size[ 1 ] * v ) * ( 1 - 0.24 * eco.clump * ( 1 - dense ) );
+		if ( random( i, j, 11 ) < eco.emergent ) k *= 1.42;
+		k = Math.min( k, 1.7 / eco.form[ 1 ] );
+		const leaf = random( i, j, 12 ) < eco.turn ? autumn : eco.leaf, [ wide, tall ] = eco.form;
+		return plant( random( i, j, 10 ) < eco.dead ? SNAG : TREE, form, px, y - ( 0.17 + 0.5 * slope ) * k, pz, angle,
+			k * wide, k * tall, k * wide, 0, v, leaf[ 0 ] * ( 0.9 + 0.2 * v ), leaf[ 1 ] * g, leaf[ 2 ] * ( 0.9 + 0.2 * v ) );
+
+	}
+
+	function sowFloor( i, j ) {
+
+		const px = ( i + 0.9 * ( random( i, j, 21 ) - 0.5 ) ) * 4.6;
+		const pz = ( j + 0.9 * ( random( i, j, 22 ) - 0.5 ) ) * 4.6;
+		if ( blocked( px, pz, 3 ) ) return null;
+		const eco = ecology[ terrain.biomeAt( px, pz ) ];
+		if ( eco === undefined ) return null;
+		const roll = random( i, j, 23 ), v = random( i, j, 24 ), angle = random( i, j, 25 ) * tau;
+		const litter = roll < eco.rocks + eco.logs;
+		if ( litter && ( terrain.landingMargin( px, pz ) < 9 || corridor( px, pz ) ) ) return null;
+		if ( ! litter && random( i, j, 30 ) >= eco.shrubs * ( 0.55 + 0.45 * field( px, pz, 74, 21 ) ) ) return null;
+		const y = terrain.heightAt( px, pz );
+		if ( y - level( px, pz ) < ( litter ? 0.3 : 1 ) ) return null;
+		const shade = 0.85 + 0.3 * random( i, j, 27 );
+		if ( roll < eco.rocks ) {
+
+			// Larger, elongated and tilted boulders where little else grows.
+			const k = ( 0.45 + 1.1 * v * v ) * ( eco.cover === 0 && eco.shrubs < 0.1 ? 1.5 : 1 );
+			const stretch = 0.7 + 0.6 * random( i, j, 26 ), tint = eco.stone;
+			return plant( ROCK, 0, px, y - 0.1 * k, pz, angle, k * stretch, k * ( 0.6 + 0.5 * random( i, j, 28 ) ), k / stretch,
+				0.5 * random( i, j, 29 ) - 0.25, v, tint[ 0 ] * shade, tint[ 1 ] * shade, tint[ 2 ] * shade );
+
+		}
+
+		if ( litter ) {
+
+			// Rest fallen trunks on the ground at both ends.
+			const k = 0.7 + 0.5 * v, half = 2.2 * k, tint = eco.wood;
+			const ex = Math.cos( angle ) * half, ez = - Math.sin( angle ) * half;
+			const a = terrain.heightAt( px - ex, pz - ez ), b = terrain.heightAt( px + ex, pz + ez );
+			if ( Math.abs( b - a ) > half ) return null;
+			return plant( LOG, 0, px, ( a + b ) / 2 - 0.12 * k, pz, angle, k, k, k, Math.atan2( b - a, 2 * half ), v,
+				tint[ 0 ] * shade, tint[ 1 ] * shade, tint[ 2 ] * shade );
+
+		}
+
+		const k = ( 0.7 + 0.6 * v ) * eco.low, tint = eco.shrub;
+		return plant( random( i, j, 31 ) < eco.ferns ? FERN : BUSH, 0, px, y - 0.05, pz, angle, k, k * ( 0.8 + 0.4 * random( i, j, 32 ) ), k, 0, v,
+			tint[ 0 ] * shade, tint[ 1 ] * shade, tint[ 2 ] * shade );
+
+	}
+
+	// Cells are pure functions of their lattice index. Cache them so that a
+	// moving window only plants its newly uncovered edge.
+	function layer( step, sow ) {
+
+		return { step, sow, cells: new Map() };
+
+	}
+
+	// Returns true if distant cells were left for a later frame.
+	function scan( layer, x, z, reach, budget, visit ) {
+
+		const { step, cells } = layer;
+		const n = Math.ceil( reach / step ) + 1, cx = Math.round( x / step ), cz = Math.round( z / step );
+		let skipped = false;
+		for ( let j = cz - n; j <= cz + n; j ++ ) {
+
+			for ( let i = cx - n; i <= cx + n; i ++ ) {
+
+				const key = i * 4194304 + j;
+				let cell = cells.get( key );
+				if ( cell === undefined ) {
+
+					const d2 = ( i * step - x ) ** 2 + ( j * step - z ) ** 2;
+					if ( d2 > ( reach + step ) ** 2 ) continue;
+					// Spread the first planting of distant cells over several frames.
+					if ( budget -- <= 0 && d2 > 240 * 240 ) {
+
+						skipped = true;
+						continue;
+
+					}
+
+					cell = layer.sow( i, j );
+					cells.set( key, cell );
+
+				}
+
+				if ( cell !== null && ( cell.x - x ) ** 2 + ( cell.z - z ) ** 2 <= reach * reach ) visit( cell );
+
+			}
+
+		}
+
+		return skipped;
+
+	}
+
+	function prune( layer, x, z, keep, limit ) {
+
+		if ( layer.cells.size < limit ) return;
+		for ( const key of layer.cells.keys() ) {
+
+			const i = Math.round( key / 4194304 ), j = key - i * 4194304;
+			if ( ( i * layer.step - x ) ** 2 + ( j * layer.step - z ) ** 2 > keep * keep ) layer.cells.delete( key );
+
+		}
+
+	}
+
+	const canopy = layer( 14, sowCanopy ), forestFloor = layer( 4.6, sowFloor );
+	const fixed = [];
+	for ( const [ px, pz, index, size ] of clearing ) {
+
+		const eco = ecology[ terrain.biomeAt( px, pz ) ], y = terrain.heightAt( px, pz );
+		if ( eco === undefined || eco.cover === 0 || y - level( px, pz ) < 0.4 ) continue;
+		fixed.push( plant( TREE, index / 2, px, y - 0.17, pz, random( px, pz, 7 ) * tau, size, size, size, 0, 0.5, 1.1, 1, 0.96 ) );
+
+	}
+
 	function put( mesh ) {
 
 		if ( mesh.count >= mesh.instanceMatrix.count ) return;
@@ -167,63 +767,132 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 	}
 
-	function ground( x, z, tree ) {
+	function place( cell, sx = cell.sx, sy = cell.sy, sz = cell.sz ) {
 
-		const biome = terrain.biomeAt( x, z );
-		if ( biome !== 'Forest' && biome !== 'Grassland' ) return;
-		if ( tree && biome !== 'Forest' && random( Math.floor( x ), Math.floor( z ), 8 ) > 0.23 ) return;
-		const y = terrain.heightAt( x, z );
-		const d = x * x + z * z;
-		const sea = - d / ( radius + Math.sqrt( Math.max( 0, radius * radius - d ) ) );
-		if ( y > sea + 0.4 ) return y;
+		matrix.makeRotationY( cell.angle );
+		if ( cell.lean !== 0 ) matrix.multiply( tilt.makeRotationZ( cell.lean ) );
+		matrix.scale( scale.set( sx, sy, sz ) ).setPosition( cell.x, cell.y, cell.z );
 
 	}
 
-	function rebuild( x, z, tree ) {
+	function finish( meshes ) {
 
-		const step = tree ? 14 : 1.24, reach = tree ? 232 : 39;
-		// Allow for scaled canopies and wind, including the widest crowns.
-		const setback = tree ? 15 : 2;
-		const n = Math.ceil( reach / step );
+		for ( const mesh of meshes ) {
+
+			mesh.visible = mesh.count > 0;
+			if ( ! mesh.visible ) continue;
+			mesh.instanceMatrix.needsUpdate = true;
+			mesh.instanceColor.needsUpdate = true;
+
+		}
+
+	}
+
+	function sowNear( x, z, active ) {
+
+		for ( const ring of trees ) for ( const mesh of ring ) mesh.count = 0;
+		if ( active ) {
+
+			const visit = cell => {
+
+				if ( cell.kind === PALM ) return;
+				const ring = trees[ ( cell.x - x ) ** 2 + ( cell.z - z ) ** 2 < 168 * 168 ? 0 : 1 ], v = cell.v;
+				place( cell );
+				if ( cell.kind === SNAG ) color.setRGB( 0.92, 0.92, 0.96 );
+				else color.setRGB( 0.86 + 0.26 * v, 0.84 + 0.22 * v, 0.82 + 0.2 * v );
+				put( ring[ cell.form * 2 ] );
+				if ( cell.kind === SNAG ) return;
+				color.setRGB( cell.r, cell.g, cell.b );
+				put( ring[ cell.form * 2 + 1 ] );
+
+			};
+
+			scan( canopy, x, z, 232, Infinity, visit );
+			for ( const cell of fixed ) if ( ! away( cell.x, cell.z, x, z, 232 ) ) visit( cell );
+
+		}
+
+		for ( const ring of trees ) finish( ring );
+
+	}
+
+	function sowFar( x, z, budget ) {
+
+		proxies[ 0 ].count = proxies[ 1 ].count = palms[ 0 ].count = palms[ 1 ].count = 0;
+		const visit = cell => {
+
+			if ( cell.kind === SNAG ) return;
+			if ( cell.kind === PALM ) {
+
+				place( cell );
+				color.setRGB( cell.r, cell.g, cell.b );
+				put( palms[ away( cell.x, cell.z, x, z, 190 ) ? 1 : 0 ] );
+				return;
+
+			}
+
+			const form = forms[ cell.form ], across = form.width / tallest, tall = form.height / tallest;
+			place( cell, cell.sx * across, cell.sy * tall, cell.sz * across );
+			color.setRGB( cell.r * form.shade.r, cell.g * form.shade.g, cell.b * form.shade.b );
+			put( proxies[ form.spire ? 1 : 0 ] );
+
+		};
+
+		const skipped = scan( canopy, x, z, 625, budget, visit );
+		for ( const cell of fixed ) visit( cell );
+		prune( canopy, x, z, 700, 12000 );
+		finish( proxies );
+		finish( palms );
+		return skipped;
+
+	}
+
+	function sowUnder( x, z, active ) {
+
+		for ( const mesh of understory ) mesh.count = 0;
+		if ( active ) {
+
+			scan( forestFloor, x, z, 100, Infinity, cell => {
+
+				place( cell );
+				color.setRGB( cell.r, cell.g, cell.b );
+				put( understory[ cell.kind - FERN ] );
+
+			} );
+			prune( forestFloor, x, z, 140, 4000 );
+
+		}
+
+		finish( understory );
+
+	}
+
+	function sowGrass( x, z, active ) {
+
+		const step = 1.24, reach = 39, n = active ? Math.ceil( reach / step ) : - 1;
 		const cx = Math.round( x / step ), cz = Math.round( z / step );
-		const start = tree ? 0 : trees.length, end = tree ? trees.length : batches.length;
-		for ( let k = start; k < end; k ++ ) batches[ k ].count = 0;
+		grass.count = blooms.count = 0;
 		for ( let j = cz - n; j <= cz + n; j ++ ) {
 
 			for ( let i = cx - n; i <= cx + n; i ++ ) {
 
 				const px = ( i + 0.83 * ( random( i, j, 1 ) - 0.5 ) ) * step;
 				const pz = ( j + 0.83 * ( random( i, j, 2 ) - 0.5 ) ) * step;
-				if ( ( px - x ) ** 2 + ( pz - z ) ** 2 > reach ** 2 ) continue;
-				if ( planet.surface === 'earth' && px > 51 && px < 104 && pz > - 57 && pz < - 27 ) continue;
-				if ( terrain.landingMargin( px, pz ) < setback ) continue;
-				if ( tree && pz < 0 && pz > - 100 && Math.abs( px ) < 7 - pz * 0.26 ) continue;
-				const cover = random( i, j, 3 );
-				if ( tree && cover > 0.67 ) continue;
-				if ( tree && clearing.some( ( [ tx, tz ] ) => ( px - tx ) ** 2 + ( pz - tz ) ** 2 < 64 ) ) continue;
-				const y = ground( px, pz, tree );
-				if ( y === undefined ) continue;
-				const variation = random( i, j, 4 );
-				const size = tree ? 0.58 + 0.5 * variation : 0.7 + 0.5 * variation;
-				matrix.makeRotationY( random( i, j, 5 ) * tau ).scale( scale.setScalar( size ) );
-				matrix.setPosition( px, y - ( tree ? 0.17 : 0.018 ), pz );
-				color.setRGB( 0.78 + variation * 0.52, 0.77 + cover * 0.38, 0.9 + variation * 0.22 );
-				if ( tree ) {
+				if ( away( px, pz, x, z, reach ) || blocked( px, pz, 2 ) ) continue;
+				const eco = ecology[ terrain.biomeAt( px, pz ) ], cover = random( i, j, 3 );
+				if ( eco === undefined || cover >= eco.grass ) continue;
+				const y = terrain.heightAt( px, pz );
+				if ( y - level( px, pz ) < ( eco.cover > 0 ? 0.4 : 1.4 ) ) continue;
+				const variation = random( i, j, 4 ), size = 0.7 + 0.5 * variation, lush = cover / eco.grass, tint = eco.tint;
+				matrix.makeRotationY( random( i, j, 5 ) * tau ).scale( scale.set( size, size * eco.blade, size ) );
+				matrix.setPosition( px, y - 0.018, pz );
+				color.setRGB( tint[ 0 ] * ( 0.78 + variation * 0.52 ), tint[ 1 ] * ( 0.77 + lush * 0.38 ), tint[ 2 ] * ( 0.9 + variation * 0.22 ) );
+				put( grass );
+				if ( lush < eco.blooms ) {
 
-					const index = Math.floor( random( i, j, 6 ) * 4 ) * 2;
-					put( trees[ index ] );
-					put( trees[ index + 1 ] );
-
-				} else {
-
-					put( grass );
-					if ( cover < 0.15 ) {
-
-						if ( variation < 0.42 ) color.setHex( 0xb09dff );
-						else if ( variation < 0.76 ) color.setHex( 0xffbc39 );
-						put( blooms );
-
-					}
+					if ( variation < 0.42 ) color.setHex( eco.flowers[ 0 ] );
+					else if ( variation < 0.76 ) color.setHex( eco.flowers[ 1 ] );
+					put( blooms );
 
 				}
 
@@ -231,54 +900,72 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 
 		}
 
-		if ( tree ) {
-
-			for ( const [ px, pz, index, size ] of clearing ) {
-
-				if ( ( px - x ) ** 2 + ( pz - z ) ** 2 > reach ** 2 ) continue;
-				const y = ground( px, pz, false );
-				if ( y === undefined ) continue;
-				matrix.makeRotationY( random( px, pz, 7 ) * tau ).scale( scale.setScalar( size ) );
-				matrix.setPosition( px, y - 0.17, pz );
-				color.setRGB( 1.1, 1, 0.96 );
-				put( trees[ index ] );
-				put( trees[ index + 1 ] );
-
-			}
-
-		}
-
-		for ( let k = start; k < end; k ++ ) {
-
-			const mesh = batches[ k ];
-			mesh.visible = mesh.count > 0;
-			mesh.instanceMatrix.needsUpdate = true;
-			if ( mesh.instanceColor ) mesh.instanceColor.needsUpdate = true;
-
-		}
+		finish( [ grass, blooms ] );
 
 	}
 
-	const scale = new THREE.Vector3();
-	let treeX = Infinity, treeZ = Infinity, grassX = Infinity, grassZ = Infinity;
+	const intent = batches.map( mesh => [ mesh.castShadow, mesh.receiveShadow ] );
+	let farX = Infinity, farZ = Infinity, nearX = Infinity, nearZ = Infinity;
+	let floorX = Infinity, floorZ = Infinity, grassX = Infinity, grassZ = Infinity;
+	let nearActive = false, floorActive = false, grassActive = false, primed = false, pending = false;
 	function update( x, z, altitude, time ) {
 
-		group.visible = altitude < 235;
-		if ( ! group.visible ) return;
-		breeze.value = time * 1.57;
-		observer.value.set( x, terrain.heightAt( x, z ) + altitude, z );
-		if ( ( treeX - x ) ** 2 + ( treeZ - z ) ** 2 > 16 ** 2 ) {
+		if ( ! primed ) {
 
-			rebuild( x, z, true );
-			treeX = x;
-			treeZ = z;
+			// The flight scene enables shadows on every opaque mesh after it is
+			// created. Keep them to the nearby canopy, shrubs and debris.
+			for ( let k = 0; k < batches.length; k ++ ) {
+
+				batches[ k ].castShadow = intent[ k ][ 0 ];
+				batches[ k ].receiveShadow = intent[ k ][ 1 ];
+
+			}
+
+			primed = true;
 
 		}
 
-		grass.visible = blooms.visible = altitude < 38;
-		if ( altitude < 38 && ( ( grassX - x ) ** 2 + ( grassZ - z ) ** 2 > 4 ** 2 ) ) {
+		group.visible = altitude < 590;
+		if ( altitude > 900 ) return;
+		// Plant the distant canopy from above, before any of it can rise into view.
+		if ( pending || away( farX, farZ, x, z, 36 ) ) {
 
-			rebuild( x, z, false );
+			pending = sowFar( x, z, farX === Infinity && group.visible ? Infinity : 1000 );
+			farX = x;
+			farZ = z;
+
+		}
+
+		if ( ! group.visible ) return;
+		breeze.value = time * 1.57;
+		observer.value.set( x, Math.max( terrain.heightAt( x, z ), level( x, z ) ) + altitude, z );
+		// Clear each layer once its farthest instance has sunk out of view,
+		// and replant it in full on the way back down.
+		const low = altitude < 212;
+		if ( low !== nearActive || low && away( nearX, nearZ, x, z, 16 ) ) {
+
+			sowNear( x, z, low );
+			nearActive = low;
+			nearX = x;
+			nearZ = z;
+
+		}
+
+		const shrubby = altitude < 92;
+		if ( shrubby !== floorActive || shrubby && away( floorX, floorZ, x, z, 6 ) ) {
+
+			sowUnder( x, z, shrubby );
+			floorActive = shrubby;
+			floorX = x;
+			floorZ = z;
+
+		}
+
+		const grassy = altitude < 38;
+		if ( grassy !== grassActive || grassy && away( grassX, grassZ, x, z, 4 ) ) {
+
+			sowGrass( x, z, grassy );
+			grassActive = grassy;
 			grassX = x;
 			grassZ = z;
 
@@ -289,14 +976,16 @@ export function createFlora( { scene, planet, radius, seed, terrain } ) {
 	function dispose() {
 
 		scene.remove( group );
+		const resources = new Set();
 		for ( const mesh of batches ) {
 
-			mesh.geometry.dispose();
-			mesh.material.map?.dispose();
-			mesh.material.dispose();
+			resources.add( mesh.geometry ).add( mesh.material );
+			if ( mesh.material.map ) resources.add( mesh.material.map );
 			mesh.dispose();
 
 		}
+
+		for ( const resource of resources ) resource.dispose();
 
 	}
 

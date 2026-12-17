@@ -1,7 +1,7 @@
 // CPU regression checks. Run with node test/e2e/asteria-terrain.js.
 import assert from 'node:assert/strict';
 import * as THREE from 'three/webgpu';
-import { createGeography } from '../../examples/jsm/asteria/AsteriaGeography.js';
+import { createGeography, createSurfaceNoise, createSurfaceField } from '../../examples/jsm/asteria/AsteriaGeography.js';
 import { createTerrain } from '../../examples/jsm/asteria/AsteriaTerrain.js';
 import { createWater } from '../../examples/jsm/asteria/AsteriaWater.js';
 
@@ -47,6 +47,80 @@ assert.equal( a.terrain.landingMargin( 0, 0 ), Infinity );
 assert( Math.abs( a.terrain.heightAt( - 1200, 0.001 ) - a.terrain.heightAt( - 1200, - 0.001 ) ) < 0.005 );
 assert( Math.abs( a.terrain.heightAt( 0, 0 ) - a.terrain.heightAt( 40, 32 ) ) > 0.1, 'Missing local relief' );
 b.terrain.dispose();
+
+// Compare the continuous planetary field with the samples that drive
+// the atlas. No elevation lookup may depend on the preview resolution.
+let rng = 189;
+const noise = createSurfaceNoise( Float32Array.from( { length: 8192 }, () => ( rng = ( Math.imul( rng, 1664525 ) + 1013904223 ) >>> 0 ) / 4294967296 ) );
+const paint = {};
+const point = new THREE.Vector3( 0.75, 0.23, 0.31 ).normalize();
+for ( const kind of [ 'earth', 'ocean', 'rock', 'desert', 'cloud', 'ice', 'lava', 'gas', 'neptune' ] ) {
+
+	const sample = createSurfaceField( noise, kind, 1.73, 0.5 );
+	const expected = sample( point.x, point.y, point.z, paint );
+	assert( Number.isFinite( expected ) );
+	assert.equal( expected, sample( point.x, point.y, point.z ) );
+	if ( kind === 'gas' || kind === 'neptune' ) {
+
+		assert.equal( expected, 0 );
+		continue;
+
+	}
+
+	const body = { ...planet, surface: kind };
+	const quaternion = new THREE.Quaternion().setFromUnitVectors( point, up );
+	for ( const width of [ 16, 512 ] ) {
+
+		const reference = { width, height: width / 2, sampleSurface: sample, mask: new Uint8Array( width * width * 2 ) };
+		const geography = createGeography( { planet: body, radius, globe: { quaternion }, albedo: { userData: { geography: { reference } } } } );
+		const first = geography.heightAt( 0, 0 );
+		geography.uvAt( 30000, 15000, new THREE.Vector2() );
+		assert.equal( first, geography.heightAt( 0, 0 ) );
+		if ( kind === 'ocean' && expected < - 36 ) assert( first < 0 );
+		else assert( Math.abs( first - expected ) < 1e-6, 'Surface diverged from orbit on ' + kind );
+
+	}
+
+}
+
+// An infinitesimal change at the waterline must not create a cliff.
+createSurfaceField( noise, 'earth', 1.73, 0.5 )( point.x, point.y, point.z, paint );
+for ( const delta of [ - 1e-8, 0, 1e-8 ] ) {
+
+	const sample = createSurfaceField( noise, 'earth', 1.73, paint.height - delta );
+	const h = sample( point.x, point.y, point.z );
+	assert( Math.sign( h ) === Math.sign( delta ) && Math.abs( h ) < 0.001 );
+
+}
+
+// The landform changes with the class of planet. It stays fixed when the
+// same site is approached from a different compass heading.
+const profiles = new Set();
+for ( const kind of [ 'rock', 'ice', 'lava', 'earth', 'desert' ] ) {
+
+	const body = { ...planet, surface: kind };
+	const first = frame( new THREE.Quaternion(), true, body );
+	const turned = frame( new THREE.Quaternion().setFromAxisAngle( up, Math.PI / 2 ), true, body );
+	const heights = [];
+	for ( let i = 0; i < 40; i ++ ) {
+
+		const x = 1250 * i, z = 73 * i;
+		const h = seaHeight( first.terrain, x, z );
+		assert( Math.abs( h - seaHeight( turned.terrain, z, - x ) ) < 1e-5 );
+		const biome = first.terrain.biomeAt( x, z );
+		assert( biome && biome === first.terrain.biomeAt( x, z ) );
+		heights.push( Math.round( h ) );
+
+	}
+
+	assert( Math.max( ...heights ) - Math.min( ...heights ) > 20, 'Flat relief on ' + kind );
+	profiles.add( heights.join() );
+	first.terrain.dispose();
+	turned.terrain.dispose();
+
+}
+
+assert.equal( profiles.size, 5, 'Landforms differ only by colour' );
 
 // Opposite meridians once formed a 160 m cliff across a 4 cm step.
 // Vary both polar rows so a constant test map cannot mask the discontinuity.
@@ -136,6 +210,29 @@ checkSeams( 0, 0, 80000 );
 assert( tintAtOrigin > 0.7, 'Missing orbital albedo at the landing point' );
 checkSeams( 184.5, - 333.8, 901 );
 checkSeams( 36000, 52000, 1600 );
+
+// Reused rows and columns must be identical to an uncached rebuild,
+// including the one-sided derivatives on the old and new perimeters.
+for ( const [ x, z ] of [[ 36048, 51960 ], [ 36000, 52000 ]] ) {
+
+	checkSeams( x, z, 1600 );
+	const fresh = frame( new THREE.Quaternion() );
+	fresh.terrain.update( x, z, 1600 );
+	const comparison = fresh.grids.filter( grid => grid.visible );
+	const grids = activeGrids();
+	for ( let i = 0; i < grids.length; i ++ ) {
+
+		for ( const [ name, attribute ] of Object.entries( grids[ i ].attributes ) ) {
+
+			assert.deepEqual( attribute.array, comparison[ i ].geometry.attributes[ name ].array, 'Retained ' + name );
+
+		}
+
+	}
+
+	fresh.terrain.dispose();
+
+}
 
 // Compare a real mesh intersection on either side of a level retiring.
 // Odd half-grid vertices must already lie on the coarser triangle.

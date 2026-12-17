@@ -106,7 +106,7 @@ fn coastalCloudShell(ray:vec3f, up:vec3f, state:vec4f, weather:vec4f) -> vec3f {
 
 const vapour = wgslFn( `
 fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state:vec4f, weather:vec4f,
-	cloud:texture_3d<f32>, cloudSampler:sampler) -> vec4f {
+	cloud:texture_3d<f32>, cloudSampler:sampler, basis:mat3x3f, atlas:texture_2d<f32>, atlasSampler:sampler, influence:f32) -> vec4f {
 	let d = normalize(ray);
 	let mu = dot(up,d);
 	let h = max(0.0,state.x);
@@ -145,6 +145,14 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 	var lit = vec3f(0.0);
 	let fine = 1.0-smoothstep(26000.0,120000.0,first);
 	if(upper>0.0 && span>0.0 && reach>0.0 && groundMask>0.0){
+		// Evaluate the planet's orbital weather once on the centre ray
+		// through the deck. Retain local wind and turbulence in the volume.
+		let mid = eye + d*(first+span*0.5) + vec3f(0.0,radius,0.0);
+		let q = normalize(basis*mid);
+		let east = select(q.x,1.0,abs(q.x)+abs(q.z)<0.000001);
+		let uv = vec2f(0.5-atan2(q.z,east)*0.15915494,0.5+asin(clamp(q.y,-1.0,1.0))*0.31830989);
+		let frontCover = textureSampleLevel(atlas,atlasSampler,uv,0.0).b;
+		let bias = (frontCover-0.27)*influence*(1.0-0.78*storm);
 		let ds = span/11.0;
 		let fade = rangeFade*groundMask*reach;
 		let density = 0.0025+0.0038*storm;
@@ -162,7 +170,7 @@ fn coastalVapour(ray:vec3f, up:vec3f, sun:vec3f, eye:vec3f, horizon:vec3f, state
 			let detail = textureSampleLevel(cloud,cloudSampler,coord.zxy*3.83+vec3f(0.2,0.6,0.7),0.0).r;
 			let low = smoothstep(0.0,0.18,u);
 			let envelope = low*(1.0-smoothstep(0.37,1.0,u));
-			let body = broad*0.75+detail*0.25+0.29*storm+cover+0.69*front-0.24*(1.0-envelope);
+			let body = broad*0.75+detail*0.25+0.29*storm+cover+bias+0.57*front-0.24*(1.0-envelope);
 			if(body>0.13 && envelope>0.0){
 				let erosion = textureSampleLevel(cloud,cloudSampler,coord.yzx*14.71+vec3f(0.31),0.0).r;
 				let f = smoothstep(0.405,0.71,body+0.19*fine*(erosion-0.5))*envelope;
@@ -322,7 +330,7 @@ function plankton( water, eye, random ) {
 
 }
 
-export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera } ) {
+export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera, globe: planetMesh, mask } ) {
 
 	let s = seed >>> 0;
 	const random = () => ( s = ( Math.imul( s, 1664525 ) + 1013904223 ) >>> 0 ) / 4294967296;
@@ -394,7 +402,12 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 		const volume = texture3D( field );
 		const shell = cloudShell( positionGeometry, up, state, weather );
 		m.positionNode = shell;
-		m.colorNode = vapour( varying( shell ), up, sunDir, eye, haze, state, weather, volume, volume );
+		// Use the live texture node so an orbital map promotion reaches
+		// both renderers. The transform is fixed for this tangent frame.
+		const transform = new THREE.Matrix4().makeRotationFromQuaternion( planetMesh.quaternion ).transpose();
+		const basis = uniform( new THREE.Matrix3().setFromMatrix4( transform ) );
+		const influence = uniform( wet ? 0.52 : 0 );
+		m.colorNode = vapour( varying( shell ), up, sunDir, eye, haze, state, weather, volume, volume, basis, mask, mask, influence );
 		clouds = add( new THREE.Mesh( new THREE.SphereGeometry( 1, 80, 56 ), m ), 50 );
 		clouds.name = 'Cumulus and cirrus';
 		if ( wet ) rain = add( rainfall( weather, eye, random ), 51 );
@@ -446,7 +459,7 @@ export function createSky( { scene, planet, radius, seed, sun, sunRadius, camera
 		const localStorm = storm * airWeight * ( 1 - smooth( h, 1700, 4700 ) );
 		const phase = time - 9 * Math.floor( time / 9 );
 		const flash = localStorm * Math.exp( - ( ( phase - 2.8 ) ** 2 ) * 45 );
-		const cover = kind === 'cloud' ? 0.17 : mode === 'clear' ? - 0.41 : - 0.076;
+		const cover = kind === 'cloud' ? 0.17 : mode === 'clear' ? - 0.84 : - 0.076;
 		state.value.x = h;
 		weather.value.set( storm * airWeight, flash, time, cover );
 		haze.value.copy( pale ).lerp( stormTint, localStorm );

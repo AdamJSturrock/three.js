@@ -770,6 +770,7 @@
 			import { createHologram } from 'three/addons/asteria/AsteriaHologram.js';
 			import { createPlanetScanner } from 'three/addons/asteria/AsteriaScanner.js';
 			import { createOrbitMap } from 'three/addons/asteria/AsteriaOrbitMap.js';
+			import { createSurfaceNoise, createSurfaceField } from 'three/addons/asteria/AsteriaGeography.js';
 			import { createFlight, canLand } from 'three/addons/asteria/AsteriaFlight.js';
 			import { createFlightAudio } from 'three/addons/asteria/AsteriaSound.js';
 			import {
@@ -5973,15 +5974,14 @@
 				const nightBelt = blend( tint, cold ? 0x0c1e60 : 0x5a2313, 0.56 );
 				const daylight = blend( tint, cold ? 0xb5f8ff : 0xfff7df, 0.66 );
 
+				const noise = createSurfaceNoise( lattice );
+				const sampleSurface = isSol ? null : createSurfaceField( noise, kind, frequency, seaLevel );
+				const paintSample = {};
+
 				function alien( x, y, z, pole, k, m ) {
 
-					const a = noise( x * frequency, y * frequency, z * frequency );
-					const b = noise( z * 4 - y, x * 4 + a, y * 4 + z );
-					const p = x + ( b - 0.5 ) * 0.21, q = y + ( a - 0.5 ) * 0.29;
-					const c = noise( p * 9, q * 9, z * 9 );
-					const d = noise( ( q - z ) * 17, p * 26 + c, ( q + z ) * 17 );
-					const grit = noise( x * 73 + d, y * 73, z * 73 ) - 0.5;
-					const terrain = a * 0.47 + b * 0.25 + c * 0.17 + d * 0.11 + grit * 0.051;
+					surface[ k / 4 ] = sampleSurface( x, y, z, paintSample );
+					const { a, b, c, d, grit, terrain, height, peaks, joins } = paintSample;
 					let base = tint, light = 1, cloud = 0;
 					let ocean = 0, glow = 0, relief = 0;
 
@@ -6009,16 +6009,12 @@
 
 					} else {
 
-						const ridge = 1 - Math.abs( 2 * noise( p * 14 + d, q * 14, z * 14 ) - 1 );
-						const peaks = ridge * ridge * ridge * ( 0.66 + 0.34 * d );
-						const height = terrain + 0.044 * peaks;
 						const rough = ( d - 0.5 ) * 0.18 + grit * 0.16;
 						relief = height + peaks * 0.12 + grit * 0.05;
 
 						if ( water ) {
 
 							const above = height - seaLevel;
-							surface[ k / 4 ] = above < 0 ? Math.min( - 1, above * 23500 ) : Math.max( 1, above * 12300 + peaks * 1650 );
 							ocean = clamp01( 0.5 - above * 120 );
 							const beach = clamp01( 1 - Math.abs( above ) * 48 );
 							const drought = clamp01( ( 0.16 - Math.abs( pole - 0.42 ) ) * 7 + ( b - 0.5 ) * 1.6 );
@@ -6037,14 +6033,13 @@
 							cloud = clamp01( ( weather - 0.526 ) * 3.76 ) * 0.92;
 							const snow = clamp01( ( pole - cap + ( c - 0.5 ) * 0.11 ) * 31 + 0.3 );
 							base = blend( base, 0xe0f0ff, Math.max( snow, clamp01( ( relief - 0.836 ) * 13 ) * ( 1 - ocean ) ) );
-							ocean *= ( 1 - snow ) * ( 1 - cloud );
-							relief = Math.max( height + 0.12 * peaks - seaLevel, 0 ) * ( 1 - cloud );
+							ocean *= 1 - snow;
+							relief = Math.max( height + 0.12 * peaks - seaLevel, 0 );
 
 						} else if ( lava || ice ) {
 
 							// Warped, branching fractures with a wider halo and
 							// a narrow luminous or blue glacial seam down the middle.
-							const joins = Math.abs( b * 0.59 + c * 0.28 + d * 0.13 + grit * 0.026 - 0.5 );
 							const seam = clamp01( 1 - joins * 56 );
 							const halo = clamp01( 1 - joins * 14 );
 							if ( lava ) {
@@ -6079,7 +6074,9 @@
 
 					}
 
-					if ( ! water && ! atmosphere ) surface[ k / 4 ] = 120 + relief * 5250;
+					// Keep the surface, including ocean specularity, intact below the weather.
+					mask[ m + 2 ] = cloud * 255;
+					if ( water ) cloud = 0;
 					const gain = light * ( 1 - cloud );
 					pixels[ k ] = ( base >> 16 ) * gain + cloud * 244;
 					pixels[ k + 1 ] = ( base >> 8 & 255 ) * gain + cloud * 249;
@@ -6087,27 +6084,7 @@
 					pixels[ k + 3 ] = 255;
 					mask[ m ] = ocean * 255;
 					mask[ m + 1 ] = glow * 255;
-					mask[ m + 2 ] = cloud * 255;
 					mask[ m + 3 ] = clamp01( relief ) * 255;
-
-				}
-
-				function sample( i, t ) {
-
-					return lattice[ i & 8191 ] * ( 1 - t ) + lattice[ i + 1 & 8191 ] * t;
-
-				}
-
-				function noise( x, y, z ) {
-
-					const a = Math.floor( x ), b = Math.floor( y ), c = Math.floor( z );
-					x -= a; y -= b; z -= c;
-					x *= x * ( 3 - 2 * x );
-					y *= y * ( 3 - 2 * y );
-					z *= z * ( 3 - 2 * z );
-					const i = a + 53 * b + 487 * c;
-					return ( sample( i, x ) * ( 1 - y ) + sample( i + 53, x ) * y ) * ( 1 - z ) +
-						( sample( i + 487, x ) * ( 1 - y ) + sample( i + 540, x ) * y ) * z;
 
 				}
 
@@ -6215,7 +6192,7 @@
 								const storm = noise( wx * 7 + b, y * 19 + a, wz * 7 + c );
 								const cirrus = noise( wx * 37 + c, y * 81 + b, wz * 37 - d );
 								const veil = detailed ? noise( wx * 167, y * 290 + cirrus, wz * 167 ) : 0.5;
-								cloud = clamp01( ( storm * 0.45 + c * 0.23 + d * 0.12 + cirrus * 0.14 + veil * 0.06 - 0.525 ) * 3.85 ) * 0.9;
+								cloud = clamp01( ( storm * 0.45 + c * 0.23 + d * 0.12 + cirrus * 0.14 + veil * 0.06 - 0.441 ) * 3.35 );
 								if ( ! atlas && ( pole + c * 0.046 > ( y < 0 ? 0.949 : 0.995 ) || ( land && y > 0.88 && z > 0 ) ) ) cloud = 0.93;
 								if ( readElevation ) {
 
@@ -6341,9 +6318,10 @@
 					oceanMask.magFilter = THREE.LinearFilter;
 					oceanMask.needsUpdate = true;
 					map.userData.oceanMask = oceanMask;
-					const reference = { width: w, height: h, surface, pixels, mask };
-					const ground = earthAtlas.ground.pixels ? earthAtlas.ground : { width: w, height: h, pixels };
-					map.userData.geography = { surface, pixels, elevation, ground: earth ? ground : null, reference };
+					const reference = { width: w, height: h, surface, pixels, mask, sampleSurface };
+					// Keep the shared object while the atlas decodes. Terrain selects
+					// its fallback after reliefReady(), never on the overview frame.
+					map.userData.geography = { surface, pixels, elevation, ground: earth ? earthAtlas.ground : null, reference };
 					map.anisotropy = oceanMask.anisotropy = compact ? 2 : earth ? 8 : 4;
 
 					if ( atlas && earthAtlas.night.naturalWidth > 0 ) {
@@ -6888,7 +6866,7 @@
 
 			// Project three scales of filtered detail onto the sphere itself.
 			// Each octave uses a different basis, avoiding a seam at the meridian.
-			function orbitalDetail( planet, mask, light ) {
+			function orbitalDetail( planet ) {
 
 				const gas = [ 'gas', 'neptune', 'cloud' ].includes( planet.surface );
 				const n = positionGeometry.normalize();
@@ -6896,34 +6874,27 @@
 				const shift = ( planet.seed & 65535 ) / 65536;
 				const folds = texture( noiseMap, p.xy.add( p.z.mul( vec2( 0.61, - 0.43 ) ) ).mul( 5.7 ).add( shift ) ).r;
 				const grain = texture( noiseMap, p.yz.add( p.x.mul( vec2( - 0.71, 0.33 ) ) ).mul( 29.1 ).add( shift ) ).r;
-				const fine = texture( noiseMap, p.zx.add( p.y.mul( vec2( 0.36, - 0.81 ) ) ).mul( 147.3 ).sub( shift ) ).r;
-				let shade = float( 0 );
-
-				if ( planet.surface === 'earth' || planet.surface === 'ocean' ) {
-
-					// Offset along the projected sunlight to cast cloud shadows.
-					const latitude = n.xz.dot( n.xz ).max( 0.035 );
-					const mu = n.dot( light );
-					const east = n.z.mul( light.x ).sub( n.x.mul( light.z ) ).div( latitude );
-					const north = light.y.sub( mu.mul( n.y ) ).mul( 2 ).div( latitude.sqrt() );
-					const offset = vec2( east, north ).mul( 0.00029 ).div( mu.max( 0.14 ) );
-					shade = mask.sample( uv().add( offset ) ).b;
-
-				}
-
-				return vec4( folds, grain, fine, shade );
+				// Zonal shear in thick atmospheres curls narrow streaks around the larger eddies.
+				const drift = gas ? vec2( folds.mul( 0.78 ), grain.sub( 0.5 ).mul( 0.64 ) ) : vec2( 0 );
+				const fine = texture( noiseMap, p.zx.add( p.y.mul( vec2( 0.36, - 0.81 ) ) ).mul( 147.3 ).add( drift ).sub( shift ) ).r;
+				return vec4( folds, grain, fine, 0 );
 
 			}
 
-			// Intersect the view and sunlight with the same cloud deck 5 km up.
-			// Project the coarse weather map in UV space, then erode its edges
-			// in planet coordinates so fine cloud structure follows the globe.
-			function earthCloudCover( n, direction, mask ) {
+			// View and sun rays cross the same two shells. Keep all erosion in
+			// planet space so clouds and their shadows survive a camera turn.
+			function cloudCover( n, direction, mask, radius, compact ) {
 
 				const mu = n.dot( direction ).max( 0 );
-				const shell = ( 1 + 5 / 6371 ) ** 2 - 1;
-				const distance = float( shell ).div( mu.mul( mu ).add( shell ).sqrt().add( mu ) );
-				const q = n.add( direction.mul( distance ) ).normalize();
+				const pierce = height => {
+
+					const shell = ( 1 + height / radius ) ** 2 - 1;
+					const distance = float( shell ).div( mu.mul( mu ).add( shell ).sqrt().add( mu ) );
+					return n.add( direction.mul( distance ) ).normalize();
+
+				};
+
+				const q = pierce( 4.2 );
 				const latitude = n.xz.dot( n.xz ).max( 0.001 );
 				const east = n.z.mul( q.x ).sub( n.x.mul( q.z ) ).div( latitude );
 				const north = q.y.sub( n.y ).mul( 2 ).div( latitude.sqrt() );
@@ -6931,8 +6902,16 @@
 				const flow = texture( noiseMap, q.xy.add( q.z.mul( vec2( 0.53, - 0.73 ) ) ).mul( 19 ) ).r.sub( 0.5 );
 				const billow = texture( noiseMap, q.yz.add( q.x.mul( vec2( 0.47, 0.83 ) ) ).mul( 88 ).add( flow.mul( 0.46 ) ) ).r.sub( 0.5 );
 				const wisps = texture( noiseMap, q.zx.add( q.y.mul( vec2( - 0.85, 0.37 ) ) ).mul( 427 ).add( billow.mul( 0.38 ) ) ).r.sub( 0.5 );
-				const density = cover.add( flow.mul( 0.67 ) ).add( billow.mul( 0.84 ) ).add( wisps.mul( 0.51 ) );
-				return smoothstep( 0.07, 0.76, density ).mul( mix( 0.28, 1, smoothstep( 0, 0.31, cover ) ) );
+				const density = cover.add( flow.mul( 0.65 ) ).add( billow.mul( 0.85 ) ).add( wisps.mul( 0.66 ) );
+				const low = smoothstep( 0.09, 0.69, density ).mul( mix( 0.22, 1, smoothstep( 0, 0.27, cover ) ) );
+				if ( compact ) return low;
+
+				const high = pierce( 11 );
+				const wind = high.xy.add( high.z.mul( vec2( 0.74, - 0.26 ) ) );
+				const curl = texture( noiseMap, wind.mul( vec2( 8, 21 ) ) ).r;
+				const cirrus = texture( noiseMap, wind.mul( vec2( 53, 248 ) ).add( curl.mul( 2.5 ) ) ).r;
+				const veil = smoothstep( 0.49, 0.86, cirrus ).mul( smoothstep( 0.35, 0.73, curl ) ).mul( 0.44 );
+				return low.add( low.oneMinus().mul( veil ) );
 
 			}
 
@@ -6957,7 +6936,7 @@
 
 			const planetSurface = wgslFn( `
 			fn planetSurface(point: vec3f, eye: vec3f, light: vec3f, sunlight: vec3f, air: vec4f,
-					albedo: vec3f, detail: vec4f, cities: f32, opacity: f32, grain: vec4f, earth: f32) -> vec3f {
+					albedo: vec3f, detail: vec4f, cities: f32, opacity: f32, grain: vec4f, wet: f32) -> vec3f {
 
 				let n = normalize(point);
 				let v = normalize(eye - n);
@@ -6978,34 +6957,44 @@
 				let area = dot(sx,rx);
 				let textureDetail = grain.xyz - vec3f(0.5);
 				let flecks = dot(textureDetail, vec3f(0.38,0.24,0.12));
-				let ground = smoothstep(0.0,0.035,detail.a) * (1.0-detail.r) * (1.0-detail.b);
-				let height = detail.a + ground * dot(textureDetail,vec3f(0.046,0.009,0.0018)) + mix(0.12,0.025,earth)*detail.b;
+				let ground = smoothstep(0.0,0.035,detail.a) * (1.0-detail.r);
+				let height = detail.a + ground * dot(textureDetail,vec3f(0.071,0.014,0.0028)) + 0.12*(1.0-wet)*detail.b;
 				let slope = rx * dpdx(height) + ry * dpdy(height);
-				let relief = slope * (0.0031 * sign(area) / max(abs(area),0.00000000001));
+				let relief = slope * (0.0046 * sign(area) / max(abs(area),0.00000000001));
 				let rock = normalize(n - relief * (1.0-detail.r) * (1.0-0.72*detail.b) / (1.0 + length(relief)));
 				let daylight = smoothstep(-0.045,0.09,mu);
 				let direct = max(0.0,dot(rock,light)) * daylight * shadow;
 				let terminator = exp(-abs(mu)*8.0) * air.a;
 				let sunTint = sunlight * mix(vec3f(1.0),vec3f(1.0,0.54,0.28),terminator);
 				let ambient = vec3f(0.042,0.064,0.106) * (0.64 + 0.36*viewCos);
-				let shadowCloud = 1.0 - 0.48*max(0.0, grain.w-detail.b);
+				let shadowCloud = 1.0 - 0.62*grain.w;
 				let contrast = (1.0 - detail.r) * (0.54 + 0.28*ground + 0.42*detail.b);
-				let pigment = albedo * (1.0 + flecks*contrast);
+				let pigment = albedo * (1.0 + flecks*contrast) + wet*detail.r*vec3f(0.005,0.010,0.018);
 				var radiance = pigment * (ambient + sunTint * (5.25*direct*shadowCloud));
 
-				// Specular glint on exposed water, masked by clouds in the data map.
+				// Shade the sea first. Only the part visible through the clouds glints.
 				let glint = max(0.0,dot(reflect(-light,n),v));
 				let fresnel = 0.026 + 0.35 * pow(1.0-viewCos,5.0);
 				let water = fresnel * (94.0*pow(glint,130.0) + 5.0*pow(glint,18.0));
 				radiance += sunTint * water * detail.r * daylight * shadow * shadowCloud * (1.0+flecks);
+
+				// Shade cloud tops independently of the rocks or water underneath.
+				// Forward scattering brightens thin sunlit edges near the limb.
+				let cloudLight = smoothstep(-0.075,0.08,mu) * (0.26 + 0.74*max(mu,0.0)) * shadow;
+				let thickness = detail.b*detail.b;
+				let silver = 0.4*pow(max(dot(-v,light),0.0),6.0) * (1.0-thickness);
+				let deck = mix(vec3f(0.39,0.51,0.70),vec3f(0.98,0.99,1.0),detail.b);
+				let cloud = deck * (ambient + sunTint * cloudLight * (3.45 + silver + flecks));
+				radiance = mix(radiance,cloud,wet * (0.22*detail.b + 0.78*thickness));
 
 				// A warm twilight belt and a cooler, longer path through the limb.
 				let dusk = smoothstep(-0.24,0.18,mu);
 				let path = pow(1.0-viewCos,3.1);
 				let haze = air.a * (0.17 + 2.15*path) * dusk * shadow;
 				// Scattering washes out distant ground and cloud contrast along the limb.
-				radiance *= 1.0 - earth * 0.78 * path;
-				radiance += air.rgb * sunlight * haze;
+				radiance *= 1.0 - wet * 0.78 * path;
+				let rim = wet * pow(1.0-viewCos,8.0);
+				radiance += mix(air.rgb,vec3f(0.72,0.90,1.0),rim) * sunlight * haze * (1.0 + 1.55*rim);
 				radiance += vec3f(0.52,0.115,0.027) * terminator * (0.23+path);
 				radiance += vec3f(2.4,1.10,0.36) * cities * (1.0-detail.b) * (1.0-smoothstep(-0.24,0.03,mu));
 				radiance += vec3f(5.8,0.71,0.084) * detail.g;
@@ -7026,7 +7015,9 @@
 				let tint = mix(vec3f(1.0,0.24,0.07),air.rgb,smoothstep(-0.15,0.18,cosine));
 				// The ground atmosphere takes over inside the limb shell.
 				let outside = smoothstep(1.018,1.064,length(eye));
-				return tint * air.a * brightness * scatter * 1.46 * outside;
+				let blue = smoothstep(0.12,0.57,air.b-air.r);
+				let rim = blue * brightness * smoothstep(-0.08,0.22,cosine);
+				return mix(tint,vec3f(0.72,0.90,1.0),rim) * air.a * brightness * scatter * (1.46 + 4.1*rim) * outside;
 
 			}
 			` );
@@ -7280,19 +7271,25 @@
 						planet.surface === 'cloud' ? 0xffdfad : planet.surface === 'gas' ? 0xffe5bf : 0x66b8ff );
 					const air = uniform( new THREE.Vector4( haze.r, haze.g, haze.b, atmosphere ) );
 					const opacity = float( planet.rings ? planet.ringOpacity ?? 0.85 : 0 );
-					let pigment = albedo.rgb, detail = mask, grain = orbitalDetail( planet, mask, localLight ), cities = float( 0 );
+					const pigment = albedo.rgb;
+					let detail = mask, grain = orbitalDetail( planet ), cities = float( 0 );
 
-					if ( night ) {
+					const weather = planet.surface === 'earth' || planet.surface === 'ocean';
+					if ( weather ) {
 
 						const n = positionGeometry.normalize();
 						const view = localEye.sub( n ).normalize();
-						// Fade into the volumetric weather in the lower atmosphere.
-						const weight = smoothstep( 1 + 55 / 6371, 1 + 210 / 6371, localEye.length() );
-						const clouds = earthCloudCover( n, view, mask ).mul( weight );
-						const shade = earthCloudCover( n, localLight, mask ).mul( weight );
-						pigment = mix( pigment, vec3( 0.83, 0.9, 1 ), clouds.mul( clouds ) );
-						detail = vec4( mask.r.mul( clouds.oneMinus() ), mask.g, clouds, mask.a );
+						const radius = 6371 * planet.radius;
+						const compact = matchMedia( '(pointer: coarse)' ).matches || innerWidth < 800;
+						const weight = smoothstep( 1 + 55 / radius, 1 + 210 / radius, localEye.length() );
+						const clouds = cloudCover( n, view, mask, radius, compact ).mul( weight );
+						const shade = cloudCover( n, localLight, mask, radius, compact ).mul( weight );
+						detail = vec4( mask.rg, clouds, mask.a );
 						grain = vec4( grain.xyz, shade );
+
+					}
+
+					if ( night ) {
 
 						const ward = texture( noiseMap, uv().mul( vec2( 354, 177 ) ) ).r;
 						const district = texture( noiseMap, uv().mul( vec2( 1824, 912 ) ).add( vec2( ward, grain.z ).mul( 1.6 ) ) ).r;
@@ -7302,7 +7299,7 @@
 					}
 
 					material.colorNode = planetSurface( positionGeometry, localEye, localLight, starlight, air,
-						pigment, detail, cities, opacity, grain, float( night ? 1 : 0 ) );
+						pigment, detail, cities, opacity, grain, float( weather ? 1 : 0 ) );
 					const mesh = new THREE.Mesh( sphere, material );
 					mesh.rotation.order = 'ZYX';
 					mesh.rotation.z = planet.tilt ?? ( planet.seed % 70 * 0.01 );

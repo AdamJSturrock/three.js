@@ -1,6 +1,96 @@
 import * as THREE from 'three/webgpu';
 import { ImprovedNoise } from '../math/ImprovedNoise.js';
 
+// Sample the same planet-fixed field for the atlas and a landing. Keep
+// just the lattice and planet parameters alive, never the paint canvas.
+export function createSurfaceNoise( lattice ) {
+
+	function sample( i, t ) {
+
+		return lattice[ i & 8191 ] * ( 1 - t ) + lattice[ i + 1 & 8191 ] * t;
+
+	}
+
+	function noise( x, y, z ) {
+
+		const a = Math.floor( x ), b = Math.floor( y ), c = Math.floor( z );
+		x -= a; y -= b; z -= c;
+		x *= x * ( 3 - 2 * x );
+		y *= y * ( 3 - 2 * y );
+		z *= z * ( 3 - 2 * z );
+		const i = a + 53 * b + 487 * c;
+		return ( sample( i, x ) * ( 1 - y ) + sample( i + 53, x ) * y ) * ( 1 - z ) +
+			( sample( i + 487, x ) * ( 1 - y ) + sample( i + 540, x ) * y ) * z;
+
+	}
+
+	return noise;
+
+}
+
+export function createSurfaceField( noise, kind, frequency, seaLevel ) {
+
+	const water = kind === 'earth' || kind === 'ocean';
+	const fractured = kind === 'ice' || kind === 'lava';
+	const gas = kind === 'gas' || kind === 'neptune';
+
+	// The baker reuses one record for colouring. Collision needs only metres.
+	return function sample( x, y, z, paint ) {
+
+		const a = noise( x * frequency, y * frequency, z * frequency );
+		const b = noise( z * 4 - y, x * 4 + a, y * 4 + z );
+		const p = x + ( b - 0.5 ) * 0.21, q = y + ( a - 0.5 ) * 0.29;
+		const c = noise( p * 9, q * 9, z * 9 );
+		const d = noise( ( q - z ) * 17, p * 26 + c, ( q + z ) * 17 );
+		const grit = noise( x * 73 + d, y * 73, z * 73 ) - 0.5;
+		const terrain = a * 0.47 + b * 0.25 + c * 0.17 + d * 0.11 + grit * 0.051;
+		if ( paint ) {
+
+			paint.a = a;
+			paint.b = b;
+			paint.c = c;
+			paint.d = d;
+			paint.grit = grit;
+			paint.terrain = terrain;
+
+		}
+
+		if ( gas ) return 0;
+		const ridge = 1 - Math.abs( 2 * noise( p * 14 + d, q * 14, z * 14 ) - 1 );
+		const peaks = ridge * ridge * ridge * ( 0.66 + 0.34 * d );
+		const height = terrain + 0.044 * peaks;
+		if ( paint ) {
+
+			paint.height = height;
+			paint.peaks = peaks;
+
+		}
+
+		if ( water ) {
+
+			// Grow coastal ridges inland. The first metre above the waterline
+			// must never jump straight to the full height of a mountain.
+			const above = height - seaLevel;
+			if ( above <= 0 ) return above * 23500;
+			return above * 12300 + peaks * 1650 * THREE.MathUtils.smoothstep( above, 0, 0.065 );
+
+		}
+
+		let relief = height + peaks * 0.12 + grit * 0.05;
+		if ( fractured ) {
+
+			const joins = Math.abs( b * 0.59 + c * 0.28 + d * 0.13 + grit * 0.026 - 0.5 );
+			if ( paint ) paint.joins = joins;
+			relief *= 1 - Math.max( 0, 1 - joins * 14 ) * 0.23;
+
+		}
+
+		return 120 + relief * 5250;
+
+	};
+
+}
+
 // Invert the *rebased* globe orientation, including orbital spin and tilt.
 // Tangent coordinates are metres on the same curved surface used for contact.
 export function createGeography( { planet, radius, globe, albedo } ) {
@@ -43,6 +133,7 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 	// field on the sphere so a shelf survives re-entry, spin and map seams.
 	const ocean = planet.surface === 'ocean' && ! relief;
 	const floor = new THREE.Vector3();
+	const fieldPoint = new THREE.Vector3();
 	const ridges = ocean ? new ImprovedNoise() : null;
 	const ox = ( planet.seed & 1023 ) / 4;
 	const oy = ( planet.seed >>> 10 & 1023 ) / 4;
@@ -86,6 +177,7 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 			lastZ = z;
 			uvAt( x, z, uv );
 			if ( ocean ) floor.copy( normal ).multiplyScalar( radius );
+			if ( preview.sampleSurface ) fieldPoint.copy( normal );
 
 		} else if ( width === lastWidth && height === lastHeight ) return;
 		lastWidth = width;
@@ -177,7 +269,10 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 		}
 
 		locate( x, z, preview );
-		const h = polarHeight( interpolate( elevation( a ), elevation( b ), elevation( c ), elevation( d ) ), preview );
+		// On a generated world we know the continuous function between
+		// texels. Landing on a small island must work at any atlas resolution.
+		const h = preview.sampleSurface ? preview.sampleSurface( fieldPoint.x, fieldPoint.y, fieldPoint.z ) :
+			polarHeight( interpolate( elevation( a ), elevation( b ), elevation( c ), elevation( d ) ), preview );
 		return ocean && h < - 36 ? - bathymetry( - h ) : h;
 
 	}
@@ -194,7 +289,7 @@ export function createGeography( { planet, radius, globe, albedo } ) {
 		const offset = slot * 3;
 		if ( keys[ slot ] !== i ) {
 
-			const cloud = ground === preview ? Math.min( 0.93, mask[ maskOffset( i ) + 2 ] / 255 ) : 0;
+			const cloud = ground === preview && planet.surface !== 'earth' && planet.surface !== 'ocean' ? Math.min( 0.93, mask[ maskOffset( i ) + 2 ] / 255 ) : 0;
 			const gain = 1 / ( 255 * ( 1 - cloud ) );
 			tintColor.setRGB(
 				clamp( ( pixels[ i * 4 ] - cloud * 244 ) * gain, 0, 1 ),

@@ -103,3 +103,19 @@ assert( lights.pick( centre ) === moon );
 update( 1, 0 );
 assert.equal( geometry.drawRange.count, 0 );
 assert( lights.pick( centre ) === null );
+
+// A lit horizon changes the meter even with the planet's centre off
+// screen. Looking straight up, or crossing onto the night side, restores it.
+function daylightExposure( side, away = false ) {
+
+	camera.position.set( 1 + side * ( EARTH_RADIUS_KM + 450 ) / AU_KM, 0, 0 );
+	const pitch = away ? - 0.34 : 0.41;
+	camera.lookAt( camera.position.x - side * pitch, 0, - 1 );
+	return lights.update( camera, renderer, 1, 5 );
+
+}
+
+const horizon = daylightExposure( - 1 );
+assert( horizon < 0.3 );
+assert( daylightExposure( 1 ) > 0.9 );
+assert( daylightExposure( - 1, true ) > 0.9 );

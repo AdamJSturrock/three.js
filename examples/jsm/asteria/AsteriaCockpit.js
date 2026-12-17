@@ -227,12 +227,15 @@ function instrumentDeck( frame, display ) {
 
 	const black = 0x070b11, graphite = 0x1e2936, steel = 0x445568, satin = 0x8294a2;
 	const teal = 0x215066, cyan = 0x83fff3, amber = 0xffaa53;
+	const alloy = 0xbb8855, lamp = 0xffc382, reflection = 0x695345;
 
 	return function build( width ) {
 
 		const xyz = [], colors = [], indices = [];
 		const col = new THREE.Color(), p = new THREE.Vector3();
 		const origin = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3(), front = new THREE.Vector3();
+		const normal = new THREE.Vector3(), ray = new THREE.Vector3(), aperture = new THREE.Vector3( 0, 0.3, - 1.15 );
+		const glow = new THREE.Color( lamp );
 
 		// Local mounting plane of each bank. Positive depth is towards the pilot.
 		function mount( x, y, z, yaw, pitch, roll = 0 ) {
@@ -330,7 +333,8 @@ function instrumentDeck( frame, display ) {
 		}
 
 		// Tubular canopy members follow a full 3D path past both shoulders.
-		function rail( path, r, color, luminous = false ) {
+		// Sheen adds a warm glancing reflection along the lip facing the aperture.
+		function rail( path, r, color, luminous = false, sheen = 0 ) {
 
 			const tangent = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3();
 			const start = xyz.length / 3;
@@ -354,6 +358,15 @@ function instrumentDeck( frame, display ) {
 					xyz.push( p.x, p.y, p.z );
 					const key = Math.max( 0, u * a.y + v * b.y + 0.24 * ( u * a.z + v * b.z ) );
 					col.set( color ).multiplyScalar( luminous ? 1 : 0.26 + key + 1.5 * key ** 8 );
+					if ( sheen ) {
+
+						normal.copy( a ).multiplyScalar( u ).addScaledVector( b, v );
+						const facing = normal.dot( ray.copy( p ).normalize() );
+						const inner = normal.dot( ray.subVectors( aperture, p ).normalize() );
+						col.lerp( glow, sheen * ( 1 - Math.abs( facing ) ) ** 3 * Math.max( 0, inner ) );
+
+					}
+
 					colors.push( col.r, col.g, col.b );
 					const j = start + 12 * i;
 					const next = ( k + 1 ) % 12;
@@ -397,6 +410,12 @@ function instrumentDeck( frame, display ) {
 		plate( 0, 0, 0.001, w * 2 + 0.017, 2 * h + 0.02, 0.024, black, 0.009 );
 		plate( 0, h + 0.029, 0.024, 2 * rim + 0.018, 0.032, 0.128, black, 0.012 );
 		strip( 0, h + 0.022, 0.025, w * 1.87, 0.002, teal );
+
+		// Aged alloy inlay and fasteners on the hood, and a faint glancing
+		// reflection on the dark glass surround, clear of the instruments.
+		strip( 0, h + 0.034, 0.025, 2 * rim - 0.06, 0.0025, alloy );
+		strip( - w * 0.2, h + 0.0026, 0.002, w * 1.1, 0.0012, reflection );
+		for ( const s of [ - 1, 1 ] ) plate( s * ( rim - 0.016 ), h + 0.029, 0.027, 0.0185, 0.0185, 0.0045, alloy, 0.00925 );
 		plate( 0, - h - 0.051, 0.01, 2 * w, 0.058, 0.03, black );
 		for ( let i = - 4; i <= 4; i ++ ) {
 
@@ -421,10 +440,34 @@ function instrumentDeck( frame, display ) {
 				];
 				const offset = ( dx, dy, dz ) => arch.map( pt => pt.clone().add( v( dx, dy, dz ) ) );
 				rail( arch, 0.065, graphite );
-				rail( offset( - 0.045, - 0.038, - 0.021 ), 0.022, satin );
-				rail( offset( 0, 0, 0.049 ), 0.034, steel );
+				rail( offset( - 0.045, - 0.038, - 0.021 ), 0.022, satin, false, 0.2 );
+				const ridge = offset( 0, 0, 0.049 );
+				rail( ridge, 0.034, steel );
 				rail( offset( - 0.024, - 0.011, 0.071 ), 0.006, teal );
 				rail( offset( - 0.024, - 0.011, 0.076 ), 0.002, cyan, true );
+
+				// Seat an alloy inlay on the pilot side of the inner member, outside
+				// the light line and within its silhouette, with occasional fasteners
+				// and a small warm lamp above the side wall.
+				const seat = ridge.map( ( pt, i ) => {
+
+					const t = ridge[ Math.min( i + 1, 5 ) ].clone().sub( ridge[ Math.max( 0, i - 1 ) ] ).normalize();
+					const n = new THREE.Vector3( 0, 0, 1 ).addScaledVector( pt, - 0.6 / pt.length() );
+					return n.addScaledVector( t, - n.dot( t ) ).normalize();
+
+				} );
+				rail( ridge.map( ( pt, i ) => pt.clone().addScaledVector( seat[ i ], 0.034 ) ), 0.0055, alloy );
+				for ( let i = 0; i < 5; i ++ ) {
+
+					front.addVectors( seat[ i ], seat[ i + 1 ] ).normalize();
+					origin.lerpVectors( ridge[ i ], ridge[ i + 1 ], 0.5 ).addScaledVector( front, 0.039 );
+					right.crossVectors( up.set( 0, 1, 0 ), front ).normalize();
+					up.crossVectors( front, right );
+					if ( i === 1 ) plate( 0, 0, 0, 0.009, 0.009, 0.002, lamp, 0.0045, true );
+					else plate( 0, 0, 0, 0.0185, 0.0185, 0.0065, alloy, 0.00925 );
+
+				}
+
 				const lintel = [ arch[ 3 ], v( 1.55, 0.93, - 0.67 ), v( 1.57, 1.02, 0.1 ), v( 1.36, 0.95, 0.82 ) ];
 				rail( lintel, 0.066, steel );
 				rail( lintel.map( pt => pt.clone().add( v( - 0.05, - 0.05, 0 ) ) ), 0.021, graphite );
@@ -440,6 +483,8 @@ function instrumentDeck( frame, display ) {
 			plate( 0, 0, - 0.004, 0.6, 0.285, 0.072, steel, 0.024 );
 			plate( 0, 0, 0, 0.583, 0.265, 0.021, graphite, 0.019 );
 			plate( 0, 0.096, 0.013, 0.602, 0.055, 0.07, black, 0.017 );
+			strip( 0, - 0.119, 0.001, 0.5, 0.002, alloy );
+			for ( const x of [ - 0.279, 0.279 ] ) plate( x, 0.096, 0.015, 0.0185, 0.0185, 0.004, alloy, 0.00925 );
 			for ( let i = - 4; i <= 4; i ++ ) {
 
 				const x = i * 0.057;

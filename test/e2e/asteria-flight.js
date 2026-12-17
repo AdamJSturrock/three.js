@@ -500,6 +500,39 @@ try {
 
 	}
 
+	// Force the system overview to precede Earth colour decoding. A cached
+	// preview used to give the Sahara the climate of a procedural forest.
+	await page.setCacheEnabled( false );
+	await page.setRequestInterception( true );
+	let release;
+	const overview = new Promise( resolve => {
+
+		release = resolve;
+
+	} );
+	page.on( 'request', async request => {
+
+		if ( request.url().endsWith( '/earth-day.jpg' ) ) await overview;
+		await request.continue();
+
+	} );
+	await page.goto( url + '?time=0&benchmark&here&system&planet=2&lat=22&lon=16', { waitUntil: 'domcontentloaded' } );
+	await page.waitForSelector( '#system-planet-2' );
+	release();
+	await page.waitForFunction( () => !! window.galaxy );
+	await page.evaluate( async () => {
+
+		const g = window.galaxy;
+		for ( let i = 0; i < 106; i ++ ) {
+
+			g.frame( 0.22 );
+			if ( i % 4 === 0 ) await g.renderer.backend.device.queue.onSubmittedWorkDone();
+
+		}
+
+	} );
+	assert.match( await page.$eval( '#flight-radius', el => el.textContent ), /^Desert/ );
+
 	assert.deepEqual( errors, [] );
 	console.log( 'Passed surface, diving, cockpit, Earth to cosmic web and back, Mars transfer and unselected entry.' );
 
